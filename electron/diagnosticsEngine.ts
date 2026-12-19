@@ -1,0 +1,253 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CodeDiagnostic } from '../shared/types';
+
+/**
+ * Local Diagnostics / LSP-style Compiler Feed:
+ * Runs real project checkers (`tsc --noEmit`, `py_compile`, `cargo check`) and parses exact
+ * `file:line:col` errors & warnings for CodeMirror inline squiggles, the bottom Problems tab,
+ * and automatic injection into Jack Rabbit's context.
+ */
+export class DiagnosticsEngine {
+  private latest: CodeDiagnostic[] = [];
+  private running = false;
+
+  /** Workspace and time of the last check, so old or other-project errors aren't reported as live. */
+  private latestWorkspace = '';
+  private latestAt = 0;
+
+  /** Errors from the last check, only if it was for this workspace and recent (30 min). */
+  getLatest(workspacePath?: string): CodeDiagnostic[] {
+    if (workspacePath !== undefined) {
+      const same = path.resolve(workspacePath).toLowerCase() === this.latestWorkspace;
+      if (!same || Date.now() - this.latestAt > 30 * 60_000) return [];
+    }
+    return this.latest;
+  }
+
+  async runWorkspaceCheck(
+    workspacePath: string,
+    activeFilePath?: string
+  ): Promise<CodeDiagnostic[]> {
+    if (!workspacePath || !fs.existsSync(workspacePath) || this.running) {
+      return this.latest;
+    }
+
+    this.running = true;
+    try {
+      const diagnostics: CodeDiagnostic[] = [];
+      // Tool calls pass workspace-relative paths; resolve them so the per-file checks below run.
+      if (activeFilePath && !path.isAbsolute(activeFilePath)) activeFilePath = path.resolve(workspacePath, activeFilePath);
+      const activeExt = activeFilePath ? path.extname(activeFilePath).toLowerCase() : '';
+      const activeExists = Boolean(activeFilePath && fs.existsSync(activeFilePath));
+
+      // 0. Plain JavaScript syntax (`node --check`) and JSON parse for the edited file.
+      if (activeExists && ['.js', '.mjs', '.cjs'].includes(activeExt)) {
+        const nodeOut = await this.execQuiet(process.execPath, ['--check', activeFilePath!], workspacePath, 8000, {
+          ELECTRON_RUN_AS_NODE: '1',
+        });
+        diagnostics.push(...this.parseNodeCheckOutput(nodeOut, workspacePath, activeFilePath!));
+      }
+      if (activeExists && activeExt === '.json' && fs.statSync(activeFilePath!).size < 5_000_000) {
+        const jsonDiag = this.checkJson(activeFilePath!, workspacePath);
+        if (jsonDiag) diagnostics.push(jsonDiag);
+      }
+
+      // 1. TypeScript project check (`tsc --noEmit --pretty false`)
+      if (fs.existsSync(path.join(workspacePath, 'tsconfig.json'))) {
+        const tscOut = await this.execQuiet(
+          process.platform === 'win32' ? 'npx.cmd' : 'npx',
+          ['tsc', '--noEmit', '--pretty', 'false'],
+          workspacePath,
+          25000
+        );
+        diagnostics.push(...this.parseTypeScriptOutput(tscOut, workspacePath));
+      }
+
+      // 2. Python syntax check for active .py file
+      if (activeFilePath && activeExt === '.py' && activeExists) {
+        // compile() instead of py_compile: same SyntaxError output without writing __pycache__ into the
+        // user's project. The path travels as argv, never through a shell.
+        const pyOut = await this.execQuiet(
+          'python',
+          [
+            '-c',
+            "import sys\nsrc=open(sys.argv[1],'rb').read()\ncompile(src, sys.argv[1], 'exec')",
+            activeFilePath,
+          ],
+          workspacePath,
+          8000
+        );
+        diagnostics.push(...this.parsePythonOutput(pyOut, workspacePath, activeFilePath));
+      }
+
+      // 3. Rust check if Cargo.toml exists
+      if (fs.existsSync(path.join(workspacePath, 'Cargo.toml'))) {
+        const cargoOut = await this.execQuiet(
+          'cargo',
+          ['check', '--message-format=short'],
+          workspacePath,
+          25000
+        );
+        diagnostics.push(...this.parseColonLineOutput(cargoOut, workspacePath, 'cargo'));
+      }
+
+      this.latest = diagnostics.slice(0, 120);
+      this.latestWorkspace = path.resolve(workspacePath).toLowerCase();
+      this.latestAt = Date.now();
+      return this.latest;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  parseTypeScriptOutput(output: string, workspacePath: string): CodeDiagnostic[] {
+    const out: CodeDiagnostic[] = [];
+    // Matches: src/foo.ts(42,10): error TS2339: Property 'x' does not exist...
+    const re = /^(.+?)\((\d+),(\d+)\):\s+(error|warning)\s+(TS\d+):\s+(.+)$/gm;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(output)) !== null) {
+      const rel = m[1].trim().replace(/\\/g, '/');
+      const full = path.isAbsolute(rel) ? rel : path.resolve(workspacePath, rel);
+      const normRel = path.relative(workspacePath, full).replace(/\\/g, '/');
+      out.push({
+        id: `diag-ts-${normRel}-${m[2]}-${m[3]}-${m[5]}`,
+        filePath: full,
+        relativePath: normRel,
+        line: Number(m[2]) || 1,
+        col: Number(m[3]) || 1,
+        severity: m[4] === 'warning' ? 'warning' : 'error',
+        code: m[5],
+        message: m[6].trim(),
+        source: 'tsc',
+      });
+    }
+    return out;
+  }
+
+  /** `node --check` prints `file:line` then the offending source, a caret line and `SyntaxError: ...`. */
+  parseNodeCheckOutput(output: string, workspacePath: string, filePath: string): CodeDiagnostic[] {
+    const err = output.match(/^(SyntaxError|ReferenceError|TypeError):\s*(.+)$/m);
+    if (!err) return [];
+    const lineMatch = output.match(/:(\d+)\r?\n/);
+    const line = lineMatch ? Number(lineMatch[1]) : 1;
+    const rel = path.relative(workspacePath, filePath).replace(/\\/g, '/');
+    return [
+      {
+        id: `diag-js-${rel}-${line}`,
+        filePath,
+        relativePath: rel,
+        line,
+        col: 1,
+        severity: 'error',
+        code: err[1],
+        message: err[2].trim(),
+        source: 'node',
+      },
+    ];
+  }
+
+  checkJson(filePath: string, workspacePath: string): CodeDiagnostic | null {
+    // tsconfig/jsconfig and VS Code settings allow comments: skip those.
+    if (/(^|[\\/])(ts|js)config[^\\/]*\.json$|[\\/]\.vscode[\\/]/i.test(filePath)) return null;
+    const text = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    try {
+      JSON.parse(text);
+      return null;
+    } catch (e) {
+      const msg = (e as Error).message;
+      const pos = Number(msg.match(/position (\d+)/)?.[1]);
+      const line = Number.isFinite(pos) ? text.slice(0, pos).split('\n').length : Number(msg.match(/line (\d+)/)?.[1]) || 1;
+      const rel = path.relative(workspacePath, filePath).replace(/\\/g, '/');
+      return { id: `diag-json-${rel}-${line}`, filePath, relativePath: rel, line, col: 1, severity: 'error', code: 'JSONParseError', message: msg, source: 'json' };
+    }
+  }
+
+  parsePythonOutput(output: string, workspacePath: string, activeFilePath: string): CodeDiagnostic[] {
+    // Only real compile errors; e.g. the Windows Store "Python was not found" stub is not a diagnostic.
+    if (!output.trim() || !/(Syntax|Indentation|Tab|Value|Unicode\w*)Error/.test(output)) return [];
+    const lineMatch = output.match(/line\s+(\d+)/i);
+    const line = lineMatch ? Number(lineMatch[1]) : 1;
+    const rel = path.relative(workspacePath, activeFilePath).replace(/\\/g, '/');
+    return [
+      {
+        id: `diag-py-${rel}-${line}`,
+        filePath: activeFilePath,
+        relativePath: rel,
+        line,
+        col: 1,
+        severity: 'error',
+        code: 'SyntaxError',
+        message: output.trim().split(/\r?\n/).slice(-2).join(' '),
+        source: 'python',
+      },
+    ];
+  }
+
+  parseColonLineOutput(output: string, workspacePath: string, source: string): CodeDiagnostic[] {
+    const out: CodeDiagnostic[] = [];
+    const re = /^([^\s:][^:]+):(\d+):(\d+):\s+(error|warning)(?:\[([^\]]+)\])?:\s+(.+)$/gm;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(output)) !== null) {
+      const rel = m[1].trim().replace(/\\/g, '/');
+      const full = path.isAbsolute(rel) ? rel : path.resolve(workspacePath, rel);
+      out.push({
+        id: `diag-${source}-${rel}-${m[2]}-${m[3]}`,
+        filePath: full,
+        relativePath: path.relative(workspacePath, full).replace(/\\/g, '/'),
+        line: Number(m[2]) || 1,
+        col: Number(m[3]) || 1,
+        severity: m[4] === 'warning' ? 'warning' : 'error',
+        code: m[5],
+        message: m[6].trim(),
+        source,
+      });
+    }
+    return out;
+  }
+
+  formatForPrompt(activeFileRel?: string, workspacePath?: string): string {
+    const latest = this.getLatest(workspacePath);
+    if (latest.length === 0) return '';
+    const prioritized = activeFileRel
+      ? [
+          ...latest.filter((d) => d.relativePath === activeFileRel),
+          ...latest.filter((d) => d.relativePath !== activeFileRel),
+        ].slice(0, 10)
+      : latest.slice(0, 10);
+
+    const lines = ['[LIVE COMPILER / LSP DIAGNOSTICS]'];
+    for (const d of prioritized) {
+      lines.push(
+        `- ${d.severity.toUpperCase()} ${d.relativePath}:${d.line}:${d.col} ${d.code ? `[${d.code}] ` : ''}${d.message}`
+      );
+    }
+    return lines.join('\n');
+  }
+
+  private execQuiet(cmd: string, args: string[], cwd: string, timeoutMs: number, env?: Record<string, string>): Promise<string> {
+    return new Promise((resolve) => {
+      // Only `.cmd` shims need a shell on Windows. Running everything through cmd.exe used to split
+      // file paths with spaces and let `&`/`|` in a workspace file name execute as commands.
+      const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+      try {
+        execFile(
+          cmd,
+          args,
+          { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: needsShell, ...(env ? { env: { ...process.env, ...env } } : {}) },
+          (err, stdout, stderr) => {
+            // Missing tool (ENOENT) must not be reported as a code diagnostic.
+            if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+              resolve('');
+              return;
+            }
+            resolve(`${stdout || ''}\n${stderr || ''}`);
+          }
+        );
+      } catch {
+        resolve('');
+      }
+    });
+  }
+}

@@ -1,0 +1,2043 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { buildReportForParent, removeSessionKeepChildren } from '../../shared/sessionTree';
+import type {
+  ActiveFileContext,
+  AgentAwarenessEvent,
+  AgentStrideMode,
+  AgentConfig,
+  AgentTimerRecord,
+  AgentToolDef,
+  AppThemeId,
+  AppViewMode,
+  ChatImageAttachment,
+  ChatMessage,
+  ChatSession,
+  CheckpointRecord,
+  CodeCopilotMode,
+  CodeDiagnostic,
+  CollabRoomState,
+  ContextBudgetBreakdown,
+  DiagnosticLogEntry,
+  KnowledgeGraph,
+  LayoutNode,
+  LayoutPresetName,
+  MemoryState,
+  OllamaStatus,
+  PanelId,
+  PendingApproval,
+  PendingUserQuestion,
+  ProposedEdit,
+  PullProgressEvent,
+  RabbitLeadReport,
+  RabbitRecord,
+  RepoMapStats,
+  SafetyAuditEntry,
+  ScriptRunStatus,
+  SpiderActionStep,
+  SpiderCommandPayload,
+  SystemMetrics,
+  ToolCallRecord,
+  UserQuestionResponse,
+  VoiceCapabilities,
+} from '../../shared/types';
+import { chainAddThinking, chainAddTool, type AgentChainStep } from '../../shared/agentChain';
+import { findSlash } from '../../shared/slashCommands';
+import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shared/defaults';
+import { PANEL_CATALOG } from '../../shared/types';
+import { getApi } from '../lib/ipc';
+import {
+  AlwaysOnWakeWordListener,
+  extractWakeWordCommand,
+  playWakeChime,
+  speakViaWebSpeech,
+} from '../lib/voiceClient';
+
+export interface WakeWordState {
+  status: 'off' | 'listening' | 'armed' | 'transcribing' | 'executing' | 'error';
+  level: number;
+  lastHeard: string;
+  lastCommand: string;
+  error?: string;
+}
+
+export interface AttachedFile {
+  path: string;
+  name: string;
+  content?: string;
+}
+
+export interface StreamingTurnState {
+  active: boolean;
+  sessionId: string;
+  content: string;
+  thinking: string;
+  status: string;
+  toolCalls: ToolCallRecord[];
+  graphNodes: string[];
+  /** Thinking segments and tool calls in order (the chat's live work chain). */
+  chain: AgentChainStep[];
+  startedAt: number;
+  /** The agent's live task list, once it writes one. */
+  tasks?: import('../../shared/agentChain').AgentTask[];
+}
+
+export interface RabbitStreamState {
+  content: string;
+  thinking: string;
+  status: string;
+  toolCalls: ToolCallRecord[];
+}
+
+interface AppContextValue {
+  viewMode: AppViewMode;
+  setViewMode: (mode: AppViewMode) => void;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: (open: boolean) => void;
+  settingsOpen: boolean;
+  settingsSection: string;
+  openSettings: (section?: string) => void;
+  closeSettings: () => void;
+  docsOpen: boolean;
+  openDocs: () => void;
+  closeDocs: () => void;
+  pendingQuestion: PendingUserQuestion | null;
+  resolveQuestion: (response: UserQuestionResponse) => Promise<void>;
+  activeTimers: AgentTimerRecord[];
+  pendingCodeHandoff: {
+    summary?: string;
+    filePath?: string;
+    line?: number;
+    nonce: number;
+  } | null;
+  clearCodeHandoff: () => void;
+  continueInCodeMode: (opts?: { summary?: string; filePath?: string; line?: number }) => void;
+  spiderCommand: SpiderCommandPayload | null;
+  dispatchSpiderCommand: (steps: SpiderActionStep[], source?: SpiderCommandPayload['source']) => void;
+  clearSpiderCommand: () => void;
+  collabModalOpen: boolean;
+  setCollabModalOpen: (open: boolean) => void;
+  collabState: CollabRoomState;
+
+  config: AgentConfig | null;
+  updateConfig: (updater: AgentConfig | ((prev: AgentConfig) => AgentConfig)) => Promise<void>;
+  layout: LayoutNode;
+  /**
+   * Replace the dock layout. Accepts a value or an updater (so rapid calls such as split-resize drags
+   * never work from a stale tree). Pass { persist: false } for transient updates (mid-drag) and persist
+   * once at the end, instead of writing layout.json on every mousemove.
+   */
+  setLayout: (
+    next: LayoutNode | ((prev: LayoutNode) => LayoutNode),
+    opts?: { persist?: boolean }
+  ) => void;
+  /** Set when the initial load of config/layout/sessions from the main process failed. */
+  bootError: string | null;
+  applyLayoutPreset: (preset: LayoutPresetName) => void;
+  focusPanel: (panelId: PanelId) => void;
+  openSideChatSplit: (side?: 'left' | 'right' | 'bottom') => Promise<void>;
+  detachedPanels: PanelId[];
+  detachPanel: (panelId: PanelId, bounds?: { x?: number; y?: number }) => Promise<void>;
+
+  ollamaStatus: OllamaStatus;
+  refreshOllama: () => Promise<void>;
+  metrics: SystemMetrics | null;
+  pullProgress: Record<string, PullProgressEvent>;
+  startModelPull: (model: string) => Promise<{ ok: boolean; error?: string }>;
+  dismissPullProgress: (model: string) => void;
+  logs: DiagnosticLogEntry[];
+  clearLogs: () => Promise<void>;
+
+  sessions: ChatSession[];
+  activeSessionId: string;
+  setActiveSessionId: (id: string) => void;
+  /** New chat; with parentId it is a sub-session of that chat. Returns the new id. */
+  createNewSession: (opts?: { parentId?: string; title?: string; brief?: string }) => Promise<string>;
+  renameSession: (id: string, title: string) => Promise<void>;
+  /** Post a sub-session's latest result into its parent chat. */
+  reportToParent: (childId: string) => Promise<boolean>;
+  deleteSession: (id: string) => Promise<void>;
+  /** Adds a slash command and its result to the active chat as a note (not sent to the agent). */
+  appendChatNote: (command: string, output?: string) => void;
+  /** Empties the active chat's messages. */
+  clearActiveChat: () => void;
+  /** Drops this message and everything after it from the active chat. */
+  truncateChatAt: (messageId: string) => void;
+  /** Starts a new chat with the messages before this one. */
+  forkChatAt: (messageId: string) => Promise<void>;
+  streaming: StreamingTurnState;
+  lastBudget: ContextBudgetBreakdown | null;
+  awareness: AgentAwarenessEvent | null;
+  sendChatMessage: (
+    prompt: string,
+    opts?: {
+      isVoice?: boolean;
+      useCloud?: boolean;
+      images?: ChatImageAttachment[];
+      extraAttachments?: AttachedFile[];
+      copilotMode?: CodeCopilotMode;
+      strideMode?: AgentStrideMode;
+      activeFile?: ActiveFileContext;
+    }
+  ) => Promise<ChatMessage | null>;
+  abortChat: () => Promise<void>;
+  /** Feed a message into the running turn. False when nothing is running. */
+  steerChat: (text: string) => Promise<boolean>;
+
+  proposedEdits: ProposedEdit[];
+  acceptProposedEdit: (editId: string) => Promise<boolean>;
+  rejectProposedEdit: (editId: string) => void;
+
+  checkpoints: CheckpointRecord[];
+  restoreCheckpoint: (checkpointId: string) => Promise<{ ok: boolean; restoredPaths: string[]; error?: string }>;
+  diagnostics: CodeDiagnostic[];
+  runDiagnostics: (activeFilePath?: string) => Promise<CodeDiagnostic[]>;
+  onboardingOpen: boolean;
+  setOnboardingOpen: (open: boolean) => void;
+
+  memoryState: MemoryState | null;
+  refreshMemory: () => Promise<void>;
+  repoStats: RepoMapStats | null;
+  rebuildCodeIndex: () => Promise<void>;
+  scriptStatus: ScriptRunStatus;
+
+  attachedFiles: AttachedFile[];
+  attachFileToChat: (file: AttachedFile) => void;
+  removeAttachment: (path: string) => void;
+
+  tools: AgentToolDef[];
+  refreshTools: () => Promise<void>;
+
+  graph: KnowledgeGraph;
+  refreshGraph: () => Promise<void>;
+  rebuildGraph: () => Promise<void>;
+
+  pendingApproval: PendingApproval | null;
+  /** Number of approval requests waiting (including the one shown). */
+  pendingApprovalCount: number;
+  resolveApproval: (approved: boolean, allowForSession?: boolean) => Promise<void>;
+  auditLogs: SafetyAuditEntry[];
+  refreshAuditLogs: () => Promise<void>;
+
+  voiceCaps: VoiceCapabilities | null;
+  refreshVoiceCaps: () => Promise<void>;
+  wakeWordState: WakeWordState;
+  shellLines: { id: string; text: string; stream: 'stdout' | 'stderr' | 'system' }[];
+  appendShellLine: (text: string, stream?: 'stdout' | 'stderr' | 'system') => void;
+  clearShellLines: () => void;
+
+  // Rabbit Subagents (Orchestrated Under Lead Jack Rabbit)
+  rabbits: RabbitRecord[];
+  rabbitStreams: Record<string, RabbitStreamState>;
+  rabbitReports: RabbitLeadReport[];
+  activeThreadId: 'lead' | string;
+  selectThread: (threadId: 'lead' | string, switchToChat?: boolean) => void;
+  cycleThread: (dir: -1 | 1) => void;
+  spawnRabbit: (payload: {
+    name?: string;
+    role: string;
+    task: string;
+    model?: string;
+    copilotMode?: CodeCopilotMode;
+    images?: ChatImageAttachment[];
+    attachments?: { path: string; name: string }[];
+    openImmediately?: boolean;
+  }) => Promise<RabbitRecord>;
+  sendRabbitMessage: (payload: {
+    rabbitId: string;
+    content: string;
+    images?: ChatImageAttachment[];
+    attachments?: { path: string; name: string }[];
+    modelOverride?: string;
+  }) => Promise<void>;
+  stopRabbit: (rabbitId: string) => Promise<void>;
+  deleteRabbit: (rabbitId: string) => Promise<void>;
+  forwardRabbitToLead: (rabbitId: string, summary?: string) => Promise<void>;
+  clearFinishedRabbits: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+function findPanelInLayout(node: LayoutNode, panelId: PanelId): boolean {
+  if (node.type === 'pane') return node.tabs.includes(panelId);
+  return node.children.some((c) => findPanelInLayout(c, panelId));
+}
+
+function activatePanelInLayout(node: LayoutNode, panelId: PanelId): LayoutNode {
+  if (node.type === 'pane') {
+    if (node.tabs.includes(panelId)) {
+      return { ...node, activeTab: panelId };
+    }
+    return node;
+  }
+  return { ...node, children: node.children.map((c) => activatePanelInLayout(c, panelId)) };
+}
+
+const IDLE_STREAMING: StreamingTurnState = {
+  active: false,
+  sessionId: '',
+  content: '',
+  thinking: '',
+  status: 'Ready',
+  toolCalls: [],
+  graphNodes: [],
+  chain: [],
+  startedAt: 0,
+};
+
+/** Max terminal lines kept in memory (previously slice(-450) + the new line). */
+const SHELL_LINE_CAP = 451;
+
+/** How often buffered stream tokens are committed to React state (ms). */
+const STREAM_FLUSH_MS = 40;
+
+function describeError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error invoking remote method '[^']+':\s*/i, '').replace(/^Error:\s*/i, '');
+}
+
+function addPanelToFirstPane(node: LayoutNode, panelId: PanelId): LayoutNode {
+  if (node.type === 'pane') {
+    const tabs = node.tabs.includes(panelId) ? node.tabs : [...node.tabs, panelId];
+    return { ...node, tabs, activeTab: panelId };
+  }
+  return {
+    ...node,
+    children: node.children.map((c, idx) => (idx === 0 ? addPanelToFirstPane(c, panelId) : c)),
+  };
+}
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const api = getApi();
+  const [viewMode, setViewMode] = useState<AppViewMode>('chat');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState('general');
+  const [docsOpen, setDocsOpen] = useState(false);
+  const [activeTimers, setActiveTimers] = useState<AgentTimerRecord[]>([]);
+  const [pendingCodeHandoff, setPendingCodeHandoff] = useState<{
+    summary?: string;
+    filePath?: string;
+    line?: number;
+    nonce: number;
+  } | null>(null);
+  const [wakeWordState, setWakeWordState] = useState<WakeWordState>({
+    status: 'off',
+    level: 0,
+    lastHeard: '',
+    lastCommand: '',
+  });
+  const wakeBusyRef = useRef(false);
+  const wakeCooldownUntilRef = useRef(0);
+  const wakeArmedUntilRef = useRef(0);
+  const wakeArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [config, setConfig] = useState<AgentConfig | null>(null);
+  const [layout, setLayoutState] = useState<LayoutNode>(() => getLayoutPreset('companion'));
+  const [detachedPanels, setDetachedPanels] = useState<PanelId[]>([]);
+  const [lastBudget, setLastBudget] = useState<ContextBudgetBreakdown | null>(null);
+  const [awareness, setAwareness] = useState<AgentAwarenessEvent | null>(null);
+  const [proposedEdits, setProposedEdits] = useState<ProposedEdit[]>([]);
+  const [checkpoints, setCheckpoints] = useState<CheckpointRecord[]>([]);
+  const [diagnostics, setDiagnostics] = useState<CodeDiagnostic[]>([]);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [spiderCommand, setSpiderCommand] = useState<SpiderCommandPayload | null>(null);
+  const [collabModalOpen, setCollabModalOpen] = useState(false);
+  const [collabState, setCollabState] = useState<CollabRoomState>({
+    mode: 'off',
+    roomId: '',
+    roomName: '',
+    hostAddress: '',
+    port: 4747,
+    token: '',
+    inviteCode: '',
+    selfPeerId: '',
+    selfName: '',
+    selfRole: 'host',
+    defaultGuestRole: 'editor',
+    editsPaused: false,
+    promptMode: 'individual',
+    workspaceName: '',
+    peers: [],
+    messages: [],
+    promptQueue: [],
+    activePrompt: null,
+    streamContent: '',
+    streamThinking: '',
+    streamStatus: '',
+    files: [],
+  });
+  const collabModeRef = useRef<CollabRoomState['mode']>('off');
+  collabModeRef.current = collabState.mode;
+
+  const dispatchSpiderCommand = useCallback(
+    (steps: SpiderActionStep[], source: SpiderCommandPayload['source'] = 'user') => {
+      if (!steps || steps.length === 0) return;
+      const cmd: SpiderCommandPayload = {
+        id: `spd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        source,
+        steps: steps.slice(0, 8),
+        interrupt: true,
+      };
+      setSpiderCommand(cmd);
+      if (collabModeRef.current !== 'off') {
+        void getApi().collabBroadcastSpider(cmd);
+      }
+    },
+    []
+  );
+  const clearSpiderCommand = useCallback(() => setSpiderCommand(null), []);
+
+  useEffect(() => {
+    const api = getApi();
+    void api.collabGetState().then(setCollabState).catch(() => {});
+    const unsub = api.onCollabState((st) => setCollabState(st));
+    return () => unsub();
+  }, []);
+  const [memoryState, setMemoryState] = useState<MemoryState | null>(null);
+  const [repoStats, setRepoStats] = useState<RepoMapStats | null>(null);
+  const [scriptStatus, setScriptStatus] = useState<ScriptRunStatus>({ running: false, command: '' });
+  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus>({
+    online: false,
+    baseUrl: 'http://127.0.0.1:11434',
+    installedModels: [],
+    runningModels: [],
+  });
+  const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
+  const [pullProgress, setPullProgress] = useState<Record<string, PullProgressEvent>>({});
+  const [logs, setLogs] = useState<DiagnosticLogEntry[]>([]);
+
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const [tools, setTools] = useState<AgentToolDef[]>([]);
+  const [graph, setGraph] = useState<KnowledgeGraph>({
+    workspacePath: '',
+    indexedAt: 0,
+    nodes: [],
+    edges: [],
+  });
+  // Approval / question requests are queued: parallel Ottobots can ask at the same time, and replacing a
+  // pending request with a newer one would leave the first tool call waiting forever.
+  const [approvalQueue, setApprovalQueue] = useState<PendingApproval[]>([]);
+  const pendingApproval = approvalQueue[0] ?? null;
+  const [questionQueue, setQuestionQueue] = useState<PendingUserQuestion[]>([]);
+  const pendingQuestion = questionQueue[0] ?? null;
+  const resolvedRequestIdsRef = useRef<Set<string>>(new Set());
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [auditLogs, setAuditLogs] = useState<SafetyAuditEntry[]>([]);
+  const [voiceCaps, setVoiceCaps] = useState<VoiceCapabilities | null>(null);
+  const [shellLines, setShellLines] = useState<
+    { id: string; text: string; stream: 'stdout' | 'stderr' | 'system' }[]
+  >([]);
+  const [rabbits, setRabbits] = useState<RabbitRecord[]>([]);
+  const [rabbitStreams, setRabbitStreams] = useState<Record<string, RabbitStreamState>>({});
+  const [rabbitReports, setRabbitReports] = useState<RabbitLeadReport[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<'lead' | string>('lead');
+  const rabbitsRef = useRef<RabbitRecord[]>(rabbits);
+  rabbitsRef.current = rabbits;
+  const activeThreadRef = useRef<'lead' | string>(activeThreadId);
+  activeThreadRef.current = activeThreadId;
+
+  const [streaming, setStreaming] = useState<StreamingTurnState>(IDLE_STREAMING);
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
+  // Monotonic id of the chat turn that currently owns `streaming`, so an older turn finishing late
+  // (e.g. a wake-word command sent mid-turn) can't wipe the live state of a newer one.
+  const turnSeqRef = useRef(0);
+
+  // Token batching: agent/rabbit tokens arrive one IPC message per token. Committing each one to state
+  // re-rendered every useApp() consumer (the whole shell) per token. Buffer and flush ~25x/s instead.
+  const agentTokenBufRef = useRef<Map<string, { content: string; thinking: string }>>(new Map());
+  const rabbitTokenBufRef = useRef<Map<string, { content: string; thinking: string }>>(new Map());
+  const streamFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const sessionsRef = useRef<ChatSession[]>(sessions);
+  sessionsRef.current = sessions;
+  const activeSessionRef = useRef<string>(activeSessionId);
+  activeSessionRef.current = activeSessionId;
+  const configRef = useRef<AgentConfig | null>(config);
+  configRef.current = config;
+
+  const refreshOllama = useCallback(async () => {
+    const st = await api.ollamaStatus();
+    setOllamaStatus(st);
+  }, [api]);
+
+  const startModelPull = useCallback(
+    async (model: string): Promise<{ ok: boolean; error?: string }> => {
+      const tag = model.trim();
+      if (!tag) return { ok: false, error: 'Empty model tag' };
+      setPullProgress((prev) => ({
+        ...prev,
+        [tag]: { model: tag, status: 'Starting download...', percent: 0, done: false },
+      }));
+      const res = await api.ollamaPull(tag);
+      await refreshOllama();
+      return res;
+    },
+    [api, refreshOllama]
+  );
+
+  const dismissPullProgress = useCallback((model: string) => {
+    setPullProgress((prev) => {
+      const next = { ...prev };
+      delete next[model];
+      return next;
+    });
+  }, []);
+
+  const clearLogs = useCallback(async () => {
+    await api.clearLogs();
+    setLogs([]);
+  }, [api]);
+
+  const refreshTools = useCallback(async () => {
+    const t = await api.getTools();
+    setTools(t);
+  }, [api]);
+
+  const refreshGraph = useCallback(async () => {
+    const g = await api.getGraph();
+    setGraph(g);
+  }, [api]);
+
+  const rebuildGraph = useCallback(async () => {
+    const g = await api.indexWorkspace();
+    setGraph(g);
+  }, [api]);
+
+  const refreshAuditLogs = useCallback(async () => {
+    const logs = await api.getAuditLogs();
+    setAuditLogs(logs);
+  }, [api]);
+
+  const refreshVoiceCaps = useCallback(async () => {
+    const caps = await api.voiceCapabilities();
+    setVoiceCaps(caps);
+  }, [api]);
+
+  const refreshMemory = useCallback(async () => {
+    const m = await api.memoryGet();
+    setMemoryState(m);
+  }, [api]);
+
+  const rebuildCodeIndex = useCallback(async () => {
+    const stats = await api.codeIndexRebuild();
+    setRepoStats(stats);
+  }, [api]);
+
+  const acceptProposedEdit = useCallback(
+    async (editId: string): Promise<boolean> => {
+      const targetEdit = proposedEdits.find((e) => e.id === editId);
+      if (!targetEdit) return false;
+      const readRes = await api.readFile(targetEdit.filePath);
+      if (!readRes.ok || !readRes.content.includes(targetEdit.target)) return false;
+      // Auto-snapshot before applying patch for 1-click Time-Travel Undo!
+      await api.checkpointsCapture(
+        [targetEdit.filePath],
+        `Accept patch: ${targetEdit.relativePath}`,
+        'propose_edit'
+      );
+      const updated = readRes.content.replace(targetEdit.target, targetEdit.replacement);
+      const writeRes = await api.writeFile(targetEdit.filePath, updated);
+      if (!writeRes.ok) return false;
+      setProposedEdits((prev) =>
+        prev.map((e) => (e.id === editId ? { ...e, status: 'applied' } : e))
+      );
+      void api.codeIndexRebuild().then(setRepoStats);
+      return true;
+    },
+    [api, proposedEdits]
+  );
+
+  const restoreCheckpoint = useCallback(
+    async (checkpointId: string) => {
+      const res = await api.checkpointsRestore(checkpointId);
+      if (res.ok) {
+        void api.codeIndexRebuild().then(setRepoStats);
+      }
+      return res;
+    },
+    [api]
+  );
+
+  const runDiagnostics = useCallback(
+    async (activeFilePath?: string) => {
+      const list = await api.diagnosticsRun(activeFilePath);
+      setDiagnostics(list);
+      return list;
+    },
+    [api]
+  );
+
+  const rejectProposedEdit = useCallback((editId: string) => {
+    setProposedEdits((prev) =>
+      prev.map((e) => (e.id === editId ? { ...e, status: 'rejected' } : e))
+    );
+  }, []);
+
+  // Terminal output arrives as many small chunks; copying the 450-line buffer and re-rendering the
+  // whole shell per chunk was expensive. Queue lines (local + IPC, in arrival order) and commit once
+  // per animation frame, keeping the same cap.
+  const shellQueueRef = useRef<{ id: string; text: string; stream: 'stdout' | 'stderr' | 'system' }[]>([]);
+  const shellFlushRafRef = useRef<number | null>(null);
+  const enqueueShellLine = useCallback((text: string, stream: 'stdout' | 'stderr' | 'system') => {
+    const q = shellQueueRef.current;
+    q.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, stream });
+    if (q.length > SHELL_LINE_CAP) q.splice(0, q.length - SHELL_LINE_CAP);
+    if (shellFlushRafRef.current !== null) return;
+    shellFlushRafRef.current = requestAnimationFrame(() => {
+      shellFlushRafRef.current = null;
+      const batch = shellQueueRef.current;
+      if (batch.length === 0) return;
+      shellQueueRef.current = [];
+      setShellLines((prev) => [...prev, ...batch].slice(-SHELL_LINE_CAP));
+    });
+  }, []);
+  useEffect(
+    () => () => {
+      if (shellFlushRafRef.current !== null) cancelAnimationFrame(shellFlushRafRef.current);
+    },
+    []
+  );
+
+  const appendShellLine = useCallback(
+    (text: string, stream: 'stdout' | 'stderr' | 'system' = 'stdout') => enqueueShellLine(text, stream),
+    [enqueueShellLine]
+  );
+
+  const clearShellLines = useCallback(() => {
+    shellQueueRef.current = [];
+    setShellLines([]);
+  }, []);
+
+  const openSettings = useCallback((section = 'general') => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const openDocs = useCallback(() => setDocsOpen(true), []);
+  const closeDocs = useCallback(() => setDocsOpen(false), []);
+
+  const resolveQuestion = useCallback(
+    async (response: UserQuestionResponse) => {
+      if (!pendingQuestion) return;
+      const qId = pendingQuestion.id;
+      if (resolvedRequestIdsRef.current.has(qId)) return; // double-click / double-submit guard
+      resolvedRequestIdsRef.current.add(qId);
+      setQuestionQueue((prev) => prev.filter((q) => q.id !== qId));
+      try {
+        await api.resolveQuestion(qId, response);
+      } catch (err) {
+        console.error('[Otto] Failed to deliver answer to agent:', err);
+      }
+    },
+    [api, pendingQuestion]
+  );
+
+  const clearCodeHandoff = useCallback(() => setPendingCodeHandoff(null), []);
+
+  const continueInCodeMode = useCallback(
+    (opts?: { summary?: string; filePath?: string; line?: number }) => {
+      setPendingCodeHandoff({
+        summary: opts?.summary,
+        filePath: opts?.filePath,
+        line: opts?.line,
+        nonce: Date.now(),
+      });
+      setViewMode('code');
+    },
+    []
+  );
+
+  // Apply live Theme, Density, Font Family & Text Size CSS attributes onto <html>
+  useEffect(() => {
+    const theme: AppThemeId = config?.theme || 'cyberpunk';
+    const root = document.documentElement;
+    root.setAttribute('data-theme', theme);
+    root.setAttribute('data-density', config?.uiDensity || 'comfortable');
+    root.setAttribute(
+      'data-animations',
+      config?.animationsEnabled === false ? 'off' : 'on'
+    );
+
+    const uiFontMap: Record<string, string> = {
+      inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      system: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      segoe: "'Segoe UI Variable', 'Segoe UI', Tahoma, sans-serif",
+      mono: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+      serif: "'Georgia', 'Cambria', 'Times New Roman', serif",
+    };
+    const codeFontMap: Record<string, string> = {
+      jetbrains: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+      cascadia: "'Cascadia Code', 'Cascadia Mono', Consolas, monospace",
+      fira: "'Fira Code', 'Cascadia Code', Consolas, monospace",
+      consolas: "Consolas, 'Courier New', monospace",
+    };
+    const basePx = Math.max(12, Math.min(18, Math.round(config?.uiFontSize ?? 14)));
+    root.style.setProperty('--sa-font-ui', uiFontMap[config?.uiFontFamily || 'inter'] || uiFontMap.inter);
+    root.style.setProperty(
+      '--sa-font-code',
+      codeFontMap[config?.codeFontFamily || 'jetbrains'] || codeFontMap.jetbrains
+    );
+    root.style.setProperty('--sa-font-size', `${basePx}px`);
+    window.dispatchEvent(new Event('otto:typography-changed'));
+  }, [
+    config?.theme,
+    config?.uiDensity,
+    config?.animationsEnabled,
+    config?.uiFontFamily,
+    config?.codeFontFamily,
+    config?.uiFontSize,
+  ]);
+
+  // Global Ctrl+, (Settings) and F1 (Field Manual & Docs) shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+      } else if (e.key === 'F1') {
+        e.preventDefault();
+        setDocsOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const selectThread = useCallback(
+    (threadId: 'lead' | string, switchToChat = true) => {
+      setActiveThreadId(threadId);
+      if (threadId !== 'lead') {
+        void api.rabbitMarkRead(threadId);
+      }
+      if (switchToChat) {
+        setViewMode('chat');
+        setLayoutState((prev) => {
+          const next = findPanelInLayout(prev, 'chat')
+            ? activatePanelInLayout(prev, 'chat')
+            : addPanelToFirstPane(prev, 'chat');
+          void api.saveLayout(next);
+          return next;
+        });
+      }
+    },
+    [api]
+  );
+
+  const cycleThread = useCallback(
+    (dir: -1 | 1) => {
+      const order: ('lead' | string)[] = ['lead', ...rabbitsRef.current.map((r) => r.id)];
+      if (order.length <= 1) return;
+      const idx = Math.max(0, order.indexOf(activeThreadRef.current));
+      const next = order[(idx + dir + order.length) % order.length];
+      selectThread(next, true);
+    },
+    [selectThread]
+  );
+
+  const spawnRabbit = useCallback(
+    async (payload: {
+      name?: string;
+      role: string;
+      task: string;
+      model?: string;
+      copilotMode?: CodeCopilotMode;
+      images?: ChatImageAttachment[];
+      attachments?: { path: string; name: string }[];
+      openImmediately?: boolean;
+    }): Promise<RabbitRecord> => {
+      const res = await api.rabbitSpawn({
+        name: payload.name,
+        role: payload.role,
+        task: payload.task,
+        model: payload.model,
+        createdBy: 'user',
+        copilotMode: payload.copilotMode,
+        images: payload.images,
+        attachments: payload.attachments,
+        waitForResult: false,
+      });
+      if (payload.openImmediately) {
+        selectThread(res.rabbit.id, true);
+      }
+      return res.rabbit;
+    },
+    [api, selectThread]
+  );
+
+  const sendRabbitMessage = useCallback(
+    async (payload: {
+      rabbitId: string;
+      content: string;
+      images?: ChatImageAttachment[];
+      attachments?: { path: string; name: string }[];
+      modelOverride?: string;
+    }) => {
+      await api.rabbitSendMessage({
+        rabbitId: payload.rabbitId,
+        sender: 'user',
+        content: payload.content,
+        images: payload.images,
+        attachments: payload.attachments,
+        modelOverride: payload.modelOverride,
+        waitForResult: false,
+      });
+    },
+    [api]
+  );
+
+  const stopRabbit = useCallback(
+    async (rabbitId: string) => {
+      await api.rabbitStop(rabbitId);
+    },
+    [api]
+  );
+
+  const deleteRabbit = useCallback(
+    async (rabbitId: string) => {
+      await api.rabbitDelete(rabbitId);
+      if (activeThreadRef.current === rabbitId) {
+        setActiveThreadId('lead');
+      }
+    },
+    [api]
+  );
+
+  const forwardRabbitToLead = useCallback(
+    async (rabbitId: string, summary?: string) => {
+      await api.rabbitForwardToLead(rabbitId, summary);
+    },
+    [api]
+  );
+
+  const clearFinishedRabbits = useCallback(async () => {
+    await api.rabbitsClearFinished();
+  }, [api]);
+
+  // Initial hydration (Split Stage 1 instant local reads <15ms from Stage 2 slow subprocess/network probes
+  // so the UI NEVER renders stale fallback layout/config and suddenly swaps 10–20s later!)
+  useEffect(() => {
+    let mounted = true;
+
+    // Each optional read falls back on failure so one broken store (e.g. a corrupt graph file) can't
+    // leave the whole app stuck on "Loading view..." forever.
+    const soft = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
+      p.catch((err) => {
+        console.warn(`[Otto] Initial load of ${label} failed:`, err);
+        return fallback;
+      });
+
+    // Stage 1: Instant local JSON / in-memory state (< 15ms)
+    (async () => {
+      try {
+        const [
+          cfg,
+          savedLayout,
+          savedSessions,
+          allTools,
+          savedGraph,
+          logs,
+          mem,
+          rStats,
+          sStatus,
+          initLogs,
+          initCkpts,
+          initDiags,
+          initRabbits,
+          initReports,
+          initTimers,
+        ] = await Promise.all([
+          api.getConfig(),
+          soft('layout', api.getLayout(), getLayoutPreset('companion')),
+          soft('sessions', api.getSessions(), [] as ChatSession[]),
+          soft('tools', api.getTools(), [] as AgentToolDef[]),
+          soft('graph', api.getGraph(), { workspacePath: '', indexedAt: 0, nodes: [], edges: [] } as KnowledgeGraph),
+          soft('audit log', api.getAuditLogs(), [] as SafetyAuditEntry[]),
+          soft('memory', api.memoryGet(), null as MemoryState | null),
+          soft('code index stats', api.codeIndexStats(), null as RepoMapStats | null),
+          soft('script status', api.scriptStatus(), { running: false, command: '' } as ScriptRunStatus),
+          soft('logs', api.getLogs(), [] as DiagnosticLogEntry[]),
+          soft('checkpoints', api.checkpointsList(), [] as CheckpointRecord[]),
+          soft('diagnostics', api.diagnosticsGet(), [] as CodeDiagnostic[]),
+          soft('rabbits', api.rabbitsList(), [] as RabbitRecord[]),
+          soft('rabbit reports', api.rabbitsReports(), [] as RabbitLeadReport[]),
+          soft('timers', api.timersList(), [] as AgentTimerRecord[]),
+        ]);
+        if (!mounted) return;
+        configRef.current = cfg;
+        setConfig(cfg);
+        setBootError(null);
+        {
+          let lay = dropUnknownPanels(savedLayout || getLayoutPreset('companion'), Object.keys(PANEL_CATALOG));
+          // One-time: existing layouts gain the Sessions pane on the far left (closable like any pane).
+          if (!localStorage.getItem('otto.sessionsPaneAdded')) {
+            localStorage.setItem('otto.sessionsPaneAdded', '1');
+            const withSessions = withSessionsPane(lay);
+            if (withSessions !== lay) {
+              lay = withSessions;
+              void api.saveLayout(lay);
+            }
+          }
+          setLayoutState(lay);
+        }
+        setSessions(savedSessions);
+        setActiveSessionId(savedSessions[0]?.id || '');
+        setTools(allTools);
+        setGraph(savedGraph);
+        setAuditLogs(logs);
+        setMemoryState(mem);
+        setRepoStats(rStats);
+        setScriptStatus(sStatus);
+        setLogs(initLogs);
+        setCheckpoints(initCkpts);
+        setDiagnostics(initDiags);
+        setRabbits(initRabbits);
+        setRabbitReports(initReports);
+        setActiveTimers(initTimers);
+      } catch (err) {
+        console.error('[Otto] Failed to load configuration:', err);
+        if (mounted) setBootError(describeError(err));
+      }
+    })();
+
+    // Stage 2: Non-blocking external probes (Ollama HTTP, GPU/RAM nvidia-smi, Python/SAPI voice check)
+    void api
+      .ollamaStatus()
+      .then((status) => {
+        if (!mounted) return;
+        setOllamaStatus(status);
+        if (configRef.current && !configRef.current.onboardingCompleted && status.installedModels.length === 0) {
+          setOnboardingOpen(true);
+        }
+      })
+      .catch(() => {});
+    void api
+      .systemMetrics()
+      .then((sys) => {
+        if (mounted) setMetrics(sys);
+      })
+      .catch(() => {});
+    void api
+      .voiceCapabilities()
+      .then((vCaps) => {
+        if (mounted) setVoiceCaps(vCaps);
+      })
+      .catch(() => {});
+
+    // Status poll. Skips the state update when nothing changed, because every update re-renders the
+    // entire shell; a failed probe must not surface as an unhandled rejection every 6 seconds.
+    let lastOllamaJson = '';
+    let pollInFlight = false;
+    const poll = setInterval(async () => {
+      if (pollInFlight) return;
+      pollInFlight = true;
+      try {
+        const [st, sys] = await Promise.all([
+          api.ollamaStatus().catch(() => null),
+          api.systemMetrics().catch(() => null),
+        ]);
+        if (!mounted) return;
+        if (st) {
+          const json = JSON.stringify(st);
+          if (json !== lastOllamaJson) {
+            lastOllamaJson = json;
+            setOllamaStatus(st);
+          }
+        }
+        if (sys) setMetrics(sys);
+      } finally {
+        pollInFlight = false;
+      }
+    }, 6000);
+
+    const scheduleStreamFlush = () => {
+      if (streamFlushTimerRef.current) return;
+      streamFlushTimerRef.current = setTimeout(() => {
+        streamFlushTimerRef.current = null;
+        if (!mounted) return;
+        const agentBuf = agentTokenBufRef.current;
+        if (agentBuf.size > 0) {
+          const pending = new Map(agentBuf);
+          agentBuf.clear();
+          setStreaming((prev) => {
+            const b = prev.active ? pending.get(prev.sessionId) : undefined;
+            if (!b || (!b.content && !b.thinking)) return prev;
+            return {
+              ...prev,
+              content: b.content ? prev.content + b.content : prev.content,
+              thinking: b.thinking ? prev.thinking + b.thinking : prev.thinking,
+              chain: b.thinking ? chainAddThinking(prev.chain, b.thinking) : prev.chain,
+            };
+          });
+        }
+        const rabbitBuf = rabbitTokenBufRef.current;
+        if (rabbitBuf.size > 0) {
+          const pending = new Map(rabbitBuf);
+          rabbitBuf.clear();
+          setRabbitStreams((prev) => {
+            let next = prev;
+            pending.forEach((b, rabbitId) => {
+              if (!b.content && !b.thinking) return;
+              const cur = next[rabbitId] || {
+                content: '',
+                thinking: '',
+                status: 'Working...',
+                toolCalls: [],
+              };
+              if (next === prev) next = { ...prev };
+              next[rabbitId] = {
+                ...cur,
+                content: cur.content + b.content,
+                thinking: cur.thinking + b.thinking,
+              };
+            });
+            return next;
+          });
+        }
+      }, STREAM_FLUSH_MS);
+    };
+
+    const bufferAgentChunk = (sessionId: string, field: 'content' | 'thinking', text: string) => {
+      if (!text) return;
+      const buf = agentTokenBufRef.current;
+      const cur = buf.get(sessionId) || { content: '', thinking: '' };
+      cur[field] += text;
+      buf.set(sessionId, cur);
+      scheduleStreamFlush();
+    };
+
+    const bufferRabbitChunk = (rabbitId: string, field: 'content' | 'thinking', text: string) => {
+      if (!text) return;
+      const buf = rabbitTokenBufRef.current;
+      const cur = buf.get(rabbitId) || { content: '', thinking: '' };
+      cur[field] += text;
+      buf.set(rabbitId, cur);
+      scheduleStreamFlush();
+    };
+
+    const unsubs = [
+      api.onConfigUpdated((nextCfg) => {
+        configRef.current = nextCfg;
+        setConfig(nextCfg);
+        void api.getTools().then(setTools);
+      }),
+      api.onLogEntry((entry) => {
+        setLogs((prev) => [entry, ...prev].slice(0, 300));
+      }),
+      api.onCheckpointsUpdated((list) => setCheckpoints(list)),
+      api.onDiagnosticsUpdated((list) => setDiagnostics(list)),
+      api.onRabbitsUpdated((list) => {
+        setRabbits(list);
+        if (
+          activeThreadRef.current !== 'lead' &&
+          !list.some((r) => r.id === activeThreadRef.current)
+        ) {
+          setActiveThreadId('lead');
+        }
+      }),
+      api.onRabbitLeadReport((rep) => {
+        setRabbitReports((prev) => [rep, ...prev.slice(0, 39)]);
+        // An Ottobot wrote to Otto directly (a question, an answer, a finished job): wake an idle lead.
+        if (rep.kind === 'message') wakeLeadRef.current(rep);
+      }),
+      api.onRabbitStream((ev) => {
+        if (ev.type === 'token') {
+          if (ev.token) bufferRabbitChunk(ev.rabbitId, 'content', ev.token);
+          return;
+        }
+        if (ev.type === 'thinking') {
+          if (ev.chunk) bufferRabbitChunk(ev.rabbitId, 'thinking', ev.chunk);
+          return;
+        }
+        if (ev.type === 'done') rabbitTokenBufRef.current.delete(ev.rabbitId);
+        setRabbitStreams((prev) => {
+          const cur = prev[ev.rabbitId] || {
+            content: '',
+            thinking: '',
+            status: 'Working...',
+            toolCalls: [],
+          };
+          if (ev.type === 'done') {
+            if (!(ev.rabbitId in prev)) return prev;
+            const next = { ...prev };
+            delete next[ev.rabbitId];
+            return next;
+          }
+          if (ev.type === 'status' && ev.status) {
+            return { ...prev, [ev.rabbitId]: { ...cur, status: ev.status } };
+          }
+          if (ev.type === 'tool' && ev.record) {
+            const idx = cur.toolCalls.findIndex((t) => t.id === ev.record!.id);
+            const nextCalls =
+              idx >= 0
+                ? cur.toolCalls.map((t, i) => (i === idx ? ev.record! : t))
+                : [...cur.toolCalls, ev.record!];
+            return { ...prev, [ev.rabbitId]: { ...cur, toolCalls: nextCalls } };
+          }
+          return prev;
+        });
+      }),
+      api.onGraphUpdated((g) => setGraph(g)),
+      api.onSessionsUpdated((s) => setSessions(s)),
+      api.onPanelDocked((pid) => {
+        setDetachedPanels((prev) => prev.filter((p) => p !== pid));
+      }),
+      api.onPullProgress((ev) => {
+        setPullProgress((prev) => ({ ...prev, [ev.model]: ev }));
+        if (ev.done) {
+          void api.ollamaStatus().then(setOllamaStatus);
+        }
+      }),
+      api.onApprovalRequest((req) =>
+        setApprovalQueue((prev) => (prev.some((a) => a.id === req.id) ? prev : [...prev, req]))
+      ),
+      api.onQuestionRequest((q) =>
+        setQuestionQueue((prev) => (prev.some((x) => x.id === q.id) ? prev : [...prev, q]))
+      ),
+      api.onTimersUpdated((list) => setActiveTimers(list)),
+      api.onUiAction((ev) => {
+        if (ev.type === 'switch_view' && ev.viewMode) {
+          setViewMode(ev.viewMode);
+        } else if (ev.type === 'continue_in_code' || ev.type === 'open_file') {
+          setPendingCodeHandoff({
+            summary: ev.handoffSummary,
+            filePath: ev.filePath,
+            line: ev.line,
+            nonce: Date.now(),
+          });
+          setViewMode('code');
+        } else if (ev.type === 'open_settings') {
+          setSettingsSection(ev.settingsSection || 'general');
+          setSettingsOpen(true);
+        } else if (ev.type === 'open_panel' && ev.panelId) {
+          setViewMode('chat');
+          setLayoutState((prev) => {
+            const next = findPanelInLayout(prev, ev.panelId!)
+              ? activatePanelInLayout(prev, ev.panelId!)
+              : addPanelToFirstPane(prev, ev.panelId!);
+            void api.saveLayout(next);
+            return next;
+          });
+        } else if (ev.type === 'spider_command' && ev.spiderCommand) {
+          setSpiderCommand(ev.spiderCommand);
+        }
+      }),
+      api.onShellOutput((ev) => enqueueShellLine(ev.data, ev.stream)),
+      api.onAgentToken(({ sessionId, token }) => {
+        bufferAgentChunk(sessionId, 'content', token);
+      }),
+      api.onAgentReset(({ sessionId, reason }) => {
+        // Tokens buffered before the reset belong to the discarded draft.
+        const buffered = agentTokenBufRef.current.get(sessionId);
+        if (buffered) buffered.content = '';
+        setStreaming((prev) =>
+          prev.active && prev.sessionId === sessionId
+            ? { ...prev, content: '', status: reason || 'Redirecting to real file edit...' }
+            : prev
+        );
+      }),
+      api.onAgentTasks(({ sessionId, tasks }) => {
+        setStreaming((prev) => (prev.active && prev.sessionId === sessionId ? { ...prev, tasks } : prev));
+      }),
+      api.onAgentThinking(({ sessionId, chunk }) => {
+        bufferAgentChunk(sessionId, 'thinking', chunk);
+      }),
+      api.onAgentTool(({ sessionId, record }) => {
+        // Thinking still waiting in the flush buffer happened before this call: place it first.
+        const buffered = agentTokenBufRef.current.get(sessionId);
+        const pendingThinking = buffered?.thinking || '';
+        if (buffered) buffered.thinking = '';
+        setStreaming((prev) => {
+          if (!prev.active || prev.sessionId !== sessionId) return prev;
+          const idx = prev.toolCalls.findIndex((t) => t.id === record.id);
+          const nextCalls =
+            idx >= 0
+              ? prev.toolCalls.map((t, i) => (i === idx ? record : t))
+              : [...prev.toolCalls, record];
+          const chain = chainAddTool(chainAddThinking(prev.chain, pendingThinking), record.id);
+          return {
+            ...prev,
+            thinking: pendingThinking ? prev.thinking + pendingThinking : prev.thinking,
+            toolCalls: nextCalls,
+            chain,
+          };
+        });
+      }),
+      api.onAgentGraph(({ sessionId, nodes }) => {
+        setStreaming((prev) =>
+          prev.active && prev.sessionId === sessionId ? { ...prev, graphNodes: nodes } : prev
+        );
+      }),
+      api.onAgentStatus(({ sessionId, status }) => {
+        setStreaming((prev) =>
+          prev.active && prev.sessionId === sessionId ? { ...prev, status } : prev
+        );
+      }),
+      api.onAgentBudget(({ budget }) => setLastBudget(budget)),
+      api.onAgentAwareness((ev) => setAwareness(ev)),
+      api.onProposedEdit((edit) => setProposedEdits((prev) => [edit, ...prev].slice(0, 20))),
+      api.onScriptStatus((st) => setScriptStatus(st)),
+      api.onMemoryUpdated((mem) => setMemoryState(mem)),
+      api.onRepoStatsUpdated((st) => setRepoStats(st)),
+    ];
+
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setViewMode((m) => (m === 'chat' ? 'code' : 'chat'));
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+
+    return () => {
+      mounted = false;
+      clearInterval(poll);
+      if (streamFlushTimerRef.current) {
+        clearTimeout(streamFlushTimerRef.current);
+        streamFlushTimerRef.current = null;
+      }
+      agentTokenBufRef.current.clear();
+      rabbitTokenBufRef.current.clear();
+      window.removeEventListener('keydown', onGlobalKey);
+      unsubs.forEach((u) => u());
+    };
+  }, [api, enqueueShellLine]);
+
+  const configSaveGenRef = useRef(0);
+  const updateConfig = useCallback(
+    async (updater: AgentConfig | ((prev: AgentConfig) => AgentConfig)) => {
+      const cur = configRef.current;
+      if (!cur) return;
+      const next = typeof updater === 'function' ? updater(cur) : updater;
+      configRef.current = next;
+      setConfig(next);
+      const gen = ++configSaveGenRef.current;
+      const saved = await api.saveConfig(next);
+      // A newer edit started while this save was in flight: keep the newer local config instead of
+      // snapping back to this older saved copy (which dropped fast typing/toggles).
+      if (gen !== configSaveGenRef.current) return;
+      configRef.current = saved;
+      setConfig(saved);
+    },
+    [api]
+  );
+
+  const setLayout = useCallback(
+    (next: LayoutNode | ((prev: LayoutNode) => LayoutNode), opts?: { persist?: boolean }) => {
+      const persist = opts?.persist !== false;
+      setLayoutState((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        if (persist) {
+          // Deferred so the IPC write never runs inside React's (possibly double-invoked) updater.
+          queueMicrotask(() => void api.saveLayout(resolved).catch(() => {}));
+        }
+        return resolved;
+      });
+    },
+    [api]
+  );
+
+  const applyLayoutPreset = useCallback(
+    (preset: LayoutPresetName) => {
+      const next = getLayoutPreset(preset);
+      setLayout(next);
+    },
+    [setLayout]
+  );
+
+  const focusPanel = useCallback(
+    (panelId: PanelId) => {
+      setLayoutState((prev) => {
+        const next = findPanelInLayout(prev, panelId)
+          ? activatePanelInLayout(prev, panelId)
+          : addPanelToFirstPane(prev, panelId);
+        void api.saveLayout(next);
+        return next;
+      });
+    },
+    [api]
+  );
+
+  const openSideChatSplit = useCallback(
+    async (side: 'left' | 'right' | 'bottom' = 'right') => {
+      setViewMode('chat');
+      const countChatPanes = (n: LayoutNode): number =>
+        n.type === 'pane'
+          ? n.tabs.includes('chat')
+            ? 1
+            : 0
+          : n.children.reduce((acc, c) => acc + countChatPanes(c), 0);
+
+      setLayoutState((prev) => {
+        // If a side chat pane already exists, focus it cleanly instead of infinite nesting
+        if (countChatPanes(prev) >= 2) {
+          const focused = activatePanelInLayout(prev, 'chat');
+          void api.saveLayout(focused);
+          return focused;
+        }
+        const sidePane: LayoutNode = {
+          type: 'pane',
+          id: `pane-side-chat-${Date.now()}`,
+          tabs: ['chat'],
+          activeTab: 'chat',
+        };
+        const direction = side === 'bottom' ? 'vertical' : 'horizontal';
+        const children = side === 'left' ? [sidePane, prev] : [prev, sidePane];
+        const sizes = side === 'left' ? [34, 66] : side === 'bottom' ? [62, 38] : [64, 36];
+        const next: LayoutNode = {
+          type: 'split',
+          id: `split-side-chat-${Date.now()}`,
+          direction,
+          sizes,
+          children,
+        };
+        void api.saveLayout(next);
+        return next;
+      });
+
+      // Spawn a fresh side chat session connected to Lead Otto's shared 4-Tier Meta-Memory
+      const model = configRef.current?.activeModel || 'qwen3.5:9b';
+      const sideSession: ChatSession = {
+        id: `session-side-${Date.now()}`,
+        title: `Side Chat ${sessionsRef.current.length + 1}`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        model,
+        messages: [],
+      };
+      const updated = [sideSession, ...sessionsRef.current];
+      sessionsRef.current = updated;
+      activeSessionRef.current = sideSession.id;
+      setSessions(updated);
+      setActiveSessionId(sideSession.id);
+      setActiveThreadId('lead');
+      await api.saveSessions(updated);
+    },
+    [api]
+  );
+
+  const detachPanel = useCallback(
+    async (panelId: PanelId, bounds?: { x?: number; y?: number }) => {
+      setDetachedPanels((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
+      await api.detachPanel(panelId, bounds);
+    },
+    [api]
+  );
+
+  const createNewSession = useCallback(
+    async (opts?: { parentId?: string; title?: string; brief?: string }) => {
+      const model = configRef.current?.activeModel || 'qwen3.5:9b';
+      const parent = opts?.parentId ? sessionsRef.current.find((s) => s.id === opts.parentId) : undefined;
+      const brief = opts?.brief?.trim() || undefined;
+      const siblings = parent ? sessionsRef.current.filter((s) => s.parentId === parent.id).length : 0;
+      const next: ChatSession = {
+        id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title:
+          opts?.title?.trim() ||
+          (brief ? brief.replace(/\s+/g, ' ').slice(0, 42) : parent ? `${parent.title.slice(0, 30)} · sub ${siblings + 1}` : `Session ${sessionsRef.current.length + 1}`),
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        model,
+        messages: [],
+        ...(parent ? { parentId: parent.id } : {}),
+        ...(brief ? { brief } : {}),
+      };
+      const updated = [next, ...sessionsRef.current];
+      sessionsRef.current = updated;
+      activeSessionRef.current = next.id;
+      setSessions(updated);
+      setActiveSessionId(next.id);
+      await api.saveSessions(updated);
+      return next.id;
+    },
+    [api]
+  );
+
+  const renameSession = useCallback(
+    async (id: string, title: string) => {
+      const t = title.trim().slice(0, 80);
+      if (!t) return;
+      const updated = sessionsRef.current.map((s) => (s.id === id ? { ...s, title: t } : s));
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+    },
+    [api]
+  );
+
+  const reportToParent = useCallback(
+    async (childId: string) => {
+      const child = sessionsRef.current.find((s) => s.id === childId);
+      if (!child?.parentId) return false;
+      const parent = sessionsRef.current.find((s) => s.id === child.parentId);
+      if (!parent) return false;
+      const now = Date.now();
+      const note: ChatMessage = {
+        id: `msg-report-${now}`,
+        role: 'assistant',
+        content: buildReportForParent(child),
+        timestamp: now,
+        model: 'Sub-session report',
+      };
+      const updated = sessionsRef.current.map((s) =>
+        s.id === parent.id
+          ? { ...s, updatedAt: now, messages: [...s.messages, note] }
+          : s.id === child.id
+            ? { ...s, reportedAt: now }
+            : s
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+      return true;
+    },
+    [api]
+  );
+
+  const appendChatNote = useCallback(
+    (command: string, output?: string) => {
+      const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+      if (!curId) return;
+      const now = Date.now();
+      const notes: ChatMessage[] = [{ id: `msg-u-slash-${now}`, role: 'user', content: command, timestamp: now - 1 }];
+      if (output) {
+        notes.push({ id: `msg-slash-${now}`, role: 'assistant', content: `\`\`\`text\n${output}\n\`\`\``, timestamp: now, model: 'Slash command' });
+      }
+      const next = sessionsRef.current.map((s) => (s.id === curId ? { ...s, updatedAt: now, messages: [...s.messages, ...notes] } : s));
+      sessionsRef.current = next;
+      setSessions(next);
+      void api.saveSessions(next).catch(() => {});
+    },
+    [api]
+  );
+
+  const clearActiveChat = useCallback(() => {
+    const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+    if (!curId) return;
+    const next = sessionsRef.current.map((s) => (s.id === curId ? { ...s, updatedAt: Date.now(), messages: [] } : s));
+    sessionsRef.current = next;
+    setSessions(next);
+    void api.saveSessions(next).catch(() => {});
+  }, [api]);
+
+  const truncateChatAt = useCallback(
+    (messageId: string) => {
+      const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+      const next = sessionsRef.current.map((s) => {
+        if (s.id !== curId) return s;
+        const idx = s.messages.findIndex((m) => m.id === messageId);
+        return idx < 0 ? s : { ...s, updatedAt: Date.now(), messages: s.messages.slice(0, idx) };
+      });
+      sessionsRef.current = next;
+      setSessions(next);
+      void api.saveSessions(next).catch(() => {});
+    },
+    [api]
+  );
+
+  const forkChatAt = useCallback(
+    async (messageId: string) => {
+      const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+      const src = sessionsRef.current.find((s) => s.id === curId);
+      if (!src) return;
+      const idx = src.messages.findIndex((m) => m.id === messageId);
+      const fork: ChatSession = {
+        id: `session-${Date.now()}`,
+        title: `${src.title} (fork)`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        model: src.model,
+        messages: idx < 0 ? [...src.messages] : src.messages.slice(0, idx),
+      };
+      const next = [fork, ...sessionsRef.current];
+      sessionsRef.current = next;
+      setSessions(next);
+      activeSessionRef.current = fork.id;
+      setActiveSessionId(fork.id);
+      await api.saveSessions(next);
+    },
+    [api]
+  );
+
+  const deleteSession = useCallback(
+    async (id: string) => {
+      // Sub-sessions survive: they move up to the deleted chat's parent.
+      const filtered = removeSessionKeepChildren(sessionsRef.current, id);
+      if (filtered.length === 0) {
+        const fresh: ChatSession = {
+          id: `session-${Date.now()}`,
+          title: 'Companion Session',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          model: configRef.current?.activeModel || 'qwen3.5:9b',
+          messages: [],
+        };
+        setSessions([fresh]);
+        setActiveSessionId(fresh.id);
+        await api.saveSessions([fresh]);
+        return;
+      }
+      setSessions(filtered);
+      if (activeSessionRef.current === id) setActiveSessionId(filtered[0].id);
+      await api.saveSessions(filtered);
+    },
+    [api]
+  );
+
+  const attachedFilesRef = useRef<AttachedFile[]>(attachedFiles);
+  attachedFilesRef.current = attachedFiles;
+
+  const attachFileToChat = useCallback((file: AttachedFile) => {
+    setAttachedFiles((prev) => (prev.some((f) => f.path === file.path) ? prev : [...prev, file]));
+  }, []);
+
+  const removeAttachment = useCallback((filePath: string) => {
+    setAttachedFiles((prev) => prev.filter((f) => f.path !== filePath));
+  }, []);
+
+  const sendChatMessage = useCallback(
+    async (
+      prompt: string,
+      opts?: {
+        isVoice?: boolean;
+        useCloud?: boolean;
+        images?: ChatImageAttachment[];
+        extraAttachments?: AttachedFile[];
+        copilotMode?: CodeCopilotMode;
+        strideMode?: AgentStrideMode;
+        activeFile?: ActiveFileContext;
+      }
+    ): Promise<ChatMessage | null> => {
+      const trimmed = prompt.trim();
+      if (!trimmed) return null;
+
+      // Commit a sessions array to state *and* the ref immediately, so back-to-back sends (or a send
+      // racing an agent reply) never build on a stale list and drop each other's messages.
+      const commitSessions = (next: ChatSession[]) => {
+        sessionsRef.current = next;
+        setSessions(next);
+        void api.saveSessions(next).catch((err) => console.error('[Otto] Failed to save sessions:', err));
+      };
+
+      // Main-process slash commands (model, safety...) typed anywhere that calls sendChatMessage.
+      // Unknown "/..." text (e.g. a pasted path) is sent to the agent as written.
+      if (findSlash(trimmed, 'chat')?.def.main) {
+        let slashRes: Awaited<ReturnType<typeof api.slashCommand>> | null = null;
+        try {
+          slashRes = await api.slashCommand(trimmed);
+        } catch (err) {
+          console.warn('[Otto] Slash command failed, sending as a normal prompt:', err);
+        }
+        if (slashRes?.handled) {
+          const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+          const now = Date.now();
+          const userMsg: ChatMessage = {
+            id: `msg-u-slash-${now}`,
+            role: 'user',
+            content: trimmed,
+            timestamp: now - 1,
+          };
+          const sysMsg: ChatMessage = {
+            id: `msg-slash-${now}`,
+            role: 'assistant',
+            content: `\`\`\`\n${slashRes.output || 'Done.'}\n\`\`\``,
+            timestamp: now,
+            model: 'Slash command',
+          };
+          commitSessions(
+            sessionsRef.current.map((s) =>
+              s.id === curId
+                ? { ...s, updatedAt: now, messages: [...s.messages, userMsg, sysMsg] }
+                : s
+            )
+          );
+          if (slashRes.action === 'pull_model' && slashRes.payload?.model) {
+            void api.ollamaPull(String(slashRes.payload.model)).catch(() => {});
+          } else if (slashRes.action === 'graph_cmd' && slashRes.payload?.sub === 'rebuild') {
+            void rebuildGraph().catch(() => {});
+          }
+          return sysMsg;
+        }
+      }
+
+      let curSession =
+        sessionsRef.current.find((s) => s.id === activeSessionRef.current) ||
+        sessionsRef.current[0];
+      if (!curSession) {
+        // No sessions yet (fresh install or failed load): create one instead of silently dropping
+        // the user's message.
+        curSession = {
+          id: `session-${Date.now()}`,
+          title: 'Companion Session',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          model: configRef.current?.activeModel || 'qwen3.5:9b',
+          messages: [],
+        };
+        sessionsRef.current = [curSession, ...sessionsRef.current];
+        activeSessionRef.current = curSession.id;
+        setActiveSessionId(curSession.id);
+      }
+      const sessionId = curSession.id;
+      const history = curSession.messages;
+
+      const allAttachments = [...attachedFilesRef.current, ...(opts?.extraAttachments || [])];
+      const userMsg: ChatMessage = {
+        id: `msg-u-${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+        timestamp: Date.now(),
+        attachments: allAttachments.map((a) => ({ path: a.path, name: a.name })),
+        images: opts?.images,
+        voiceOrigin: opts?.isVoice,
+      };
+
+      commitSessions(
+        sessionsRef.current.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                title: s.messages.length === 0 ? trimmed.slice(0, 42) : s.title,
+                updatedAt: Date.now(),
+                messages: [...s.messages, userMsg],
+              }
+            : s
+        )
+      );
+      setAttachedFiles([]);
+
+      const turnId = ++turnSeqRef.current;
+      agentTokenBufRef.current.delete(sessionId);
+      setStreaming({
+        ...IDLE_STREAMING,
+        active: true,
+        sessionId,
+        status: 'Connecting to Ollama...',
+        startedAt: Date.now(),
+      });
+
+      const appendToSession = (msg: ChatMessage) =>
+        commitSessions(
+          sessionsRef.current.map((s) =>
+            s.id === sessionId ? { ...s, updatedAt: Date.now(), messages: [...s.messages, msg] } : s
+          )
+        );
+
+      try {
+        const assistantMsg = await api.agentSend({
+          sessionId,
+          history,
+          userPrompt: trimmed,
+          attachments: allAttachments,
+          images: opts?.images,
+          isVoice: opts?.isVoice,
+          useCloud: opts?.useCloud,
+          copilotMode: opts?.copilotMode,
+          strideMode: opts?.strideMode || configRef.current?.strideMode || 'instinct',
+          activeFile: opts?.activeFile,
+        });
+        appendToSession(assistantMsg);
+        void refreshAuditLogs().catch(() => {});
+        // Steers that arrived after the turn could use them go out as the next message.
+        if (assistantMsg.unconsumedSteers?.length) {
+          const text = assistantMsg.unconsumedSteers.join('\n\n');
+          const stride = opts?.strideMode;
+          setTimeout(() => void sendChatRef.current?.(text, { strideMode: stride }), 0);
+        }
+        return assistantMsg;
+      } catch (err) {
+        const errMsg: ChatMessage = {
+          id: `msg-err-${Date.now()}`,
+          role: 'assistant',
+          content: `**Unable to complete response:** ${describeError(err)}`,
+          timestamp: Date.now(),
+          model: configRef.current?.activeModel,
+        };
+        appendToSession(errMsg);
+        return errMsg;
+      } finally {
+        agentTokenBufRef.current.delete(sessionId);
+        // Only clear the live turn if a newer turn hasn't taken over the streaming state meanwhile.
+        if (turnSeqRef.current === turnId) {
+          setStreaming(IDLE_STREAMING);
+        }
+      }
+    },
+    [api, rebuildGraph, refreshAuditLogs]
+  );
+
+  const sendChatRef = useRef(sendChatMessage);
+  sendChatRef.current = sendChatMessage;
+
+  // ---- Ottobot -> Otto wake-ups ----
+  // A busy lead reads Ottobot messages between its steps; an idle one used to leave them unread until
+  // the user's next message, so an Ottobot's question went nowhere. Batch what arrives within ~1.5s
+  // into one turn, and cap wake-ups (6 per 10 minutes) so two agents cannot keep each other going.
+  const pendingWakeRef = useRef<RabbitLeadReport[]>([]);
+  const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wakeTimesRef = useRef<number[]>([]);
+  const fireLeadWake = useCallback(async () => {
+    wakeTimerRef.current = null;
+    if (streamingRef.current.active) {
+      // Mid-turn: the runner shows them to Otto between steps. Check again once this turn ends.
+      wakeTimerRef.current = setTimeout(() => void fireLeadWake(), 3000);
+      return;
+    }
+    const queued = pendingWakeRef.current.splice(0);
+    if (queued.length === 0) return;
+    // Only what Otto has not read yet: a turn that was running may have answered it already.
+    const stored = await api.rabbitsReports().catch(() => [] as RabbitLeadReport[]);
+    const unread = new Set(stored.filter((r) => !r.read).map((r) => r.id));
+    const batch = queued.filter((r) => unread.has(r.id));
+    if (batch.length === 0 || streamingRef.current.active) return;
+    const now = Date.now();
+    wakeTimesRef.current = wakeTimesRef.current.filter((t) => now - t < 10 * 60_000);
+    if (wakeTimesRef.current.length >= 6) return;
+    wakeTimesRef.current.push(now);
+    const text = batch.map((r) => `[Message from Ottobot ${r.rabbitName}] ${r.summary}`).join('\n\n');
+    void sendChatRef.current?.(text);
+  }, [api]);
+  const wakeLeadRef = useRef<(rep: RabbitLeadReport) => void>(() => {});
+  wakeLeadRef.current = (rep: RabbitLeadReport) => {
+    pendingWakeRef.current.push(rep);
+    if (!wakeTimerRef.current) wakeTimerRef.current = setTimeout(() => void fireLeadWake(), 1500);
+  };
+
+  const abortChat = useCallback(async () => {
+    await api.agentAbort();
+  }, [api]);
+
+  const steerChat = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      const accepted = await api.agentSteer(trimmed).catch(() => false);
+      if (!accepted) return false;
+      const sid = streamingRef.current.sessionId || activeSessionRef.current;
+      const now = Date.now();
+      const msg: ChatMessage = { id: `msg-u-steer-${now}`, role: 'user', content: trimmed, timestamp: now, steer: true };
+      const next = sessionsRef.current.map((s) => (s.id === sid ? { ...s, updatedAt: now, messages: [...s.messages, msg] } : s));
+      sessionsRef.current = next;
+      setSessions(next);
+      void api.saveSessions(next).catch(() => {});
+      return true;
+    },
+    [api]
+  );
+
+  // Always-On Wake Word Listener ("Hey Otto...") — runs in main window when toggled ON
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const isMainWindow = !params.get('mode') && !params.get('detached');
+    if (!isMainWindow || !config?.voice.wakeWordEnabled) {
+      if (wakeArmTimerRef.current) {
+        clearTimeout(wakeArmTimerRef.current);
+        wakeArmTimerRef.current = null;
+      }
+      wakeArmedUntilRef.current = 0;
+      setWakeWordState((prev) =>
+        prev.status === 'off' ? prev : { ...prev, status: 'off', level: 0, error: undefined }
+      );
+      return;
+    }
+
+    let cancelled = false;
+    let lastLevelAt = 0;
+    const listener = new AlwaysOnWakeWordListener();
+    setWakeWordState((prev) => ({ ...prev, status: 'listening', error: undefined }));
+
+    const runWakeCommand = async (commandText: string) => {
+      const cmd = commandText.trim();
+      if (!cmd) return;
+      wakeBusyRef.current = true;
+      wakeArmedUntilRef.current = 0;
+      if (wakeArmTimerRef.current) {
+        clearTimeout(wakeArmTimerRef.current);
+        wakeArmTimerRef.current = null;
+      }
+      setWakeWordState((prev) => ({
+        ...prev,
+        status: 'executing',
+        lastCommand: cmd,
+        level: 0,
+      }));
+      dispatchSpiderCommand(
+        [{ action: 'express', emotion: 'happy', caption: cmd.slice(0, 38) }],
+        'user'
+      );
+
+      try {
+        const reply = await sendChatMessage(cmd, { isVoice: true });
+        const vCfg = configRef.current?.voice;
+        if (reply?.content && vCfg?.autoSpeakResponses) {
+          const cleanSpeech = reply.content
+            .replace(/```[\s\S]*?```/g, ' code block ')
+            .replace(/`([^`]+)`/g, '$1')
+            .replace(/[*#_~>[\]]+/g, '')
+            .replace(/https?:\/\/\S+/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 380);
+          if (cleanSpeech) {
+            if (vCfg.ttsEngine === 'web-speech') {
+              await speakViaWebSpeech(
+                cleanSpeech,
+                vCfg.ttsRate,
+                vCfg.ttsPitch,
+                vCfg.ttsVoice || undefined
+              );
+            } else {
+              await api.voiceSpeak(cleanSpeech, vCfg.ttsVoice || undefined, vCfg.ttsRate);
+            }
+          }
+        }
+      } finally {
+        wakeCooldownUntilRef.current = Date.now() + 650;
+        wakeBusyRef.current = false;
+        if (!cancelled) {
+          setWakeWordState((prev) => ({ ...prev, status: 'listening', level: 0 }));
+        }
+      }
+    };
+
+    void listener.start({
+      getThreshold: () => configRef.current?.voice.vadThreshold ?? 0.018,
+      getSilenceMs: () => Math.min(1150, configRef.current?.voice.vadSilenceMs ?? 1000),
+      isPaused: () => wakeBusyRef.current || Date.now() < wakeCooldownUntilRef.current,
+      onLevel: (lvl) => {
+        // The mic meter only feeds a small Settings bar, but every state change re-renders the whole
+        // shell, so cap it at ~8 updates/s.
+        const now = performance.now();
+        if (cancelled || now - lastLevelAt < 120) return;
+        lastLevelAt = now;
+        setWakeWordState((prev) =>
+          Math.abs(prev.level - lvl) > 0.03 ? { ...prev, level: lvl } : prev
+        );
+      },
+      onUtterance: (wavBase64) => {
+        if (cancelled || wakeBusyRef.current) return;
+        wakeBusyRef.current = true;
+        setWakeWordState((prev) => ({ ...prev, status: 'transcribing', level: 0 }));
+
+        void (async () => {
+          try {
+            const res = await api.voiceTranscribe(wavBase64);
+            const text = (res.text || '').trim();
+            if (cancelled) return;
+            if (!text) {
+              wakeBusyRef.current = false;
+              setWakeWordState((prev) => ({
+                ...prev,
+                status: Date.now() < wakeArmedUntilRef.current ? 'armed' : 'listening',
+              }));
+              return;
+            }
+
+            setWakeWordState((prev) => ({ ...prev, lastHeard: text }));
+            const phrase = configRef.current?.voice.wakeWordPhrase || 'hey otto';
+            const hit = extractWakeWordCommand(text, phrase);
+
+            if (hit.matched) {
+              playWakeChime('wake');
+              if (hit.command.length >= 2) {
+                await runWakeCommand(hit.command);
+                return;
+              }
+              // Bare wake phrase ("Hey Otto") -> arm for 8 seconds to capture the follow-up command!
+              wakeArmedUntilRef.current = Date.now() + 8500;
+              wakeBusyRef.current = false;
+              setWakeWordState((prev) => ({ ...prev, status: 'armed', level: 0 }));
+              dispatchSpiderCommand(
+                [{ action: 'express', emotion: 'curious', caption: 'Listening...' }],
+                'user'
+              );
+              if (wakeArmTimerRef.current) clearTimeout(wakeArmTimerRef.current);
+              wakeArmTimerRef.current = setTimeout(() => {
+                if (!cancelled && Date.now() >= wakeArmedUntilRef.current) {
+                  wakeArmedUntilRef.current = 0;
+                  setWakeWordState((prev) =>
+                    prev.status === 'armed' ? { ...prev, status: 'listening' } : prev
+                  );
+                }
+              }, 8600);
+              return;
+            }
+
+            // If armed from a bare "Hey Otto", treat this utterance as the command!
+            if (Date.now() < wakeArmedUntilRef.current && text.length >= 2) {
+              await runWakeCommand(text);
+              return;
+            }
+
+            wakeBusyRef.current = false;
+            setWakeWordState((prev) => ({ ...prev, status: 'listening' }));
+          } catch (err) {
+            wakeBusyRef.current = false;
+            if (!cancelled) {
+              setWakeWordState((prev) => ({
+                ...prev,
+                status: 'listening',
+                error: err instanceof Error ? err.message : 'Transcription error',
+              }));
+            }
+          }
+        })();
+      },
+      onError: (msg) => {
+        if (!cancelled) {
+          setWakeWordState((prev) => ({ ...prev, status: 'error', error: msg, level: 0 }));
+        }
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      if (wakeArmTimerRef.current) {
+        clearTimeout(wakeArmTimerRef.current);
+        wakeArmTimerRef.current = null;
+      }
+      wakeBusyRef.current = false;
+      wakeArmedUntilRef.current = 0;
+      listener.stop();
+    };
+  }, [api, config?.voice.wakeWordEnabled, dispatchSpiderCommand, sendChatMessage]);
+
+  const resolveApproval = useCallback(
+    async (approved: boolean, allowForSession = false) => {
+      if (!pendingApproval) return;
+      const id = pendingApproval.id;
+      if (resolvedRequestIdsRef.current.has(id)) return; // double-click guard
+      resolvedRequestIdsRef.current.add(id);
+      setApprovalQueue((prev) => prev.filter((a) => a.id !== id));
+      try {
+        await api.resolveApproval(id, { approved, allowForSession });
+      } catch (err) {
+        console.error('[Otto] Failed to deliver approval decision:', err);
+      }
+      void refreshAuditLogs().catch(() => {});
+    },
+    [api, pendingApproval, refreshAuditLogs]
+  );
+
+  return (
+    <AppContext.Provider
+      value={{
+        viewMode,
+        setViewMode,
+        commandPaletteOpen,
+        setCommandPaletteOpen,
+        settingsOpen,
+        settingsSection,
+        openSettings,
+        closeSettings,
+        docsOpen,
+        openDocs,
+        closeDocs,
+        pendingQuestion,
+        resolveQuestion,
+        activeTimers,
+        pendingCodeHandoff,
+        clearCodeHandoff,
+        continueInCodeMode,
+        spiderCommand,
+        dispatchSpiderCommand,
+        clearSpiderCommand,
+        collabModalOpen,
+        setCollabModalOpen,
+        collabState,
+        config,
+        updateConfig,
+        layout,
+        setLayout,
+        bootError,
+        applyLayoutPreset,
+        focusPanel,
+        openSideChatSplit,
+        detachedPanels,
+        detachPanel,
+        ollamaStatus,
+        refreshOllama,
+        metrics,
+        pullProgress,
+        startModelPull,
+        dismissPullProgress,
+        logs,
+        clearLogs,
+        sessions,
+        activeSessionId,
+        setActiveSessionId,
+        createNewSession,
+        renameSession,
+        reportToParent,
+        appendChatNote,
+        clearActiveChat,
+        truncateChatAt,
+        forkChatAt,
+        deleteSession,
+        streaming,
+        lastBudget,
+        awareness,
+        sendChatMessage,
+        abortChat,
+        steerChat,
+        proposedEdits,
+        acceptProposedEdit,
+        rejectProposedEdit,
+        checkpoints,
+        restoreCheckpoint,
+        diagnostics,
+        runDiagnostics,
+        onboardingOpen,
+        setOnboardingOpen,
+        memoryState,
+        refreshMemory,
+        repoStats,
+        rebuildCodeIndex,
+        scriptStatus,
+        attachedFiles,
+        attachFileToChat,
+        removeAttachment,
+        tools,
+        refreshTools,
+        graph,
+        refreshGraph,
+        rebuildGraph,
+        pendingApproval,
+        pendingApprovalCount: approvalQueue.length,
+        resolveApproval,
+        auditLogs,
+        refreshAuditLogs,
+        voiceCaps,
+        refreshVoiceCaps,
+        wakeWordState,
+        shellLines,
+        appendShellLine,
+        clearShellLines,
+        rabbits,
+        rabbitStreams,
+        rabbitReports,
+        activeThreadId,
+        selectThread,
+        cycleThread,
+        spawnRabbit,
+        sendRabbitMessage,
+        stopRabbit,
+        deleteRabbit,
+        forwardRabbitToLead,
+        clearFinishedRabbits,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

@@ -1,0 +1,657 @@
+@import "tailwindcss";
+
+/* =====================================================================
+   SimpleAgent Theme Engine (Default: Sleek Cyberpunk)
+   Controlled dynamically via <html data-theme="..."> or Jack's app_set_theme tool
+   ===================================================================== */
+:root,
+[data-theme="cyberpunk"] {
+  --sa-bg: #07090f;
+  --sa-panel: #0b0f19;
+  --sa-surface: #101522;
+  --sa-surface-2: #151c2e;
+  --sa-border: rgba(34, 211, 238, 0.14);
+  --sa-border-strong: rgba(34, 211, 238, 0.42);
+  --sa-text: #f1f5f9;
+  --sa-text-muted: #94a3b8;
+  --sa-accent: #22d3ee;
+  --sa-accent-soft: rgba(34, 211, 238, 0.13);
+  --sa-accent-2: #34d399;
+  --sa-magma: #f97316;
+  --sa-glow: rgba(34, 211, 238, 0.18);
+}
+
+[data-theme="obsidian"] {
+  --sa-bg: #090b0f;
+  --sa-panel: #0d1016;
+  --sa-surface: #131720;
+  --sa-surface-2: #191e2a;
+  --sa-border: rgba(161, 161, 170, 0.14);
+  --sa-border-strong: rgba(228, 228, 231, 0.36);
+  --sa-text: #f4f4f5;
+  --sa-text-muted: #a1a1aa;
+  --sa-accent: #e4e4e7;
+  --sa-accent-soft: rgba(228, 228, 231, 0.12);
+  --sa-accent-2: #34d399;
+  --sa-magma: #f59e0b;
+  --sa-glow: rgba(228, 228, 231, 0.1);
+}
+
+[data-theme="magma"] {
+  --sa-bg: #0b0707;
+  --sa-panel: #120b0a;
+  --sa-surface: #1a100e;
+  --sa-surface-2: #241613;
+  --sa-border: rgba(249, 115, 22, 0.18);
+  --sa-border-strong: rgba(251, 146, 60, 0.45);
+  --sa-text: #fff7ed;
+  --sa-text-muted: #d6b4a6;
+  --sa-accent: #fb923c;
+  --sa-accent-soft: rgba(249, 115, 22, 0.16);
+  --sa-accent-2: #f43f5e;
+  --sa-magma: #ef4444;
+  --sa-glow: rgba(249, 115, 22, 0.22);
+}
+
+[data-theme="matrix"] {
+  --sa-bg: #040906;
+  --sa-panel: #07100a;
+  --sa-surface: #0c1810;
+  --sa-surface-2: #112217;
+  --sa-border: rgba(52, 211, 153, 0.17);
+  --sa-border-strong: rgba(52, 211, 153, 0.45);
+  --sa-text: #ecfdf5;
+  --sa-text-muted: #86b39d;
+  --sa-accent: #34d399;
+  --sa-accent-soft: rgba(52, 211, 153, 0.15);
+  --sa-accent-2: #10b981;
+  --sa-magma: #f59e0b;
+  --sa-glow: rgba(52, 211, 153, 0.2);
+}
+
+[data-theme="nordic"] {
+  --sa-bg: #0a0f17;
+  --sa-panel: #0f1622;
+  --sa-surface: #151f2f;
+  --sa-surface-2: #1b273b;
+  --sa-border: rgba(125, 211, 252, 0.16);
+  --sa-border-strong: rgba(125, 211, 252, 0.42);
+  --sa-text: #f0f9ff;
+  --sa-text-muted: #93afc9;
+  --sa-accent: #7dd3fc;
+  --sa-accent-soft: rgba(125, 211, 252, 0.14);
+  --sa-accent-2: #38bdf8;
+  --sa-magma: #fb923c;
+  --sa-glow: rgba(56, 189, 248, 0.16);
+}
+
+[data-theme="synthwave"] {
+  --sa-bg: #0a0713;
+  --sa-panel: #110c20;
+  --sa-surface: #18112d;
+  --sa-surface-2: #21173d;
+  --sa-border: rgba(217, 70, 239, 0.2);
+  --sa-border-strong: rgba(232, 121, 249, 0.48);
+  --sa-text: #fdf4ff;
+  --sa-text-muted: #c4a6d4;
+  --sa-accent: #e879f9;
+  --sa-accent-soft: rgba(232, 121, 249, 0.15);
+  --sa-accent-2: #22d3ee;
+  --sa-magma: #fb7185;
+  --sa-glow: rgba(217, 70, 239, 0.22);
+}
+
+/* Respect Accessibility & User Animations Toggle */
+[data-animations="off"] .text-glimmer-active,
+[data-animations="off"] .text-glimmer-magma,
+[data-animations="off"] .thinking-magma-aura,
+[data-animations="off"] .action-emerald-aura,
+[data-animations="off"] .agent-ask-aura,
+[data-animations="off"] .awareness-glimmer-overlay,
+[data-animations="off"] .awareness-magma-overlay {
+  animation: none !important;
+}
+
+/* Honour the OS "reduce motion" setting for the decorative glimmer/aura/idle loops too. */
+@media (prefers-reduced-motion: reduce) {
+  .text-glimmer-active,
+  .text-glimmer-magma,
+  .thinking-magma-aura,
+  .action-emerald-aura,
+  .agent-ask-aura,
+  .awareness-glimmer-overlay,
+  .awareness-magma-overlay,
+  .composer-idle-breathe,
+  .idle-caret-pulse,
+  .idle-dot-1,
+  .idle-dot-2,
+  .idle-dot-3,
+  .animate-pulse-ring {
+    animation: none !important;
+  }
+}
+
+[data-density="compact"] {
+  font-size: 13.5px;
+}
+
+/* Visible keyboard focus everywhere (mouse clicks don't trigger :focus-visible on buttons).
+   Inputs keep their own border-based focus styling via focus:outline-none. */
+:where(button, a[href], [role="button"], [role="tab"], [role="option"], [role="separator"], [tabindex], summary, select):focus-visible {
+  outline: 2px solid var(--sa-accent);
+  outline-offset: 1px;
+  border-radius: 0.375rem;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: var(--sa-border);
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--sa-bg);
+    color: var(--sa-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-family: var(--sa-font-ui, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+    font-size: var(--sa-font-size, 14px);
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono,
+  .cm-editor,
+  .cm-content {
+    font-family: var(--sa-font-code, 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace) !important;
+  }
+}
+
+.sa-themed-bg {
+  background-color: var(--sa-bg);
+}
+.sa-themed-surface {
+  background-color: var(--sa-surface);
+}
+.sa-themed-card {
+  background-color: var(--sa-surface-2);
+}
+.sa-cyber-grid {
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 211, 238, 0.03) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Crisp dark scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+/* Markdown & Rich Media styling for chat responses */
+.md-body {
+  line-height: 1.58;
+  font-size: 0.875rem;
+  color: #e2e8f0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.md-body p {
+  margin: 0.45rem 0;
+}
+.md-body p:first-child {
+  margin-top: 0;
+}
+.md-body p:last-child {
+  margin-bottom: 0;
+}
+.md-body ul,
+.md-body ol {
+  margin: 0.45rem 0;
+  padding-left: 1.35rem;
+}
+.md-body ul {
+  list-style: disc;
+}
+.md-body ol {
+  list-style: decimal;
+}
+.md-body li {
+  margin: 0.2rem 0;
+}
+.md-body code {
+  font-family: var(--sa-font-code, 'Cascadia Code', 'JetBrains Mono', Consolas, monospace);
+  font-size: 0.8125rem;
+  background: rgba(34, 211, 238, 0.12);
+  color: #a5f3fc;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.35rem;
+}
+.md-body pre {
+  margin: 0.6rem 0;
+  padding: 0.75rem 0.9rem;
+  max-width: 100%;
+  overflow-wrap: normal;
+  background: #070a10;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 0.6rem;
+  overflow-x: auto;
+}
+.md-body pre code {
+  background: transparent;
+  padding: 0;
+  color: #e2e8f0;
+  white-space: pre;
+}
+/* Copy buttons injected into code blocks: quiet until the block is hovered or the button focused. */
+.md-body pre .copy-code-btn {
+  opacity: 0.55;
+}
+.md-body pre:hover .copy-code-btn,
+.md-body pre .copy-code-btn:focus-visible {
+  opacity: 1;
+}
+.md-body h1,
+.md-body h2,
+.md-body h3 {
+  font-weight: 600;
+  color: #f8fafc;
+  margin: 0.75rem 0 0.35rem;
+}
+.md-body h1 {
+  font-size: 1.125rem;
+}
+.md-body h2 {
+  font-size: 1rem;
+}
+.md-body h3 {
+  font-size: 0.925rem;
+}
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: #e2e8f0;
+  margin: 0.6rem 0 0.3rem;
+}
+.md-body hr {
+  border: 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  margin: 0.8rem 0;
+}
+.md-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0.6rem 0;
+  font-size: 0.8125rem;
+}
+.md-body th,
+.md-body td {
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+.md-body th {
+  background: rgba(148, 163, 184, 0.08);
+  font-weight: 600;
+  color: #f1f5f9;
+}
+.md-body tr:nth-child(even) td {
+  background: rgba(148, 163, 184, 0.03);
+}
+.md-body kbd {
+  font-size: 0.75rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.3rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(148, 163, 184, 0.1);
+}
+.md-body details {
+  margin: 0.5rem 0;
+}
+.md-body summary {
+  cursor: pointer;
+  color: #cbd5e1;
+}
+.md-body input[type="checkbox"] {
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}
+.md-body li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.1rem;
+}
+.md-body a {
+  color: var(--sa-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.md-body blockquote {
+  border-left: 3px solid var(--sa-accent);
+  padding-left: 0.75rem;
+  color: #94a3b8;
+  margin: 0.5rem 0;
+}
+.md-body img {
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  margin: 0.5rem 0;
+  object-fit: contain;
+  background: rgba(0, 0, 0, 0.35);
+  cursor: zoom-in;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* =====================================================================
+   Reactive Agent Glimmer Text, Green Dotted Aura & Magma-Flow Flames Dotted Aura
+   ===================================================================== */
+@keyframes text-glimmer-sweep {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: -200% center;
+  }
+}
+
+.text-glimmer-active {
+  background: linear-gradient(
+    90deg,
+    #94a3b8 0%,
+    #e2e8f0 32%,
+    #34d399 48%,
+    #22d3ee 54%,
+    #e2e8f0 68%,
+    #94a3b8 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: text-glimmer-sweep 4.5s linear infinite;
+}
+
+.text-glimmer-magma {
+  background: linear-gradient(
+    90deg,
+    #fdba74 0%,
+    #fb923c 30%,
+    #fef08a 50%,
+    #f97316 70%,
+    #f43f5e 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: text-glimmer-sweep 3.6s linear infinite;
+}
+
+@keyframes magma-flow-drift {
+  0% {
+    background-position: 0 0, 0% 100%, 100% 0%;
+  }
+  50% {
+    background-position: 0 -18px, 100% 30%, 0% 80%;
+  }
+  100% {
+    background-position: 0 -36px, 0% 100%, 100% 0%;
+  }
+}
+
+/* Situational Magma-Flow Flames Dotted Effect (Thinking / Planning / Deep Reasoning) */
+.thinking-magma-aura {
+  border-color: rgba(249, 115, 22, 0.42) !important;
+  background-image:
+    radial-gradient(rgba(251, 146, 60, 0.34) 1.2px, transparent 1.2px),
+    radial-gradient(ellipse at 20% 100%, rgba(239, 68, 68, 0.16), transparent 62%),
+    radial-gradient(ellipse at 82% 10%, rgba(245, 158, 11, 0.15), transparent 58%);
+  background-size: 14px 14px, 160% 160%, 160% 160%;
+  animation: magma-flow-drift 7.5s ease-in-out infinite;
+  box-shadow:
+    inset 0 0 26px rgba(249, 115, 22, 0.12),
+    0 0 18px rgba(249, 115, 22, 0.08);
+}
+
+/* Situational Green Dotted Action Aura (Live Tool Execution / Reading / Agent Editing) */
+.action-emerald-aura {
+  border-color: rgba(52, 211, 153, 0.44) !important;
+  background-image:
+    radial-gradient(rgba(52, 211, 153, 0.32) 1.2px, transparent 1.2px),
+    linear-gradient(120deg, rgba(16, 185, 129, 0.12), transparent 55%, rgba(34, 211, 238, 0.1));
+  background-size: 14px 14px, 220% 100%;
+  animation: awareness-shimmer 8.5s ease-in-out infinite;
+  box-shadow:
+    inset 0 0 24px rgba(16, 185, 129, 0.11),
+    0 0 18px rgba(16, 185, 129, 0.08);
+}
+
+/* Situational Ask-User-Question Attention Aura */
+.agent-ask-aura {
+  border-color: rgba(34, 211, 238, 0.5) !important;
+  background-image:
+    radial-gradient(rgba(34, 211, 238, 0.25) 1.15px, transparent 1.15px),
+    linear-gradient(135deg, rgba(34, 211, 238, 0.12), rgba(245, 158, 11, 0.08));
+  background-size: 15px 15px, 100% 100%;
+  box-shadow: 0 0 24px rgba(34, 211, 238, 0.14);
+}
+
+/* Ollama Real-Time Awareness Green Dotted Background Glimmer (Code Canvas) */
+@keyframes awareness-shimmer {
+  0% {
+    background-position: 0 0, -180% 0;
+  }
+  100% {
+    background-position: 0 0, 180% 0;
+  }
+}
+
+@keyframes awareness-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+
+.awareness-glimmer-overlay {
+  pointer-events: none;
+  background-image:
+    radial-gradient(rgba(52, 211, 153, 0.34) 1.25px, transparent 1.25px),
+    linear-gradient(
+      115deg,
+      transparent 28%,
+      rgba(16, 185, 129, 0.14) 46%,
+      rgba(110, 231, 183, 0.22) 50%,
+      rgba(16, 185, 129, 0.12) 54%,
+      transparent 72%
+    );
+  background-size: 16px 16px, 240% 100%;
+  animation:
+    awareness-shimmer 9.5s ease-in-out infinite,
+    awareness-dot-pulse 6.5s ease-in-out infinite;
+  box-shadow: inset 0 0 38px rgba(16, 185, 129, 0.16);
+}
+
+.awareness-magma-overlay {
+  pointer-events: none;
+  background-image:
+    radial-gradient(rgba(251, 146, 60, 0.34) 1.25px, transparent 1.25px),
+    linear-gradient(
+      125deg,
+      transparent 26%,
+      rgba(249, 115, 22, 0.14) 46%,
+      rgba(253, 186, 116, 0.2) 50%,
+      rgba(239, 68, 68, 0.12) 56%,
+      transparent 74%
+    );
+  background-size: 16px 16px, 240% 100%;
+  animation:
+    awareness-shimmer 9s ease-in-out infinite,
+    awareness-dot-pulse 6s ease-in-out infinite;
+  box-shadow: inset 0 0 36px rgba(249, 115, 22, 0.14);
+}
+
+.cm-ollama-aware-line {
+  background-image:
+    radial-gradient(rgba(52, 211, 153, 0.45) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(16, 185, 129, 0.16), rgba(52, 211, 153, 0.06), rgba(16, 185, 129, 0.14)) !important;
+  background-size: 12px 12px, 100% 100% !important;
+  border-left: 2px solid rgba(52, 211, 153, 0.85);
+}
+
+.cm-diag-error-line {
+  background: rgba(244, 63, 94, 0.1) !important;
+  text-decoration: underline wavy rgba(244, 63, 94, 0.85);
+  text-underline-offset: 3px;
+}
+
+.cm-diag-warn-line {
+  background: rgba(245, 158, 11, 0.08) !important;
+  text-decoration: underline wavy rgba(245, 158, 11, 0.75);
+  text-underline-offset: 3px;
+}
+
+.cm-diff-remove-line {
+  background: rgba(244, 63, 94, 0.16) !important;
+  border-left: 2px solid rgba(244, 63, 94, 0.85);
+}
+
+.cm-ghost-diff-widget {
+  margin: 4px 0 6px 0;
+  padding: 6px 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  border-left: 3px solid rgba(52, 211, 153, 0.9);
+  border-radius: 6px;
+  font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  font-size: 12px;
+  color: #a7f3d0;
+  white-space: pre-wrap;
+}
+
+/* =====================================================================
+   Waiting-to-Type Idle Composer Animation & Mech Living Aura
+   ===================================================================== */
+@keyframes composer-idle-border {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.16), 0 4px 20px -10px rgba(34, 211, 238, 0.16);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.36), 0 6px 26px -8px rgba(34, 211, 238, 0.28);
+  }
+}
+
+@keyframes idle-caret-blink {
+  0%, 45% { opacity: 0.95; transform: scaleY(1); }
+  55%, 100% { opacity: 0.18; transform: scaleY(0.75); }
+}
+
+@keyframes idle-dot-wave {
+  0%, 80%, 100% { opacity: 0.28; transform: translateY(0); }
+  40% { opacity: 0.95; transform: translateY(-2px); }
+}
+
+.composer-idle-breathe {
+  border: 1px solid var(--sa-border);
+  animation: composer-idle-border 4.4s ease-in-out infinite;
+}
+
+.composer-idle-breathe:focus-within {
+  animation: none;
+  border-color: var(--sa-border-strong);
+  box-shadow: 0 0 0 1px var(--sa-border-strong), 0 0 24px -8px var(--sa-glow);
+}
+
+.idle-caret-pulse {
+  display: inline-block;
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--sa-accent);
+  animation: idle-caret-blink 1.3s ease-in-out infinite;
+}
+
+.idle-dot-1 { animation: idle-dot-wave 1.8s ease-in-out 0s infinite; }
+.idle-dot-2 { animation: idle-dot-wave 1.8s ease-in-out 0.22s infinite; }
+.idle-dot-3 { animation: idle-dot-wave 1.8s ease-in-out 0.44s infinite; }
+
+[data-animations="off"] .composer-idle-breathe,
+[data-animations="off"] .idle-caret-pulse,
+[data-animations="off"] .idle-dot-1,
+[data-animations="off"] .idle-dot-2,
+[data-animations="off"] .idle-dot-3 {
+  animation: none !important;
+}
+
+/* Composer caret: the accent colour when Otto is ready, flickering magma while it works. */
+.caret-ready {
+  caret-color: var(--sa-accent);
+}
+.caret-magma {
+  caret-color: var(--sa-magma);
+  animation: caret-magma-flicker 0.9s ease-in-out infinite;
+}
+@keyframes caret-magma-flicker {
+  0% { caret-color: #f97316; }
+  30% { caret-color: #fbbf24; }
+  55% { caret-color: #ef4444; }
+  80% { caret-color: #fb923c; }
+  100% { caret-color: #f97316; }
+}
+[data-animations="off"] .caret-magma {
+  animation: none !important;
+}

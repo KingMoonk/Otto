@@ -1,0 +1,462 @@
+/* =====================================================================
+   Agent work chain: thinking + tool calls as one timeline (metal-dark,
+   dotted emerald rails for actions, magma for thinking)
+   ===================================================================== */
+.otto-chain-wrap {
+  border-radius: 14px;
+  border: 1px solid rgba(100, 116, 139, 0.22);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 40%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #10151f, #0a0d14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 6px 18px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  font-size: 12px;
+}
+.otto-chain-wrap.is-live {
+  border-color: rgba(52, 211, 153, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 0 0 1px rgba(16, 185, 129, 0.06),
+    0 0 22px rgba(16, 185, 129, 0.09);
+}
+
+.otto-chain-head {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  text-align: left;
+  transition: background-color 0.2s ease;
+}
+.otto-chain-head:hover {
+  background: rgba(148, 163, 184, 0.06);
+}
+/* A slow light sweep across the header while Otto works */
+.otto-chain-wrap.is-live .otto-chain-head::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgba(52, 211, 153, 0.09) 48%,
+    rgba(34, 211, 238, 0.08) 52%,
+    transparent 70%
+  );
+  background-size: 250% 100%;
+  animation: otto-chain-sheen 3.2s linear infinite;
+}
+@keyframes otto-chain-sheen {
+  0% {
+    background-position: 150% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+.otto-chain-head-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: #6ee7b7;
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.16), rgba(16, 185, 129, 0.06));
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  flex-shrink: 0;
+}
+.otto-chain-head-icon.is-live {
+  animation: otto-node-breathe 1.6s ease-in-out infinite;
+}
+
+.otto-chain-chip {
+  background: linear-gradient(180deg, rgba(51, 65, 85, 0.45), rgba(30, 41, 59, 0.45));
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.otto-chevron {
+  flex-shrink: 0;
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.otto-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+/* Smooth height reveal */
+.otto-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.24s ease;
+}
+.otto-reveal.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.otto-reveal-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Timeline */
+.otto-chain {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 4px 10px 10px 12px;
+}
+.otto-chain-step {
+  position: relative;
+  padding: 3px 0 3px 22px;
+  animation: otto-step-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes otto-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+/* Dotted rail joining the steps */
+.otto-chain-step::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background-image: radial-gradient(circle, rgba(100, 116, 139, 0.55) 0.9px, transparent 1.2px);
+  background-size: 2px 6px;
+  background-repeat: repeat-y;
+}
+.otto-chain-step:first-child::before {
+  top: 14px;
+}
+.otto-chain-step:last-child::before {
+  bottom: auto;
+  height: 14px;
+}
+.otto-chain-step:only-child::before {
+  display: none;
+}
+.otto-chain-step[data-kind='thinking']::before {
+  background-image: radial-gradient(circle, rgba(251, 146, 60, 0.6) 0.9px, transparent 1.2px);
+}
+.otto-chain-step[data-kind='tool']::before {
+  background-image: radial-gradient(circle, rgba(52, 211, 153, 0.55) 0.9px, transparent 1.2px);
+}
+/* Live: the dots flow down the rail into the step being worked on */
+.otto-chain.is-live .otto-chain-step[data-active]::before,
+.otto-chain.is-live .otto-chain-step:last-child::before {
+  animation: otto-rail-flow 0.9s linear infinite;
+}
+@keyframes otto-rail-flow {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 6px;
+  }
+}
+
+/* Step nodes */
+.otto-chain-node {
+  position: absolute;
+  left: 0;
+  top: 11px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid #475569;
+  background: radial-gradient(circle at 35% 30%, #273244, #0b0f17 70%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  z-index: 1;
+}
+.otto-chain-node.is-thinking {
+  border-color: rgba(251, 146, 60, 0.85);
+}
+.otto-chain-node.is-tool {
+  border-color: rgba(52, 211, 153, 0.8);
+}
+.otto-chain-node.is-context {
+  border-color: rgba(232, 121, 249, 0.75);
+}
+.otto-chain-node.is-error {
+  border-color: rgba(251, 113, 133, 0.9);
+  background: radial-gradient(circle, #fb7185 0 2px, #1a0b10 2.5px);
+}
+.otto-chain-node.is-done {
+  background: radial-gradient(circle, #34d399 0 2px, #0b0f17 2.5px);
+  animation: otto-node-done 0.6s ease-out both;
+}
+.otto-chain-node.is-end {
+  border-color: rgba(34, 211, 238, 0.7);
+  background: radial-gradient(circle, #22d3ee 0 2px, #0b0f17 2.5px);
+  top: 6px;
+}
+.otto-chain-node.is-active.is-tool {
+  background: radial-gradient(circle, #6ee7b7 0 2.5px, #062019 3px);
+  animation: otto-node-pulse-emerald 1.3s ease-out infinite;
+}
+.otto-chain-node.is-active.is-thinking {
+  background: radial-gradient(circle, #fdba74 0 2.5px, #1c0d05 3px);
+  animation: otto-node-pulse-magma 1.3s ease-out infinite;
+}
+@keyframes otto-node-pulse-emerald {
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 9px rgba(52, 211, 153, 0);
+  }
+}
+@keyframes otto-node-pulse-magma {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 146, 60, 0.6);
+  }
+  100% {
+    box-shadow: 0 0 0 9px rgba(251, 146, 60, 0);
+  }
+}
+@keyframes otto-node-done {
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+    transform: scale(1.25);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(52, 211, 153, 0);
+    transform: scale(1);
+  }
+}
+@keyframes otto-node-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+  }
+  50% {
+    box-shadow: 0 0 12px 1px rgba(52, 211, 153, 0.35);
+  }
+}
+
+/* Step cards: brushed dark metal */
+.otto-chain-card {
+  border-radius: 10px;
+  border: 1px solid rgba(71, 85, 105, 0.32);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.022), transparent 55%),
+    linear-gradient(180deg, rgba(18, 23, 33, 0.92), rgba(10, 13, 20, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  transition:
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
+  overflow: hidden;
+}
+.otto-chain-card:hover {
+  border-color: rgba(148, 163, 184, 0.38);
+}
+.otto-chain-card.is-failed {
+  border-color: rgba(251, 113, 133, 0.35);
+}
+.otto-chain-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  text-align: left;
+  min-width: 0;
+}
+.otto-chain-end {
+  padding: 2px 0 0;
+}
+.otto-chain-meta {
+  font-size: 10px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.otto-chain-pre {
+  background: rgba(2, 6, 12, 0.55);
+  border: 1px solid rgba(51, 65, 85, 0.4);
+}
+.otto-diff-del {
+  background: linear-gradient(90deg, rgba(244, 63, 94, 0.09), rgba(2, 6, 12, 0.55) 30%);
+  border-color: rgba(244, 63, 94, 0.25);
+  border-left: 2px solid rgba(244, 63, 94, 0.55);
+}
+.otto-diff-add {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.09), rgba(2, 6, 12, 0.55) 30%);
+  border-color: rgba(16, 185, 129, 0.25);
+  border-left: 2px solid rgba(52, 211, 153, 0.55);
+}
+.otto-terminal {
+  background: linear-gradient(180deg, #05080d, #030509);
+  border: 1px solid rgba(51, 65, 85, 0.45);
+  box-shadow: inset 0 0 24px rgba(16, 185, 129, 0.04);
+}
+.otto-chain-result {
+  background: rgba(2, 6, 12, 0.45);
+  border: 1px solid rgba(51, 65, 85, 0.38);
+  animation: otto-step-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: border-color 0.2s ease;
+}
+.otto-chain-result:hover {
+  border-color: rgba(56, 189, 248, 0.4);
+}
+.otto-raw > summary {
+  list-style: none;
+}
+.otto-raw > summary::-webkit-details-marker {
+  display: none;
+}
+
+.otto-caret {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  margin-left: 3px;
+  vertical-align: middle;
+  border-radius: 2px;
+  animation: otto-caret-blink 1s steps(2, start) infinite;
+}
+@keyframes otto-caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+.otto-caret-magma {
+  background: #fb923c;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.7);
+}
+
+[data-animations='off'] .otto-chain-step,
+[data-animations='off'] .otto-chain-step::before,
+[data-animations='off'] .otto-chain-node,
+[data-animations='off'] .otto-chain-head::after,
+[data-animations='off'] .otto-chain-head-icon,
+[data-animations='off'] .otto-chain-result,
+[data-animations='off'] .otto-caret {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .otto-chain-step,
+  .otto-chain-step::before,
+  .otto-chain-node,
+  .otto-chain-head::after,
+  .otto-chain-head-icon,
+  .otto-chain-result,
+  .otto-caret {
+    animation: none !important;
+  }
+  .otto-reveal,
+  .otto-chevron {
+    transition: none !important;
+  }
+}
+
+
+/* ---- Task list (always visible above the chain) ---- */
+.otto-tasks {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(20, 26, 34, 0.85), rgba(12, 16, 22, 0.85));
+  border: 1px solid rgba(110, 231, 183, 0.14);
+  font-size: 11.5px;
+}
+.otto-tasks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #cbd5e1;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.otto-tasks-count {
+  color: #6ee7b7;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.otto-tasks-bar {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.15);
+  overflow: hidden;
+}
+.otto-tasks-bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #34d399, #f97316);
+  transition: width 300ms ease;
+}
+.otto-tasks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.otto-tasks-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #94a3b8;
+  line-height: 1.35;
+}
+.otto-tasks-list li[data-status='in_progress'] {
+  color: #e2e8f0;
+}
+.otto-tasks-list li[data-status='done'] .otto-task-label {
+  color: #64748b;
+  text-decoration: line-through;
+  text-decoration-color: rgba(100, 116, 139, 0.6);
+}
+.otto-task-box {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  display: grid;
+  place-items: center;
+  color: #0b0e14;
+}
+.otto-tasks-list li[data-status='done'] .otto-task-box {
+  background: #34d399;
+  border-color: #34d399;
+}
+.otto-tasks-list li[data-status='in_progress'] .otto-task-box {
+  border-color: #f97316;
+}
+.otto-task-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f97316;
+  animation: otto-task-pulse 1.4s ease-in-out infinite;
+}
+@keyframes otto-task-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .otto-task-dot { animation: none; }
+}
+[data-animations='off'] .otto-task-dot { animation: none; }

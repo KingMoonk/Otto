@@ -1,0 +1,3 @@
+# Only needed if the training script couldn't write a Modelfile for you.
+FROM "./out-otto-lora/gguf/unsloth.Q4_K_M.gguf"
+PARAMETER num_ctx 8192

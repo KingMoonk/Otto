@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Native controls (select popups, scrollbars, date pickers) render in dark mode to match the UI. -->
+    <meta name="color-scheme" content="dark" />
+    <!-- Defense in depth for untrusted model/tool output rendered as HTML: no plugins, frames, <base>
+         hijacking or form posts that could navigate the app window away. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="object-src 'none'; base-uri 'self'; frame-src 'none'; form-action 'none'"
+    />
+    <title>Otto</title>
+  </head>
+  <body class="bg-[#0b0e14] text-[#e6edf3] antialiased selection:bg-indigo-500/30 selection:text-indigo-200 overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

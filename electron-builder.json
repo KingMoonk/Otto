@@ -1,0 +1,68 @@
+{
+  "appId": "com.otto.desktop",
+  "productName": "Otto",
+  "copyright": "Copyright \u00a9 2026 Otto",
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-electron/**/*",
+    "build/icon.ico",
+    "build/icon.png",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "portable",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "build/icon.ico"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  },
+  "mac": {
+    "icon": "build/icon-mac.png",
+    "target": [
+      "dmg"
+    ],
+    "category": "public.app-category.developer-tools"
+  },
+  "linux": {
+    "target": [
+      "AppImage"
+    ],
+    "category": "Development"
+  },
+  "extraResources": [
+    {
+      "from": "build/otto.cmd",
+      "to": "otto.cmd"
+    },
+    {
+      "from": "scripts/finetune-jack",
+      "to": "finetune-kit",
+      "filter": [
+        "train_jack_qlora.py",
+        "README.md",
+        "Modelfile.template",
+        "run-finetune.ps1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.log
+.DS_Store
+.env
+.env.local
+scripts/finetune-jack/.venv/
+scripts/finetune-jack/out-jack-lora/
+__pycache__/
+*.pyc
