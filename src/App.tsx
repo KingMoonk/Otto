@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowDownLeft, Link2, Loader2, Pin, PinOff, RotateCcw, X
 import { PANEL_CATALOG, type PanelId } from '../shared/types';
 import { AppProvider, useApp } from './context/AppContext';
 import { Titlebar } from './components/Titlebar';
+import { UpdateBanner } from './components/UpdateBanner';
 import { DockLayout } from './components/DockLayout';
 import { ApprovalModal } from './components/ApprovalModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -255,6 +256,7 @@ const MainWorkspaceRouter: React.FC = () => {
   return (
     <div className="w-full h-full flex flex-col bg-[var(--sa-bg)] text-[var(--sa-text)] overflow-hidden">
       <Titlebar />
+      <UpdateBanner />
       {!config ? (
         bootError ? (
           <BootErrorScreen message={bootError} />

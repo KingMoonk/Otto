@@ -57,6 +57,7 @@ import type {
   TrainingTraceRecordView,
   FineTuneState,
   UserQuestionResponse,
+  UpdateState,
   VoiceCapabilities,
   WorkspaceIdeState,
 } from '../shared/types';
@@ -559,6 +560,10 @@ const api = {
     subscribe('agent:questionRequest', cb),
   onUiAction: (cb: (ev: AgentUiActionEvent) => void) => subscribe('agent:uiAction', cb),
   onTimersUpdated: (cb: (timers: AgentTimerRecord[]) => void) => subscribe('sync:timers', cb),
+  updaterState: (): Promise<UpdateState> => ipcRenderer.invoke('updater:state'),
+  updaterInstall: (): Promise<boolean> => ipcRenderer.invoke('updater:install'),
+  updaterRemoveLegacy: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:removeLegacy'),
+  onUpdaterState: (cb: (s: UpdateState) => void) => subscribe('updater:state', cb),
   onPullProgress: (cb: (ev: PullProgressEvent) => void) => subscribe('ollama:pullProgress', cb),
   onShellOutput: (cb: (ev: ShellOutputEvent) => void) => subscribe('shell:output', cb),
   /** Tell main which files in this window have unsaved edits (used to warn before closing Otto). */

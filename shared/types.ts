@@ -1505,3 +1505,12 @@ export interface CollabFileSyncEvent {
   authorColor: string;
   saved?: boolean;
 }
+
+/** Background updater state (per-user install, GitHub releases). */
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'none' | 'error';
+  version?: string;
+  percent?: number;
+  /** An older all-users copy in Program Files, which shows up as a second Otto in search. */
+  legacyInstall?: string;
+}

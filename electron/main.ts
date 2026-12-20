@@ -14,6 +14,7 @@ import {
   Tray,
   webContents,
 } from 'electron';
+import { setupUpdater } from './updater';
 import chokidar, { type FSWatcher } from 'chokidar';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2442,6 +2443,7 @@ app.whenReady().then(() => {
   }
 
   registerIpcHandlers();
+  setupUpdater(broadcast, logger);
   createTrayIcon();
   createMainWindow();
   registerVoiceHotkey(store.getConfig().voice.hotkey);
