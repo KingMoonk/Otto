@@ -1,3 +1,4 @@
+import { TeamPlanPanel } from '../components/TeamPlanPanel';
 import { TurnChangesCard } from '../components/TurnChangesCard';
 import { summarizeTurnChanges, type TurnChanges } from '../../shared/turnChanges';
 import ErrorFixBar from '../components/ErrorFixBar';
@@ -732,6 +733,8 @@ export const ChatPanel: React.FC = () => {
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const [chatHeaderMenuOpen, setChatHeaderMenuOpen] = useState(false);
   const [strideMenuOpen, setStrideMenuOpen] = useState(false);
+  const [teamOpen, setTeamOpen] = useState(false);
+  const teamAutoOpenedRef = useRef(new Set<string>());
   const [strideTip, setStrideTip] = useState<string | null>(null);
   useEffect(() => {
     if (!strideTip) return;
@@ -988,6 +991,16 @@ export const ChatPanel: React.FC = () => {
     },
     [restoreCheckpoint, appendChatNote]
   );
+
+  // The first time a chat runs two or more Ottobots at once, show who does what.
+  useEffect(() => {
+    const sid = activeSession?.id;
+    if (!sid || teamAutoOpenedRef.current.has(sid)) return;
+    if (rabbits.filter((r) => r.status === 'working').length >= 2) {
+      teamAutoOpenedRef.current.add(sid);
+      setTeamOpen(true);
+    }
+  }, [rabbits, activeSession?.id]);
 
   const prevUserPrompts = useMemo(() => {
     const out: (string | undefined)[] = [];
@@ -1538,8 +1551,20 @@ export const ChatPanel: React.FC = () => {
               </div>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setTeamOpen((v) => !v)}
+            aria-expanded={teamOpen}
+            className={`ml-auto px-2 py-0.5 rounded-md text-[11px] shrink-0 border transition ${
+              teamOpen ? 'bg-zinc-800 text-zinc-100 border-zinc-600' : 'text-zinc-400 border-zinc-800 hover:border-zinc-600'
+            }`}
+            title="Show each Ottobot's job and the files it owns"
+          >
+            Who does what
+          </button>
         </div>
       )}
+      {rabbits.length > 0 && teamOpen && <TeamPlanPanel rabbits={rabbits} leadName={assistantNick} />}
 
       {/* Active Ottobot Takeover Header Banner */}
       {activeRabbit && (

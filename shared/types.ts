@@ -683,6 +683,8 @@ export interface RabbitRecord {
   /** Work in its own git worktree so edits never touch the main checkout. */
   isolate?: boolean;
   worktree?: { path: string; branch: string; base: string };
+  /** Files this Ottobot wrote (relative to the project); siblings may not replace them. */
+  ownedFiles?: string[];
 }
 
 export interface RabbitStreamEvent {

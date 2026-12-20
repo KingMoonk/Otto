@@ -555,7 +555,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
     id: 'spawn_ottobot',
     name: 'spawn_ottobot',
     description:
-      'Spawn a focused Ollama subagent ("Ottobot") under Otto. ONLY use when explicitly asked by the user OR when handling an extra mid-task steer / parallel side request that benefits from an isolated specialist thread.',
+      'Spawn a focused Ollama subagent ("Ottobot") under Otto. ONLY use when explicitly asked by the user OR when handling an extra mid-task steer / parallel side request that benefits from an isolated specialist thread. Before spawning two or more, tell the user in a line or two who does what and which files each one owns (give each its own files).',
     category: 'system',
     builtin: true,
     enabled: true,

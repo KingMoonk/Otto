@@ -973,7 +973,20 @@ export class RabbitManager {
               rec.durationMs = execRes.durationMs;
               if (execRes.status !== 'error' && !rabbit.worktree) {
                 const key = fileKey(toolConfig.workspacePath, call.name, call.arguments);
-                if (key) this.fileOwners.set(key, rabbit.id);
+                if (key) {
+                  this.fileOwners.set(key, rabbit.id);
+                  const raw = String(call.arguments.path ?? call.arguments.file_path ?? call.arguments.filePath ?? call.arguments.source ?? '').trim();
+                  const root = toolConfig.workspacePath || '.';
+                  const rel = path.relative(root, path.resolve(root, raw)).replace(/\\/g, '/');
+                  const owned = new Set(rabbit.ownedFiles ?? []);
+                  const before = owned.size;
+                  if (call.name === 'delete_file' || call.name === 'move_file') owned.delete(rel);
+                  else if (rel) owned.add(rel);
+                  if (owned.size !== before) {
+                    rabbit.ownedFiles = [...owned].slice(-40);
+                    this.onRabbitsUpdated(this.list());
+                  }
+                }
               }
             }
           }
