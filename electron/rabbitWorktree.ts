@@ -33,10 +33,22 @@ function slug(s: string): string {
 
 export async function createRabbitWorktree(workspace: string, rabbitName: string, id: string): Promise<RabbitWorktree | { error: string }> {
   if (!workspace || !fs.existsSync(workspace)) return { error: 'No workspace folder is open.' };
-  const top = await git(workspace, ['rev-parse', '--show-toplevel']);
-  if (!top.ok) return { error: 'The workspace is not a git repository, so the Ottobot cannot get its own worktree.' };
-  const head = await git(workspace, ['rev-parse', 'HEAD']);
-  if (!head.ok) return { error: 'The repository has no commits yet, so a worktree cannot be made.' };
+  const probe = await git(workspace, ['rev-parse', '--show-toplevel', '--git-common-dir', 'HEAD']);
+  let gitCommonDir = '';
+  let headSha = '';
+  if (probe.ok) {
+    const lines = probe.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    gitCommonDir = lines[1] || '';
+    headSha = lines[2] || '';
+  } else {
+    if (/not a git repository/i.test(probe.out)) {
+      return { error: 'The workspace is not a git repository, so the Ottobot cannot get its own worktree.' };
+    }
+    const top = await git(workspace, ['rev-parse', '--show-toplevel']);
+    if (!top.ok) return { error: 'The workspace is not a git repository, so the Ottobot cannot get its own worktree.' };
+    return { error: 'The repository has no commits yet, so a worktree cannot be made.' };
+  }
+  if (!headSha) return { error: 'The repository has no commits yet, so a worktree cannot be made.' };
 
   const name = `${slug(rabbitName)}-${id.slice(-3)}`;
   const wtPath = path.join(workspace, '.otto', 'worktrees', name);
@@ -44,10 +56,9 @@ export async function createRabbitWorktree(workspace: string, rabbitName: string
   fs.mkdirSync(path.dirname(wtPath), { recursive: true });
 
   // Keep the worktrees folder out of the user's `git status`.
-  const gitDir = await git(workspace, ['rev-parse', '--git-common-dir']);
-  if (gitDir.ok) {
+  if (gitCommonDir) {
     try {
-      const exclude = path.resolve(workspace, gitDir.out, 'info', 'exclude');
+      const exclude = path.resolve(workspace, gitCommonDir, 'info', 'exclude');
       const cur = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
       if (!cur.includes('.otto/worktrees')) {
         fs.mkdirSync(path.dirname(exclude), { recursive: true });
@@ -60,7 +71,7 @@ export async function createRabbitWorktree(workspace: string, rabbitName: string
 
   const add = await git(workspace, ['worktree', 'add', '-b', branch, wtPath, 'HEAD'], 60_000);
   if (!add.ok) return { error: `git worktree add failed: ${add.out.slice(0, 300)}` };
-  return { path: wtPath, branch, base: head.out };
+  return { path: wtPath, branch, base: headSha };
 }
 
 /** Commit or clean up an Ottobot's worktree. Returns a line for the Ottobot's report. */

@@ -104,13 +104,14 @@ describe('collab large files over the wire', () => {
     // what matters is that nobody is left on divergent text.
     guestA.sendFileEdit('big.ts', edited2.replace('line5 = 5', 'line5 = 555'));
     guestB.sendFileEdit('big.ts', edited2.replace('line7 = 7', 'line7 = 777'));
-    await new Promise((r) => setTimeout(r, 600));
+    await waitFor(() => hostSeen !== edited2);
+    await new Promise((r) => setTimeout(r, 300));
     // Host is the source of truth; at minimum the guests must not be left on divergent text
     // after a further edit round-trips.
-    host.sendFileEdit('big.ts', hostSeen + '// settle\n');
-    const settled = hostSeen;
+    const settled = hostSeen + '// settle\n';
+    host.sendFileEdit('big.ts', settled);
     await waitFor(
-      () => aSeen[aSeen.length - 1] === settled + '// settle\n' && bSeen[bSeen.length - 1] === settled + '// settle\n'
+      () => aSeen[aSeen.length - 1] === settled && bSeen[bSeen.length - 1] === settled
     );
 
     await guestA.dispose();

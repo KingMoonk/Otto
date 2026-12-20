@@ -977,6 +977,14 @@ describe('SimpleAgent Commercial v1.0 Core Engines', () => {
       onSpiderCommand: () => {},
     });
 
+    const waitFor = async (cond: () => boolean, ms = 8000) => {
+      const start = Date.now();
+      while (!cond()) {
+        if (Date.now() - start > ms) throw new Error('timed out waiting for collab condition');
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
     try {
       const hostRes = await hostEngine.startHosting({
         displayName: 'HostDev',
@@ -1021,14 +1029,16 @@ describe('SimpleAgent Commercial v1.0 Core Engines', () => {
       // 6. Live file edit & save from Guest syncs to Host & disk
       const nextCode = 'export const add = (a: number, b: number) => a + b + 1;\n';
       guestEngine.sendFileEdit('src/math.ts', nextCode, true);
-      await new Promise((r) => setTimeout(r, 120));
-      expect(hostSyncedEdits.some((e) => e.fileRel === 'src/math.ts' && e.content === nextCode && e.saved)).toBe(true);
-      expect(fs.readFileSync(path.join(collabWs, 'src', 'math.ts'), 'utf8')).toBe(nextCode);
+      await waitFor(
+        () =>
+          hostSyncedEdits.some((e) => e.fileRel === 'src/math.ts' && e.content === nextCode && e.saved) &&
+          fs.readFileSync(path.join(collabWs, 'src', 'math.ts'), 'utf8') === nextCode
+      );
 
       // 7. Role & Pause enforcement (viewer cannot edit)
       const guestPeer = hostEngine.getState().peers.find((p) => !p.isSelf)!;
       hostEngine.setPeerRole(guestPeer.id, 'viewer');
-      await new Promise((r) => setTimeout(r, 80));
+      await waitFor(() => guestEngine.getState().selfRole === 'viewer');
       guestEngine.sendFileEdit('src/math.ts', '// viewer-should-not-write', true);
       await new Promise((r) => setTimeout(r, 80));
       expect(fs.readFileSync(path.join(collabWs, 'src', 'math.ts'), 'utf8')).toBe(nextCode);
@@ -1036,29 +1046,33 @@ describe('SimpleAgent Commercial v1.0 Core Engines', () => {
       // 8. Restore editor role, test Team Chat + FIFO Prompt Otto queue
       hostEngine.setPeerRole(guestPeer.id, 'codriver');
       hostEngine.setEditsPaused(false);
-      await new Promise((r) => setTimeout(r, 60));
+      await waitFor(() => guestEngine.getState().selfRole === 'codriver');
 
       guestEngine.sendTeamChat('Hey Host, ready to pair!');
       guestEngine.sendOttoPrompt({ prompt: 'First queued task', copilotMode: 'guide', activeFileRel: 'src/math.ts' });
-      await new Promise((r) => setTimeout(r, 15));
+      await waitFor(() => promptOrder.includes('First queued task'));
       hostEngine.sendOttoPrompt({ prompt: 'Second queued task', copilotMode: 'guide', activeFileRel: 'src/math.ts' });
-      await new Promise((r) => setTimeout(r, 260));
+      await waitFor(() => {
+        const msgs = guestEngine.getState().messages;
+        return (
+          promptOrder.length === 2 &&
+          msgs.some((m) => m.kind === 'team_chat' && m.content.includes('ready to pair')) &&
+          msgs.some((m) => m.kind === 'otto_reply' && m.content.includes('First queued task')) &&
+          msgs.some((m) => m.kind === 'otto_reply' && m.content.includes('Second queued task'))
+        );
+      });
 
       expect(promptOrder).toEqual(['First queued task', 'Second queued task']);
-      const guestMsgs = guestEngine.getState().messages;
-      expect(guestMsgs.some((m) => m.kind === 'team_chat' && m.content.includes('ready to pair'))).toBe(true);
-      expect(guestMsgs.some((m) => m.kind === 'otto_reply' && m.content.includes('First queued task'))).toBe(true);
-      expect(guestMsgs.some((m) => m.kind === 'otto_reply' && m.content.includes('Second queued task'))).toBe(true);
 
       // 9. Kick guest cleanly
       hostEngine.kickPeer(guestPeer.id);
-      await new Promise((r) => setTimeout(r, 100));
+      await waitFor(() => hostEngine.getState().peers.length === 1);
       expect(hostEngine.getState().peers.length).toBe(1);
     } finally {
       await guestEngine.dispose();
       await hostEngine.dispose();
     }
-  });
+  }, 20_000);
 
   it('matches wake word phrases (including phonetic variants), gates Windows OS control tools on master toggle, and parses YouTube video URLs', () => {
     // 1. Wake-word parsing ("Hey Otto..." + phonetic variants + bare 2-step arm + custom phrase)

@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../electron/envProbe', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../electron/envProbe')>();
+  return {
+    ...actual,
+    probeEnv: async () => ({ platform: process.platform, shell: 'test', otherPythons: [] }),
+  };
+});
+
 import { RabbitManager } from '../electron/rabbitManager';
 
 const bot = (id: string, name: string, parentSessionId?: string) => ({

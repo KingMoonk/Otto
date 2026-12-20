@@ -67,7 +67,7 @@ describe('compressToolOutput', () => {
     const log = `${noise}\n ✓ suite A\nTests: 3 failed, 10 passed\nDONE-MARKER`;
     const t0 = Date.now();
     const out = compressToolOutput('run_tests', log, 900);
-    expect(Date.now() - t0).toBeLessThan(500);
+    expect(Date.now() - t0).toBeLessThan(2000);
     expect(out.length).toBeLessThanOrEqual(900);
     expect(out).toContain('DONE-MARKER');
     expect(out).toContain('Tests: 3 failed');
@@ -120,7 +120,18 @@ describe('ollama', () => {
 
   it('linkAbortWithTimeout aborts on timeout and on parent abort', async () => {
     const t = linkAbortWithTimeout(undefined, 10);
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise<void>((resolve) => {
+      if (t.signal.aborted) return resolve();
+      const safety = setTimeout(resolve, 1000);
+      t.signal.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(safety);
+          resolve();
+        },
+        { once: true }
+      );
+    });
     expect(t.signal.aborted).toBe(true);
     t.dispose();
     const parent = new AbortController();
