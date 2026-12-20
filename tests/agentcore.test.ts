@@ -239,3 +239,16 @@ describe('estimateMessagesTokens with screenshots', () => {
     expect(withShot - plain).toBe(1200);
   });
 });
+
+describe('ThinkTagSplitter stray closing tags', () => {
+  it('drops a second </think> the model never opened', async () => {
+    const { ThinkTagSplitter } = await import('../electron/ollama');
+    const sp = new ThinkTagSplitter();
+    let content = '';
+    for (const piece of ['plan</think>\n\nAnswer one. ', 'more thought </thi', 'nk>\n\nI see the issue.']) content += sp.push(piece).content;
+    content += sp.flush().content;
+    expect(content).not.toContain('</think>');
+    expect(content).toContain('Answer one.');
+    expect(content).toContain('I see the issue.');
+  });
+});

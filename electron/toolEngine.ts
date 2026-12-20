@@ -2280,16 +2280,28 @@ export class ToolEngine {
           return `run_tests filter contains unsupported characters. Use only letters, digits, spaces and . / : @ = * , - _ (or use run_shell for custom commands).`;
         }
         const filter = rawFilter ? ` ${rawFilter}` : '';
-        let cmd = 'npm test';
-        if (fs.existsSync(path.join(config.workspacePath, 'Cargo.toml'))) cmd = `cargo test${filter}`;
-        else if (
-          !fs.existsSync(path.join(config.workspacePath, 'package.json')) &&
-          (fs.existsSync(path.join(config.workspacePath, 'pytest.ini')) ||
-            fs.existsSync(path.join(config.workspacePath, 'pyproject.toml')))
-        ) {
-          cmd = `pytest${filter}`;
-        } else if (filter) {
-          cmd = `npm test --${filter}`;
+        const ws = config.workspacePath;
+        const has = (f: string) => fs.existsSync(path.join(ws, f));
+        let names: string[] = [];
+        try {
+          names = fs.readdirSync(ws);
+        } catch {
+          // unreadable workspace: fall through to the checks below
+        }
+        // A Python project has no package.json: one run sent `npm test` to a folder of pytest files.
+        const pythonTests =
+          has('pytest.ini') || has('pyproject.toml') || has('setup.cfg') || has('tox.ini') ||
+          names.some((n) => /^test_.*\.py$|_test\.py$/i.test(n)) || has('tests');
+        let cmd: string;
+        if (has('Cargo.toml')) cmd = `cargo test${filter}`;
+        else if (has('package.json')) cmd = filter ? `npm test --${filter}` : 'npm test';
+        else if (pythonTests) {
+          const venvPy = os.platform() === 'win32' ? '.venv\\Scripts\\python.exe' : '.venv/bin/python';
+          const py = has(venvPy) ? (os.platform() === 'win32' ? `& "${venvPy}"` : venvPy) : 'python';
+          cmd = `${py} -m pytest -q${rawFilter ? ` -k "${rawFilter}"` : ''}`;
+        } else if (has('go.mod')) cmd = `go test ./...`;
+        else {
+          return 'run_tests found no test setup here (no package.json, Cargo.toml, go.mod or Python test files). Write the tests first, or run the right test command with run_shell.';
         }
         const out = await this.shell.runOneShot(cmd, config.workspacePath, 45000, signal);
         const combined = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`;

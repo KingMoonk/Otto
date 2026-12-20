@@ -244,6 +244,17 @@ export class ThinkTagSplitter {
           continue;
         }
       }
+      // A distilled model can close a thought it never opened again later in the same reply
+      // ("…answer. </think> I see the issue…"): drop that stray closing tag instead of showing it.
+      if (this.seenTag && !this.inside) {
+        const stray = text.indexOf('</think>');
+        const open = text.indexOf('<think>');
+        if (stray >= 0 && (open < 0 || stray < open)) {
+          content += text.slice(0, stray);
+          text = text.slice(stray + '</think>'.length);
+          continue;
+        }
+      }
       const tag = this.inside ? '</think>' : '<think>';
       const idx = text.indexOf(tag);
       if (idx >= 0) {
@@ -256,7 +267,7 @@ export class ThinkTagSplitter {
       }
       // Hold back a possible partial tag at the end of this chunk (e.g. "<thi" or "</thi")
       let hold = 0;
-      const tags = !this.seenTag && !this.inside ? [tag, '</think>'] : [tag];
+      const tags = !this.inside ? [tag, '</think>'] : [tag];
       for (let k = Math.min(8 - 1, text.length); k > 0 && !hold; k--) {
         if (tags.some((t) => k < t.length && t.startsWith(text.slice(-k)))) hold = k;
       }
