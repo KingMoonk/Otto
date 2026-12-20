@@ -1927,7 +1927,7 @@ export const ChatPanel: React.FC = () => {
             <p className="text-xs text-zinc-500 max-w-sm mt-1 leading-relaxed">
               OTTO · Your AI workspace — local Ollama Chat, Code &amp; CLI with{' '}
               <kbd className="px-1 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono text-[10px]">
-                Ctrl+Space
+                Ctrl+Shift+Space
               </kbd>{' '}
               voice.
             </p>
@@ -2463,7 +2463,7 @@ export const ChatPanel: React.FC = () => {
                 type="button"
                 onClick={() => void getApi().toggleVoiceHud(true).catch(() => {})}
                 className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition shrink-0"
-                title="Voice (Ctrl+Space)"
+                title="Voice (Ctrl+Shift+Space)"
                 aria-label="Open voice companion"
               >
                 <Mic className="w-4 h-4" />

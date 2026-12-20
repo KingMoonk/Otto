@@ -237,7 +237,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'voice-hud',
-        label: 'Launch Voice Companion (Ctrl+Space)',
+        label: 'Launch Voice Companion (Ctrl+Shift+Space)',
         subtitle: 'Talk to Otto: speech-to-text → Ollama → spoken reply, in a floating overlay',
         icon: <Mic className="w-4 h-4 text-cyan-300" />,
         run: () => api.toggleVoiceHud(true),

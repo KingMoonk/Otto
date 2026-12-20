@@ -1949,7 +1949,7 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
       rsiIdleConsolidationEnabled: true,
     },
     voice: {
-      hotkey: 'CommandOrControl+Space',
+      hotkey: 'CommandOrControl+Shift+Space',
       sttEngine: 'auto',
       whisperModel: 'base.en',
       whisperDevice: 'auto',

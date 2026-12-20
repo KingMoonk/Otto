@@ -158,7 +158,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~98 tok/s',
     capabilities: ['fast', 'tools', 'chat', 'reasoning', 'vision', 'code'],
     badge: 'Best Fast 4B',
-    description: 'Blazing-fast 4B for real-time Ctrl+Space voice & fast coding while leaving plenty of VRAM for embeddings + Whisper.',
+    description: 'Blazing-fast 4B for real-time Ctrl+Shift+Space voice & fast coding while leaving plenty of VRAM for embeddings + Whisper.',
     fitRating: 'optimal',
   },
   {

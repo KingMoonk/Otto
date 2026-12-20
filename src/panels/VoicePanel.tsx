@@ -526,7 +526,7 @@ export const VoicePanel: React.FC = () => {
             onCommit={(v) =>
               void updateConfig((c) => ({ ...c, voice: { ...c.voice, hotkey: v.trim() } }))
             }
-            placeholder="CommandOrControl+Space"
+            placeholder="CommandOrControl+Shift+Space"
             spellCheck={false}
             debounceMs={900}
             className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0f18] border border-slate-700 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
@@ -705,7 +705,7 @@ export const VoicePanel: React.FC = () => {
               }
               className="accent-cyan-400"
             />
-            <span className="text-slate-200">Pop floating HUD overlay on Ctrl+Space</span>
+            <span className="text-slate-200">Pop floating HUD overlay on Ctrl+Shift+Space</span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input

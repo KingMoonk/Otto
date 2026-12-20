@@ -433,7 +433,7 @@ function createTrayIcon() {
     `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
   );
   tray = new Tray(img.resize({ width: 16, height: 16 }));
-  tray.setToolTip('Otto — Your AI Workspace (Ctrl+Space for Voice)');
+  tray.setToolTip('Otto — Your AI Workspace (Ctrl+Shift+Space for Voice)');
   const menu = Menu.buildFromTemplate([
     {
       label: 'Open Otto',
@@ -447,7 +447,7 @@ function createTrayIcon() {
       },
     },
     {
-      label: 'Toggle Voice Companion (Ctrl+Space)',
+      label: 'Toggle Voice Companion (Ctrl+Shift+Space)',
       click: () => toggleVoiceHudWindow(true),
     },
     { type: 'separator' },
@@ -734,7 +734,7 @@ function toggleVoiceHudWindow(forceOpen?: boolean): void {
 let activeVoiceAccel: string | null = null;
 
 function registerVoiceHotkey(shortcut: string): boolean {
-  const accel = shortcut || 'CommandOrControl+Space';
+  const accel = shortcut || 'CommandOrControl+Shift+Space';
   if (accel === activeVoiceAccel && globalShortcut.isRegistered(accel)) return true;
   const previous = activeVoiceAccel;
   // Try the new shortcut before dropping the old one, so an invalid/taken shortcut never leaves
@@ -757,8 +757,8 @@ function registerVoiceHotkey(shortcut: string): boolean {
     return true;
   }
   if (!previous) {
-    // First registration failed (e.g. a Windows IME holds Ctrl+Space): fall back to Ctrl+Shift+Space.
-    const fallback = 'CommandOrControl+Shift+Space';
+    // First registration failed: fall back to Ctrl+Alt+Space.
+    const fallback = 'CommandOrControl+Alt+Space';
     try {
       if (globalShortcut.register(fallback, () => toggleVoiceHudWindow())) activeVoiceAccel = fallback;
     } catch {

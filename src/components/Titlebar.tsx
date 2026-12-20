@@ -683,7 +683,7 @@ export const Titlebar: React.FC = () => {
           aria-label="Settings"
           onClick={() => openSettings('general')}
           className="p-1.5 rounded-md bg-[var(--sa-surface)] hover:bg-white/10 border border-[var(--sa-border)] text-[var(--sa-text-muted)] hover:text-[var(--sa-text)] transition"
-          title="Settings, Themes & Docs (Ctrl+, • F1 for Manual • Ctrl+Space for Voice)"
+          title="Settings, Themes & Docs (Ctrl+, • F1 for Manual • Ctrl+Shift+Space for Voice)"
         >
           <Settings className="w-3.5 h-3.5" />
         </button>

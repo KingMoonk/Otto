@@ -863,7 +863,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
     id: 'voice',
     title: 'Voice Studio',
     shortTitle: 'Voice',
-    description: 'Real-time Ctrl+Space Whisper/Speech-to-Ollama-to-TTS voice companion',
+    description: 'Real-time Ctrl+Shift+Space Whisper/Speech-to-Ollama-to-TTS voice companion',
     icon: 'Mic',
     accent: 'cyan',
   },

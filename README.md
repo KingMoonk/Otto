@@ -17,7 +17,7 @@
 
 ```mermaid
 flowchart LR
-  User["User (Chat, Code IDE, Ctrl+Space Voice)"] --> UI["React 19 + Theme Engine (Cyberpunk / Obsidian / Magma / Matrix / Nordic / Synthwave)"]
+  User["User (Chat, Code IDE, Ctrl+Shift+Space Voice)"] --> UI["React 19 + Theme Engine (Cyberpunk / Obsidian / Magma / Matrix / Nordic / Synthwave)"]
   UI --> IPC["Electron Context-Isolated IPC Bridge"]
   IPC --> Runner["AgentRunner — Jack Rabbit (Stride: Instinct / Plan / Ask / Sprint)"]
   Runner --> Harness["Hyper-Harness v2.0"]

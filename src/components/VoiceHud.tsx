@@ -18,7 +18,7 @@ export const VoiceHud: React.FC = () => {
   const [level, setLevel] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [replyText, setReplyText] = useState('');
-  const hotkeyLabel = config?.voice.hotkey || 'Ctrl+Space';
+  const hotkeyLabel = config?.voice.hotkey || 'Ctrl+Shift+Space';
   const [metaText, setMetaText] = useState('');
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
@@ -98,7 +98,7 @@ export const VoiceHud: React.FC = () => {
         const text = res.text.trim();
         if (!text) {
           setPhaseNow('idle');
-          setMetaText(`No speech detected. Press ${configRef.current?.voice.hotkey || 'Ctrl+Space'} to try again.`);
+          setMetaText(`No speech detected. Press ${configRef.current?.voice.hotkey || 'Ctrl+Shift+Space'} to try again.`);
           return;
         }
         setTranscript(text);

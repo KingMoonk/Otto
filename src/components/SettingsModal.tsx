@@ -165,7 +165,7 @@ export function optionalHttpUrlError(raw: string): string | null {
 export function acceleratorError(raw: string): string | null {
   return isValidAccelerator(raw)
     ? null
-    : 'Use modifiers + one key, e.g. CommandOrControl+Space or Ctrl+Shift+V.';
+    : 'Use modifiers + one key, e.g. CommandOrControl+Shift+Space or Ctrl+Shift+V.';
 }
 
 /**
