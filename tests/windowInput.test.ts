@@ -69,3 +69,11 @@ describe('step-wise drags and waits', () => {
     expect(parseInputActions(['wait 300']).actions).toEqual([{ t: 'wait', ms: 300 }]);
   });
 });
+
+describe('key repeats', () => {
+  it('"key left*3" presses left three times; "key x" is still the x key', () => {
+    const r = parseInputActions(['key left*3', 'key x', 'key r']);
+    expect(r.problems).toEqual([]);
+    expect(r.actions.map((a) => (a as { name: string }).name)).toEqual(['left', 'left', 'left', 'x', 'r']);
+  });
+});

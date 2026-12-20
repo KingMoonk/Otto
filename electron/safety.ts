@@ -296,7 +296,9 @@ export class SafetyEngine {
       if (safety.requireApprovalForShell || policy === 'ask') {
         return {
           decision: 'ask',
-          riskLevel: 'high',
+          // Asked because of the setting, not because the command is dangerous (that is RISKY_SHELL_PATTERNS
+          // above): "make a venv and pip install" showed as HIGH RISK.
+          riskLevel: 'medium',
           reason: `Shell command "${cmd.slice(0, 80)}" requires user approval.`,
         };
       }

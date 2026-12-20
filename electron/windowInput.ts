@@ -107,9 +107,13 @@ export function parseInputActions(raw: unknown): { actions: InputAction[]; probl
     } else if (['mouseup', 'up', 'release', 'mousedown', 'down'].includes(base)) {
       // A bare release ends the drag above; nothing to send.
     } else if (base === 'key' || base === 'press') {
-      const name = String(a.key ?? a.text ?? '').trim();
+      // "left*20" presses the key 20 times in a row (moving a ship across a game in one call).
+      const raw = String(a.key ?? a.text ?? '').trim();
+      const rep = /^(.+?)\s*[*x]\s*(\d{1,3})$/i.exec(raw);
+      const name = rep && keyToVk(rep[1].trim()) !== null ? rep[1].trim() : raw;
+      const times = rep && name !== raw ? Math.min(60, Math.max(1, Number(rep[2]))) : 1;
       const vk = keyToVk(name);
-      if (vk !== null) actions.push({ t: 'key', vk, name });
+      if (vk !== null) for (let i = 0; i < times; i++) actions.push({ t: 'key', vk, name });
       else problems.push(`"${JSON.stringify(item)}": unknown key "${name}"`);
     } else if (base === 'type' || base === 'text') {
       const text = String(a.text ?? '');
