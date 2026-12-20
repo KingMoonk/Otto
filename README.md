@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | **Main App** | **Otto** | Your local AI workspace (`Otto Desktop`) |
 | **Chat** | **Otto Chat** | Talk to Otto — Stride modes, voice, vision, live thinking & inline charts |
-| **Coding IDE** | **Otto Code** | Build with Otto — Zed-fast CodeMirror 6 engine, RepoMap, live edits & 1-click undo |
+| **Coding IDE** | **Otto Code** | Build with Otto — Fast CodeMirror 6 engine, RepoMap, live edits & 1-click undo |
 | **Terminal / Shell** | **Otto CLI** | Embedded ANSI terminal + `/commands` + safety controls |
 | **Roaming Companion** | **Otto Spider** | Silver-metal 8-legged android-alien ragdoll spider with web-shooting, text climbing, blue volumetric fire & fast 0.8B/1B mini-chat |
 
