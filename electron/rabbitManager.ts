@@ -80,6 +80,17 @@ const GUIDE_ONLY_TOOLS = new Set([
  * - Supports bidirectional orchestration: Lead <-> Ottobot and User <-> Ottobot.
  * - Strictly non-recursive (Ottobots cannot spawn more Ottobots) and tuned for 8GB VRAM + 32GB RAM.
  */
+const OWNED_FILE_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'replace_symbol', 'patch_json', 'delete_file', 'move_file']);
+
+/** The file a file-changing tool call touches, normalized, or '' for anything else. */
+function fileKey(root: string, tool: string, args: Record<string, unknown>): string {
+  if (!OWNED_FILE_TOOLS.has(tool)) return '';
+  const p = args.path ?? args.file_path ?? args.filePath ?? args.source;
+  if (typeof p !== 'string' || !p.trim()) return '';
+  const abs = path.resolve(root || '.', p.trim());
+  return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
 export class RabbitManager {
   private rabbitsPath: string;
   private rabbits: RabbitRecord[] = [];
@@ -91,6 +102,11 @@ export class RabbitManager {
   private turnHop = new Map<string, number>();
   /** Peer messages that arrived mid-turn: run one more turn when the current one ends. */
   private pendingWake = new Map<string, { config: AgentConfig; hop: number }>();
+  /**
+   * Which Ottobot wrote each file (shared folder only). Two parallel Ottobots once both wrote tip.js:
+   * the UI one replaced the other's splitTip() with page code and the tests could no longer import it.
+   */
+  private fileOwners = new Map<string, string>();
   private pendingLeadMedia: ChatImageAttachment[] = [];
 
   constructor(
@@ -314,6 +330,25 @@ export class RabbitManager {
    * have no way to hear back from a background Ottobot within its turn: an Ottobot's question sat
    * unread until the user's next message.
    */
+  /**
+   * A reason to refuse this file change, when a sibling Ottobot (same chat, same folder) wrote the
+   * file: replacing or deleting it is never allowed, editing it only once that Ottobot is done.
+   */
+  private siblingOwnsFile(rabbit: RabbitRecord, root: string, tool: string, args: Record<string, unknown>): string {
+    if (rabbit.worktree) return '';
+    const key = fileKey(root, tool, args);
+    const ownerId = key ? this.fileOwners.get(key) : undefined;
+    if (!ownerId || ownerId === rabbit.id) return '';
+    const owner = this.get(ownerId);
+    if (!owner || owner.parentSessionId !== rabbit.parentSessionId) return '';
+    const replaces = tool === 'write_file' || tool === 'delete_file' || tool === 'move_file';
+    if (!replaces && owner.status !== 'working') return '';
+    const file = String(args.path ?? args.file_path ?? args.filePath ?? args.source ?? '');
+    return `${file} belongs to Ottobot "${owner.name}" (${owner.id}), which wrote it for its own task. Do not ${
+      replaces ? 'replace or delete' : 'edit'
+    } it: put your code in a different file, or ask ${owner.name} with send_agent_message (to="${owner.id}") to change it.`;
+  }
+
   async waitForActivity(rabbitId: string | undefined, timeoutMs: number, signal?: AbortSignal): Promise<'message' | 'idle' | 'timeout' | 'aborted'> {
     const target = rabbitId ? this.get(rabbitId) : undefined;
     const busy = () =>
@@ -774,6 +809,31 @@ export class RabbitManager {
               onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
               onThinking: (chunk) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'thinking', chunk }),
             });
+          } else if (!controller.signal.aborted && lowerMsg.includes('stopped responding')) {
+            // Wedged Ollama runner (seen on 8GB cards when the lead and an Ottobot take turns on one
+            // model): unload it so the retry gets a fresh runner, then try this step once more at a
+            // smaller context, same as the lead's own recovery.
+            const retryCtx = totalCtx > 8192 ? Math.max(8192, Math.floor(totalCtx / 2)) : totalCtx;
+            this.logger?.warn('rabbit', `Ottobot "${rabbit.name}": Ollama stalled — retrying the step once at num_ctx=${retryCtx}`, msg);
+            this.onStreamEvent({ rabbitId: rabbit.id, type: 'status', status: `${rabbit.name}: Ollama stopped responding, retrying...` });
+            await this.ollama.unloadModel(config.ollamaBaseUrl, model);
+            res = await this.ollama.streamChat({
+              baseUrl: config.ollamaBaseUrl,
+              model,
+              messages: ollamaMessages,
+              tools: ollamaTools.length > 0 && !nativeToolsUnsupported ? ollamaTools : undefined,
+              think: thinkUnsupported ? undefined : Boolean(config.enableThinking),
+              options: {
+                temperature: config.temperature,
+                top_p: config.topP,
+                num_ctx: retryCtx,
+                num_gpu: config.numGpu,
+                repeat_penalty: config.repeatPenalty,
+              },
+              signal: controller.signal,
+              onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
+              onThinking: (chunk) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'thinking', chunk }),
+            });
           } else {
             throw err;
           }
@@ -847,6 +907,7 @@ export class RabbitManager {
           toolRecords.push(rec);
           this.onStreamEvent({ rabbitId: rabbit.id, type: 'tool', record: { ...rec } });
 
+          const ownerClash = this.siblingOwnsFile(rabbit, toolConfig.workspacePath, call.name, call.arguments);
           if (call.name === 'report_to_lead') {
             const summary = String(call.arguments.summary || '').trim();
             this.forwardSummaryToLead(rabbit.id, summary);
@@ -882,6 +943,9 @@ export class RabbitManager {
             if (!def) {
               rec.status = 'error';
               rec.result = `Tool "${call.name}" is unavailable to Ottobot subagents.`;
+            } else if (ownerClash) {
+              rec.status = 'error';
+              rec.result = ownerClash;
             } else {
               const execRes = await this.tools.executeTool(
                 toolConfig,
@@ -893,6 +957,10 @@ export class RabbitManager {
               rec.status = execRes.status;
               rec.result = execRes.result;
               rec.durationMs = execRes.durationMs;
+              if (execRes.status !== 'error' && !rabbit.worktree) {
+                const key = fileKey(toolConfig.workspacePath, call.name, call.arguments);
+                if (key) this.fileOwners.set(key, rabbit.id);
+              }
             }
           }
 

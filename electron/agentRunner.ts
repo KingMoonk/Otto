@@ -177,6 +177,15 @@ const FILE_MUTATING_TOOLS = new Set([
   'create_document',
 ]);
 
+/**
+ * Tools whose answer changes with time (they wait for or report on work running elsewhere), so the
+ * same call again is not a loop: the lead polling `wait_for_ottobots` was blocked on its second call
+ * and burned its whole step budget getting the guard's note back. Still capped, for a model that
+ * polls forever.
+ */
+export const POLLING_TOOLS = new Set(['wait_for_ottobots', 'list_ottobots', 'check_process', 'process_list']);
+const POLLING_REPEAT_LIMIT = 8;
+
 /** JSON.stringify with sorted object keys so `{a,b}` and `{b,a}` produce the same loop signature. */
 export function stableStringify(value: unknown): string {
   const seen = new WeakSet<object>();
@@ -2152,7 +2161,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         const count = (seenToolSignatures.get(sig) || 0) + 1;
         seenToolSignatures.set(sig, count);
 
-        if (count >= 2) {
+        if (count >= (POLLING_TOOLS.has(call.name) ? POLLING_REPEAT_LIMIT : 2)) {
           loopTriggered = true;
           repeatedToolBlocks += 1;
           emitRsiEvent({
