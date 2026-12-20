@@ -3584,6 +3584,8 @@ export const CodeIdeView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => void abortChat()}
+                        aria-label="Stop generation"
+                        title="Stop"
                         className="p-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white shrink-0"
                       >
                         <Square className="w-3.5 h-3.5 fill-current" />

@@ -474,7 +474,7 @@
   --aura-wash-b: rgba(245, 158, 11, 0.08);
   --aura-edge: rgba(249, 115, 22, 0.4);
   --aura-glow: rgba(249, 115, 22, 0.1);
-  --aura-speed: 3.4s;
+  --aura-speed: 7.5s;
 }
 .action-emerald-aura,
 .awareness-glimmer-overlay {
@@ -485,7 +485,7 @@
   --aura-wash-b: rgba(34, 211, 238, 0.06);
   --aura-edge: rgba(52, 211, 153, 0.4);
   --aura-glow: rgba(16, 185, 129, 0.09);
-  --aura-speed: 4.2s;
+  --aura-speed: 9s;
 }
 .agent-ask-aura {
   --aura-dot: 34, 211, 238;
@@ -495,7 +495,7 @@
   --aura-wash-b: rgba(245, 158, 11, 0.06);
   --aura-edge: rgba(34, 211, 238, 0.48);
   --aura-glow: rgba(34, 211, 238, 0.12);
-  --aura-speed: 3.8s;
+  --aura-speed: 8s;
 }
 
 .thinking-magma-aura,
