@@ -1,3 +1,4 @@
+import { createCalmGate } from '../lib/calm';
 import React, { useEffect, useRef } from 'react';
 import { cavityHealFrac, chunkToWorld, type RipChunk, type RipDebris } from '../lib/terrainRip';
 import { advanceChannel, biteHeat, biteOpenFrac, createChannel, resetChannel, type BiteSpot } from '../lib/spiderAntics';
@@ -1886,9 +1887,11 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
       }
     };
 
+    const calmGate = createCalmGate();
     const tick = (now: number) => {
       // Re-arm first so an exception in one frame can never silently kill the effect loop.
       rafId = requestAnimationFrame(tick);
+      if (calmGate(now)) return;
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
       const dt = Math.max(0, Math.min(0.033, (now - lastTs) / 1000));
       lastTs = now;

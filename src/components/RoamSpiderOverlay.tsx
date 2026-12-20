@@ -1,3 +1,4 @@
+import { createCalmGate } from '../lib/calm';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { SpiderActionStep, SpiderEmotion } from '../../shared/types';
@@ -3401,9 +3402,11 @@ export const RoamSpiderOverlay: React.FC = () => {
       if (anticsBusy(ants)) drawAntics(ants, ctx, anticsHost, now);
     };
 
+    const calmGate = createCalmGate();
     const step = (now: number) => {
       // Re-arm first so one bad frame can never silently kill the loop.
       rafId = requestAnimationFrame(step);
+      if (calmGate(now)) return;
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
       const dt = Math.max(0, Math.min(0.034, (now - lastTs) / 1000));
       lastTs = now;

@@ -826,3 +826,26 @@
     animation: none !important;
   }
 }
+
+/* ---- Automatic calm (src/lib/calm.ts): no switch; follows model activity, idle time and PC load. ---- */
+/* Calm and still: the chain-mail auras keep their glow but stop sweeping light (masks + filters are
+   the costliest paint here). Overriding the animation, not pausing it, so a new aura never freezes
+   halfway through fading in. */
+[data-calm="1"] :is(.thinking-magma-aura, .action-emerald-aura, .agent-ask-aura, .awareness-glimmer-overlay, .awareness-magma-overlay)::before,
+[data-calm="2"] :is(.thinking-magma-aura, .action-emerald-aura, .agent-ask-aura, .awareness-glimmer-overlay, .awareness-magma-overlay)::before {
+  animation: none !important;
+  will-change: auto;
+}
+[data-calm="1"] :is(.composer-idle-breathe, .composer-scan-sheen, .idle-dot-1, .idle-dot-2, .idle-dot-3, .idle-caret-pulse) {
+  animation-play-state: paused !important;
+}
+/* Still: every looping animation holds where it is. */
+[data-calm="2"] :is(
+    .animate-pulse-ring, .animate-spin, .animate-pulse, .caret-magma, .composer-block-cursor, .composer-ghost-caret,
+    .composer-idle-breathe, .composer-led, .composer-scan-sheen, .idle-caret-pulse, .idle-dot-1, .idle-dot-2, .idle-dot-3,
+    .text-glimmer-active, .text-glimmer-magma, .otto-caret, .otto-task-dot, .otto-chain-head-icon, .otto-chain-node
+  ),
+[data-calm="2"] .otto-chain-wrap .otto-chain-head::after,
+[data-calm="2"] .otto-chain .otto-chain-step::before {
+  animation-play-state: paused !important;
+}

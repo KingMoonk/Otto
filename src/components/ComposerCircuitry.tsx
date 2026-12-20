@@ -1,3 +1,4 @@
+import { createCalmGate } from '../lib/calm';
 import React, { useEffect, useRef } from 'react';
 import type { CritterState } from './ComposerCritter';
 
@@ -229,7 +230,12 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
       pulses.push({ lane, d: 0, speed: 55 + Math.random() * 85, hue });
     };
 
+    const calmGate = createCalmGate();
     const frame = (now: number) => {
+      if (calmGate(now)) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (now - lastCheck > 350) {

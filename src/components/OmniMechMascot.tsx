@@ -1,3 +1,4 @@
+import { createCalmGate } from '../lib/calm';
 import React, { useEffect, useRef } from 'react';
 import type { SpiderEmotion } from '../../shared/types';
 
@@ -323,7 +324,12 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = ({
     let saccadeY = 0;
     let nextSaccadeAt = 0.8;
 
+    const calmGate = createCalmGate();
     const tick = (now: number) => {
+      if (calmGate(now)) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.033, Math.max(0.004, (now - prevMs) / 1000));
       prevMs = now;
       const elapsed = (now - startMs) / 1000;

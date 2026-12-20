@@ -1,3 +1,4 @@
+import { createCalmGate } from '../lib/calm';
 import React, { useEffect, useRef } from 'react';
 import { OmniMechMascot, type OmniMechState } from './OmniMechMascot';
 
@@ -593,6 +594,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
           : '';
     };
 
+    const calmGate = createCalmGate();
     const step = (now: number) => {
       const owner = (window as unknown as { __ottoMaintenanceBox?: Element | null }).__ottoMaintenanceBox;
       const away = !!owner && owner === canvas.offsetParent;
@@ -607,6 +609,10 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
       }
       if (away) {
         last = now;
+        raf = requestAnimationFrame(step);
+        return;
+      }
+      if (calmGate(now)) {
         raf = requestAnimationFrame(step);
         return;
       }

@@ -1,3 +1,4 @@
+import { markCalmProgress, markCalmWorking } from '../lib/calm';
 import ErrorFixBar from '../components/ErrorFixBar';
 import { errorLine } from '../../shared/errorHelp';
 import LiveTurnClock from '../components/LiveTurnClock';
@@ -521,6 +522,13 @@ export const CodeIdeView: React.FC = () => {
   const [bubbleBusy, setBubbleBusy] = useState(false);
   const [bubbleStreamText, setBubbleStreamText] = useState('');
   const [bubbleStreamThinking, setBubbleStreamThinking] = useState('');
+  useEffect(() => {
+    markCalmWorking('code-bubble', bubbleBusy);
+    return () => markCalmWorking('code-bubble', false);
+  }, [bubbleBusy]);
+  useEffect(() => {
+    if (bubbleBusy) markCalmProgress();
+  }, [bubbleBusy, bubbleStreamText.length, bubbleStreamThinking.length]);
   const [bubbleStreamStatus, setBubbleStreamStatus] = useState('');
   const [bubbleStreamTools, setBubbleStreamTools] = useState<
     { id: string; name: string; status: string }[]

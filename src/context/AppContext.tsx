@@ -1,3 +1,5 @@
+import { useCalmController } from '../lib/useCalmController';
+import { markCalmProgress, markCalmWorking } from '../lib/calm';
 import { explainError } from '../../shared/errorHelp';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -667,6 +669,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     []
   );
+
+  // Automatic calm: the scene settles when the model isn't producing anything, when idle, or under load.
+  useCalmController(metrics);
+  const anyRabbitWorking = rabbits.some((r) => r.status === 'working');
+  useEffect(() => markCalmWorking('chat', streaming.active), [streaming.active]);
+  useEffect(() => markCalmWorking('ottobots', anyRabbitWorking), [anyRabbitWorking]);
+  const streamProgressKey = `${streaming.content.length}|${streaming.thinking.length}|${streaming.toolCalls.length}|${streaming.chain.length}`;
+  useEffect(() => {
+    if (streaming.active) markCalmProgress();
+  }, [streamProgressKey, streaming.active]);
+  useEffect(() => {
+    if (anyRabbitWorking) markCalmProgress();
+  }, [rabbitStreams, anyRabbitWorking]);
 
   // Apply live Theme, Density, Font Family & Text Size CSS attributes onto <html>
   useEffect(() => {
