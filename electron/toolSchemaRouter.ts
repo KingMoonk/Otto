@@ -76,9 +76,12 @@ function intentOnly(name: string): boolean {
   return /^(app_|windows_)/.test(name) || ['spider_choreograph', 'map_geocode', 'rename_assistant', 'set_timer', 'send_notification', 'take_screenshot'].includes(name);
 }
 
-/** Words too common to say anything about which tool a request needs. */
+/**
+ * Words too common to say anything about which tool a request needs. "web page" / "site" describe
+ * what to build far more often than a wish to search the web (that has its own intent rule).
+ */
 const STOPWORDS = new Set(
-  'the and for with that this from into your you are can how what why when where which then than them they its it is be to of in on at by an or as do does did not but all any some make please just about want need use using get set new add'.split(' ')
+  'the and for with that this from into your you are can how what why when where which then than them they its it is be to of in on at by an or as do does did not but all any some make please just about want need use using get set new add web page site'.split(' ')
 );
 
 function tokenizeToolText(text: string): string[] {
