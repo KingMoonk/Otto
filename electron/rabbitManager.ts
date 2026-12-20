@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { canonicalToolName } from '../shared/defaults';
 import { looksLikeQuestion } from './questionDetect';
-import { endsWithUnkeptPromise, repeatsEarlierStep } from './promiseNudge';
+import { endsWithUnkeptPromise, isHeadingOnly, repeatsEarlierStep } from './promiseNudge';
 import { formatEnvBlock, probeEnv } from './envProbe';
 import { buildRootGuide } from './projectGuide';
 import { createRabbitWorktree, finishRabbitWorktree } from './rabbitWorktree';
@@ -791,7 +791,7 @@ export class RabbitManager {
           calls.length === 0 &&
           promiseNudges < 2 &&
           step < maxSteps - 1 &&
-          endsWithUnkeptPromise(res.content.trim() ? res.content : res.thinking.slice(-600))
+          (endsWithUnkeptPromise(res.content.trim() ? res.content : res.thinking.slice(-600)) || isHeadingOnly(res.content))
         ) {
           // "I'll research a fact about Rust for you." and nothing else: that preamble would be
           // posted as the Ottobot's whole answer. Ask for the real answer or the real tool call.
@@ -800,7 +800,7 @@ export class RabbitManager {
           ollamaMessages.push({
             role: 'user',
             content:
-              '[HARNESS] You said what you would do but did not do it, and that sentence is not an answer. If you need a tool, call it now. If you can answer from what you know, write the full answer now (it is delivered as your reply).',
+              (isHeadingOnly(res.content) ? '[HARNESS] That reply is only a title, with nothing under it.' : '[HARNESS] You said what you would do but did not do it, and that sentence is not an answer.') + ' If you need a tool, call it now. If you can answer from what you know, write the full answer now (it is delivered as your reply).',
           });
           continue;
         }

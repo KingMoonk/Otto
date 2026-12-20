@@ -143,3 +143,21 @@ describe('endsNamingOwnTool', () => {
     expect(endsNamingOwnTool('You could call some_other_tool later.', ['read_file'])).toBe(false);
   });
 });
+
+describe('isHeadingOnly', () => {
+  it('flags a bare title as an empty answer', async () => {
+    const { isHeadingOnly } = await import('../electron/promiseNudge');
+    expect(isHeadingOnly('## Posting Rust Fact to #build 🦀')).toBe(true);
+    expect(isHeadingOnly('**Step 1: Read the board**')).toBe(true);
+    expect(isHeadingOnly('## Rust fact\n\nRust was started by Graydon Hoare in 2006.')).toBe(false);
+    expect(isHeadingOnly('Rust was started in 2006.')).toBe(false);
+  });
+});
+
+describe('announced action with a colon', () => {
+  it('counts "Now spawning Pip:" as an unkept promise', () => {
+    expect(endsWithUnkeptPromise('**Current Ottobots:** 0\n\nNow spawning Pip in the background:')).toBe(true);
+    expect(endsWithUnkeptPromise('Sending the message to Pip:')).toBe(true);
+    expect(endsWithUnkeptPromise('Here is what Pip replied:\n\nPONG')).toBe(false);
+  });
+});

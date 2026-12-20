@@ -21,6 +21,12 @@ export function endsWithUnkeptPromise(content: string): boolean {
   // "I'll do this step by step. **Step 1: Create the board**" — a step heading (or a line ending
   // in ':') with nothing under it is a preamble too; the promise may sit a few sentences earlier.
   const lastLine = text.split('\n').pop()!.trim();
+  // "Now spawning Pip in the background:" as the last words: an action announced, never taken.
+  if (
+    /:\s*(\*\*)?$/.test(lastLine) &&
+    /^(\*\*)?(now\s+|next,?\s+|then\s+)?(spawning|sending|creating|running|writing|launching|checking|reading|posting|starting|installing|building|testing|opening|messaging|waiting)\b/i.test(lastLine)
+  )
+    return true;
   const dangling =
     /:\s*(\*\*)?$/.test(lastLine) || /^(#{1,4}\s|\*\*)/.test(lastLine) || /^\**\s*step\s*\d+\b/i.test(lastLine);
   return dangling && !OFFER_RE.test(text.slice(-500)) && PROMISE_RE.test(text.slice(-500));
@@ -140,4 +146,19 @@ export function repeatsEarlierStep(earlier: string[], text: string): boolean {
 export function endsNamingOwnTool(text: string, toolNames: string[]): boolean {
   const tail = text.replace(/```[\s\S]*?```/g, ' ').trim().slice(-300);
   return toolNames.some((n) => new RegExp(`\\b(call|calling|use|using|run|running|invoke)\\s+\`?${n}\\b`, 'i').test(tail));
+}
+
+/**
+ * "## Posting Rust Fact to #build 🦀" and nothing else: a title with no body. An Ottobot's
+ * board reply is posted as-is, so a bare heading lands on the board as the whole answer.
+ */
+export function isHeadingOnly(content: string): boolean {
+  const lines = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !/^[-*_=]{3,}$/.test(l));
+  if (lines.length === 0 || lines.length > 3) return false;
+  const words = lines.join(' ').split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).length;
+  return words <= 14 && lines.every((l) => /^(#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(l) || /:\s*$/.test(l));
 }

@@ -1228,6 +1228,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     // ---- 7. Multi-Step Agentic Loop with Anti-Loop Guard ----
     const toolRecords: ToolCallRecord[] = [];
     const seenToolSignatures = new Map<string, number>();
+    // What each call returned, so a repeat is told what already happened instead of only "don't".
+    const toolSigResults = new Map<string, string>();
     let finalContent = '';
     const leadStepTexts: string[] = [];
     let finalThinking = '';
@@ -2165,7 +2167,9 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           ollamaMessages.push({
             role: 'tool',
             tool_name: call.name,
-            content: `[HARNESS ANTI-LOOP GUARD]: You already ran ${call.name} with identical arguments. Do NOT repeat it. Synthesize your answer from the data already gathered or inspect a different symbol/file.`,
+            content: toolSigResults.has(sig)
+              ? `[HARNESS ANTI-LOOP GUARD]: You already ran ${call.name} with identical arguments and it worked; it returned: "${toolSigResults.get(sig)}". That step is done, so do not repeat it or say you are about to do it. Go on to the next step of the user's request.`
+              : `[HARNESS ANTI-LOOP GUARD]: You already ran ${call.name} with identical arguments. Do NOT repeat it. Synthesize your answer from the data already gathered or inspect a different symbol/file.`,
           });
           continue;
         }
@@ -2203,6 +2207,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           }
           rec.status = execRes.status;
           rec.result = execRes.result;
+          if (execRes.status === 'completed') toolSigResults.set(sig, execRes.result.replace(/\s+/g, ' ').slice(0, 240));
           // run_shell hands GUI launches to start_process: track them as launches.
           const launchName =
             call.name === 'run_shell' && execRes.result.startsWith('[Otto ran this with start_process') ? 'start_process' : call.name;
