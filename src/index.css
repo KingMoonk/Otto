@@ -655,3 +655,107 @@
 [data-animations="off"] .caret-magma {
   animation: none !important;
 }
+
+/* ---- Composer fixtures (ComposerCircuitry) ---- */
+.composer-cap {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  z-index: 20;
+  border-color: color-mix(in srgb, var(--sa-accent) 45%, transparent);
+  transition: border-color 220ms ease, filter 220ms ease;
+}
+.composer-cap-tl { top: -3px; left: -3px; border-top: 1.5px solid; border-left: 1.5px solid; border-top-left-radius: 19px; }
+.composer-cap-tr { top: -3px; right: -3px; border-top: 1.5px solid; border-right: 1.5px solid; border-top-right-radius: 19px; }
+.composer-cap-bl { bottom: -3px; left: -3px; border-bottom: 1.5px solid; border-left: 1.5px solid; border-bottom-left-radius: 19px; }
+.composer-cap-br { bottom: -3px; right: -3px; border-bottom: 1.5px solid; border-right: 1.5px solid; border-bottom-right-radius: 19px; }
+.group:focus-within > .composer-cap {
+  border-color: var(--sa-accent);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--sa-accent) 70%, transparent));
+}
+/* A faint sheen that slides down the box while you type in it. */
+.composer-scan-sheen {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -45%;
+  height: 45%;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--sa-accent) 6%, transparent) 70%,
+    color-mix(in srgb, var(--sa-accent) 14%, transparent) 98%,
+    transparent
+  );
+}
+.group:focus-within .composer-scan-sheen {
+  opacity: 1;
+  animation: composer-scan 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes composer-scan {
+  0% { transform: translateY(0); }
+  70%, 100% { transform: translateY(330%); }
+}
+.composer-led {
+  box-shadow: 0 0 4px currentColor;
+  animation: composer-led 1.6s ease-in-out infinite;
+}
+@keyframes composer-led {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.composer-block-cursor {
+  display: inline-block;
+  width: 5px;
+  height: 8px;
+  background: currentColor;
+  opacity: 0.8;
+  animation: composer-block 1.05s steps(1) infinite;
+}
+@keyframes composer-block {
+  0%, 49% { opacity: 0.8; }
+  50%, 100% { opacity: 0; }
+}
+[data-animations="off"] .composer-scan-sheen,
+[data-animations="off"] .composer-led,
+[data-animations="off"] .composer-block-cursor {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-scan-sheen,
+  .composer-led,
+  .composer-block-cursor {
+    animation: none !important;
+  }
+}
+/* The empty composer's caret: a blue bar that breathes until the box is focused. */
+.composer-ghost-caret {
+  position: absolute;
+  left: 1px;
+  top: 3px;
+  width: 2px;
+  height: 15px;
+  border-radius: 1px;
+  pointer-events: none;
+  background: var(--sa-accent);
+  box-shadow: 0 0 6px var(--sa-accent);
+  animation: composer-ghost-caret 1.15s ease-in-out infinite;
+}
+.group:focus-within .composer-ghost-caret {
+  display: none;
+}
+@keyframes composer-ghost-caret {
+  0%, 45% { opacity: 1; }
+  55%, 92% { opacity: 0.12; }
+  100% { opacity: 1; }
+}
+[data-animations="off"] .composer-ghost-caret {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-ghost-caret {
+    animation: none !important;
+  }
+}
