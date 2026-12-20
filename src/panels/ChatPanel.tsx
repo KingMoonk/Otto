@@ -1,3 +1,5 @@
+import { TurnChangesCard } from '../components/TurnChangesCard';
+import { summarizeTurnChanges, type TurnChanges } from '../../shared/turnChanges';
 import ErrorFixBar from '../components/ErrorFixBar';
 import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT } from '../../shared/autoContinue';
@@ -958,6 +960,35 @@ export const ChatPanel: React.FC = () => {
 
   // Previous user prompt for each assistant message, computed once per message-list change
   // (was an O(n²) reverse-scan on every render, i.e. on every streamed token).
+  // For the last reply of each turn: the files Otto changed in it (from its undo checkpoints).
+  const turnChanges = useMemo(() => {
+    const msgs = activeSession?.messages || [];
+    const out = new Map<string, TurnChanges>();
+    let userTs: number | undefined;
+    msgs.forEach((m, i) => {
+      if (m.role === 'user') userTs = m.timestamp;
+      const next = msgs[i + 1];
+      if (m.role !== 'assistant' || userTs === undefined || (next && next.role === 'assistant')) return;
+      const isLive = !next && streaming.active && streaming.sessionId === activeSession?.id;
+      if (isLive) return;
+      const res = summarizeTurnChanges(checkpoints, userTs, next ? next.timestamp : Infinity);
+      if (res) out.set(m.id, res);
+    });
+    return out;
+  }, [activeSession?.messages, activeSession?.id, checkpoints, streaming.active, streaming.sessionId]);
+  const undoTurn = useCallback(
+    async (ids: string[]) => {
+      for (const id of ids) {
+        const res = await restoreCheckpoint(id);
+        if (!res.ok) {
+          appendChatNote('Undo', `Couldn't undo every file: ${res.error || 'unknown error'}`);
+          return;
+        }
+      }
+    },
+    [restoreCheckpoint, appendChatNote]
+  );
+
   const prevUserPrompts = useMemo(() => {
     const out: (string | undefined)[] = [];
     let lastUser: string | undefined;
@@ -1921,7 +1952,22 @@ export const ChatPanel: React.FC = () => {
                 workspacePath={config?.workspacePath}
                 onOpenFile={openFileFromChain}
               />
-            ))}
+            )).flatMap((el, idx) => {
+              const msg = activeSession.messages[idx];
+              const ch = turnChanges.get(msg.id);
+              return ch
+                ? [
+                    el,
+                    <TurnChangesCard
+                      key={`${msg.id}-changes`}
+                      changes={ch}
+                      workspacePath={config?.workspacePath}
+                      onUndo={undoTurn}
+                      onOpenFile={openFileFromChain}
+                    />,
+                  ]
+                : [el];
+            })}
 
             {/* Live Streaming Turn — Reactive 8-Legged OmniMech + Magma Thinking & Emerald Action Auras */}
             {streaming.active && streaming.sessionId === activeSession?.id && (
