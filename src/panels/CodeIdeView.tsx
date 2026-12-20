@@ -2550,7 +2550,9 @@ export const CodeIdeView: React.FC = () => {
                   <div className="text-xs text-slate-500 text-center py-8 px-3">
                     {isCollabGuest
                       ? 'Syncing files from Host workspace...'
-                      : 'Select a project folder above to browse files and index into RepoMap & Graphify.'}
+                      : config?.workspacePath
+                        ? 'This folder is empty. Ask Otto to build something here, or create a file with the buttons above.'
+                        : 'Select a project folder above to browse files and index into RepoMap & Graphify.'}
                   </div>
                 ) : (
                   <div role="tree" aria-label="Workspace files">
