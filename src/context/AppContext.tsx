@@ -45,6 +45,7 @@ import { findSlash } from '../../shared/slashCommands';
 import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shared/defaults';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
+import { goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
 import {
   AlwaysOnWakeWordListener,
   extractWakeWordCommand,
@@ -180,6 +181,10 @@ interface AppContextValue {
     }
   ) => Promise<ChatMessage | null>;
   abortChat: () => Promise<void>;
+  /** The goal Otto keeps working on (`/goal`), if any. */
+  goal: GoalState | null;
+  /** Runs a parsed `/goal` command; returns the note to show. */
+  goalCommand: (cmd: GoalCommand) => string;
   /** Feed a message into the running turn. False when nothing is running. */
   steerChat: (text: string) => Promise<boolean>;
 
@@ -1648,6 +1653,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const stride = opts?.strideMode;
           setTimeout(() => void sendChatRef.current?.(text, { strideMode: stride }), 0);
         }
+        goalAfterTurnRef.current(sessionId, assistantMsg, false);
         return assistantMsg;
       } catch (err) {
         const errMsg: ChatMessage = {
@@ -1658,6 +1664,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           model: configRef.current?.activeModel,
         };
         appendToSession(errMsg);
+        goalAfterTurnRef.current(sessionId, errMsg, true);
         return errMsg;
       } finally {
         agentTokenBufRef.current.delete(sessionId);
@@ -1672,6 +1679,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const sendChatRef = useRef(sendChatMessage);
   sendChatRef.current = sendChatMessage;
+
+  // ---- /goal: keep working across turns until Otto checks the goal is met ----
+  const [goal, setGoalState] = useState<GoalState | null>(null);
+  const goalRef = useRef<GoalState | null>(null);
+  const setGoal = useCallback((g: GoalState | null) => {
+    goalRef.current = g;
+    setGoalState(g);
+  }, []);
+  const goalAfterTurnRef = useRef<(sessionId: string, msg: ChatMessage, failed: boolean) => void>(() => {});
+  goalAfterTurnRef.current = (sessionId, msg, failed) => {
+    const g = goalRef.current;
+    if (!g || g.status !== 'active' || g.sessionId !== sessionId) return;
+    const step = nextGoalStep(g, { id: msg.id, content: msg.content, toolCalls: msg.toolCalls?.length || 0, aborted: failed });
+    if (step.action === 'none') return;
+    setGoal(step.goal);
+    if (step.action !== 'continue') return;
+    // After this turn's cleanup, so the next goal turn starts from an idle chat.
+    setTimeout(() => {
+      const cur = goalRef.current;
+      if (!cur || cur.status !== 'active') return;
+      if (activeSessionRef.current !== cur.sessionId) {
+        setGoal({ ...cur, status: 'stopped', note: 'you switched to another chat, so the goal is paused. Go back and send /goal resume.' });
+        return;
+      }
+      void sendChatRef.current?.(step.prompt);
+    }, 800);
+  };
+  const goalCommand = useCallback(
+    (cmd: GoalCommand): string => {
+      const g = goalRef.current;
+      if (cmd.kind === 'status') return goalStatusLine(g);
+      if (cmd.kind === 'stop') {
+        if (!g || g.status !== 'active') return 'No goal is running.';
+        setGoal({ ...g, status: 'stopped', note: 'stopped by you' });
+        if (streamingRef.current.active) void api.agentAbort();
+        return 'Goal stopped. /goal resume picks it up again.';
+      }
+      if (streamingRef.current.active) return 'Otto is busy with a turn. Try /goal again when it finishes, or /stop first.';
+      if (cmd.kind === 'resume') {
+        if (!g) return 'No goal to resume. Use /goal <what you want done>.';
+        const next = resumeGoal({ ...g, sessionId: activeSessionRef.current });
+        setGoal(next);
+        setTimeout(() => void sendChatRef.current?.(goalContinuePrompt(next)), 0);
+        return `Resuming goal: ${next.text}`;
+      }
+      const next = newGoal(cmd.text, activeSessionRef.current);
+      setGoal(next);
+      setTimeout(() => void sendChatRef.current?.(goalKickoffPrompt(next)), 0);
+      return `Goal set: ${next.text}\nOtto keeps working until it checks the goal is met (up to ${next.maxTurns} turns or ${Math.round(next.maxMs / 60000)} minutes). /goal stop stops it.`;
+    },
+    [api, setGoal]
+  );
 
   // ---- Ottobot -> Otto wake-ups ----
   // A busy lead reads Ottobot messages between its steps; an idle one used to leave them unread until
@@ -1708,8 +1767,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const abortChat = useCallback(async () => {
+    const g = goalRef.current;
+    if (g && g.status === 'active') setGoal({ ...g, status: 'stopped', note: 'you stopped the turn, so the goal is paused. Send /goal resume to go on.' });
     await api.agentAbort();
-  }, [api]);
+  }, [api, setGoal]);
 
   const steerChat = useCallback(
     async (text: string) => {
@@ -1983,6 +2044,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         awareness,
         sendChatMessage,
         abortChat,
+        goal,
+        goalCommand,
         steerChat,
         proposedEdits,
         acceptProposedEdit,

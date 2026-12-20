@@ -1,6 +1,6 @@
 import { resolveSampling } from '../shared/modelProfiles';
 import { withTextToolProtocol } from './textToolProtocol';
-import { asksPermissionToProceed, isDirectBuildRequest, buildLostCallNudge, buildPromiseNudge, buildRelaunchNudge, relaunchExample, endsWithUnkeptPromise, looksLikeLostToolCall, nextLaunchState, type LaunchState } from './promiseNudge';
+import { asksPermissionToProceed, isDirectBuildRequest, buildLostCallNudge, buildPromiseNudge, buildRelaunchNudge, relaunchExample, endsWithUnkeptPromise, looksLikeLostToolCall, nextLaunchState, type LaunchState, repeatsEarlierStep, endsNamingOwnTool } from './promiseNudge';
 import { formatEnvBlock, probeEnv } from './envProbe';
 import {
   buildFeatureTestNudge,
@@ -1228,6 +1228,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     const toolRecords: ToolCallRecord[] = [];
     const seenToolSignatures = new Map<string, number>();
     let finalContent = '';
+    const leadStepTexts: string[] = [];
     let finalThinking = '';
     let maxSteps = Math.max(1, config.safety.maxToolStepsPerTurn || 8);
     // Harness recovery (lost calls, nudges) and the launch-check-fix cycle of a program get their own
@@ -1915,7 +1916,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         ollamaTools.length > 0 &&
         step < maxSteps - 1 &&
         // No visible text? Then judge the thinking ("I need to call stop_process…" and nothing after).
-        endsWithUnkeptPromise(res.content.trim() ? res.content : res.thinking.slice(-600))
+        (endsWithUnkeptPromise(res.content.trim() ? res.content : res.thinking.slice(-600)) ||
+          endsNamingOwnTool(res.content.trim() ? res.content : res.thinking.slice(-600), ollamaTools.map((t) => t.function.name)))
       ) {
         promiseNudges += 1;
         grantSteps(1);
@@ -2561,7 +2563,11 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         const asker = /\[(.+?) is asking YOU \(the lead\) a question/.exec(inbox);
         if (asker) openBotQuestion = asker[1];
       }
-      if (res.content) finalContent += `${res.content}\n`;
+      // The same narration again (often with a call the loop guard refused) is not shown twice.
+      if (res.content.trim() && !repeatsEarlierStep(leadStepTexts, res.content)) {
+        finalContent += `${res.content}\n`;
+        leadStepTexts.push(res.content);
+      }
       endedWithUnseenToolResults = true;
       if (controller.signal.aborted) break;
       if (loopTriggered && step >= maxSteps - 2) break;

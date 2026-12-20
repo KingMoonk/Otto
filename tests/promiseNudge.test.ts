@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPromiseNudge, endsWithUnkeptPromise } from '../electron/promiseNudge';
+import { buildPromiseNudge, endsNamingOwnTool, endsWithUnkeptPromise } from '../electron/promiseNudge';
 
 describe('endsWithUnkeptPromise', () => {
   it('catches a preamble that never acted', () => {
@@ -131,5 +131,15 @@ describe('dangling step headings', () => {
   });
   it('leaves a finished answer with a heading alone', () => {
     expect(endsWithUnkeptPromise('The board has two posts.\n\n**Summary**')).toBe(false);
+  });
+});
+
+describe('endsNamingOwnTool', () => {
+  it('catches a reply whose last words name its own next tool call', () => {
+    expect(endsNamingOwnTool("I should wait for Tess's actual results by calling wait_for_ottobots to see what it reported.", ['wait_for_ottobots', 'read_file'])).toBe(true);
+  });
+  it('ignores tools it does not have and plain answers', () => {
+    expect(endsNamingOwnTool('The file prints blocks ok.', ['read_file'])).toBe(false);
+    expect(endsNamingOwnTool('You could call some_other_tool later.', ['read_file'])).toBe(false);
   });
 });

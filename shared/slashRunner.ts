@@ -9,6 +9,7 @@ import type {
   MemoryState,
 } from './types';
 import { findSlash, parseAutoCompactArg, slashHelpText, type SlashScope } from './slashCommands';
+import { parseGoalArgs, type GoalCommand } from './goal';
 
 /** What the slash runner needs from the main process: IPC in the app, direct calls in the CLI. */
 export interface SlashApi {
@@ -42,6 +43,8 @@ export interface SlashHost {
   /** Runs `/btw` and `/spider` the way the surface already does. */
   sideChat?: (question: string) => void;
   spider?: (args: string) => boolean;
+  /** `/goal`: set, show, stop or resume the goal Otto keeps working on; returns the note to show. */
+  goal?: (cmd: GoalCommand) => string;
   /** Saves or copies the chat as Markdown; returns the note to show. Default: the clipboard. */
   exportMarkdown?: (md: string) => Promise<string>;
 }
@@ -141,6 +144,10 @@ export async function runSlash(input: string, host: SlashHost): Promise<SlashRes
     case 'stop':
       await host.stop();
       return { handled: true, output: 'Stopped.' };
+
+    case 'goal':
+      if (!host.goal) return { handled: true, output: '/goal works in a chat with Otto.' };
+      return { handled: true, output: host.goal(parseGoalArgs(args)) };
 
     case 'btw':
       if (!host.sideChat) return { handled: false };

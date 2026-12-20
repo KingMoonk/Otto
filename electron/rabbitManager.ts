@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import { canonicalToolName } from '../shared/defaults';
 import { looksLikeQuestion } from './questionDetect';
-import { endsWithUnkeptPromise } from './promiseNudge';
+import { endsWithUnkeptPromise, repeatsEarlierStep } from './promiseNudge';
+import { formatEnvBlock, probeEnv } from './envProbe';
 import { buildRootGuide } from './projectGuide';
 import { createRabbitWorktree, finishRabbitWorktree } from './rabbitWorktree';
 import path from 'node:path';
@@ -30,6 +31,8 @@ import { extractFallbackToolCallsRobust, repairToolCallArguments } from './toolC
 import type { AgentComms } from './agentComms';
 import { LEAD_AGENT_ID } from './agentBoards';
 
+const STATE_CHANGING_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'run_shell', 'start_process', 'stop_process', 'delete_file', 'move_file']);
+
 /** Tools every Ottobot keeps, even with an agent-definition allowlist. */
 const COMMS_TOOLS = ['report_to_lead', 'send_agent_message', 'message_board'];
 
@@ -51,6 +54,7 @@ const LEAD_ONLY_TOOLS = new Set([
   'message_ottobot',
   'list_ottobots',
   'stop_ottobot',
+  'wait_for_ottobots',
 ]);
 
 const GUIDE_ONLY_TOOLS = new Set([
@@ -575,6 +579,7 @@ export class RabbitManager {
 - Use read_file, symbol_lookup, search_files, repo_map, git_diff, and (if needed for your task) edit_file/write_file carefully.
 - You may call report_to_lead(summary) to deliver structured progress or final findings back to ${leadNick}, and your final response is also reported automatically.
 - Your agent ID is ${rabbit.id}. You can message other agents with send_agent_message (text plus images/files via attachPaths) and use shared message boards with message_board. When another agent or a board messages you, your final answer goes back to them automatically.
+- If a file or folder your task names does not exist, say so to ${leadNick} (report_to_lead) instead of inventing it.
 - Keep responses concise and directly actionable.`,
         // Ottobots follow the project's own guide too (smaller budget).
         buildRootGuide(config.workspacePath, Math.min(600, Math.round(totalCtx * 0.05))).text,
@@ -582,6 +587,7 @@ export class RabbitManager {
         boardDigest.text,
         rm.text,
         graphHit.contextBlock,
+        formatEnvBlock(await probeEnv(), { processTools: this.tools.getActiveTools(config).some((t) => t.name === 'start_process') }),
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -589,7 +595,6 @@ export class RabbitManager {
       const ollamaMessages: OllamaChatMessage[] = [{ role: 'system', content: sysPrompt }];
       for (const m of rabbit.messages.slice(-14)) {
         let body = m.content;
-        if (m.sender === 'rabbit' && m.toolCalls && m.toolCalls.length > 0) body = `${body}${recallOwnActions(m.toolCalls)}`;
         if (m.attachments && m.attachments.length > 0) {
           const att = m.attachments
             .map((a) => {
@@ -618,6 +623,7 @@ export class RabbitManager {
           m.sender === 'peer' && m.boardName && m === rabbit.messages[rabbit.messages.length - 1]
             ? `\n\n(Your final reply is posted to #${m.boardName} exactly as you write it. Put the actual answer in it, even if you gave it before; do not just say you shared it.)`
             : '';
+        if (m.sender === 'rabbit' && m.toolCalls && m.toolCalls.length > 0) ollamaMessages.push(...ownToolHistory(m.toolCalls));
         ollamaMessages.push({
           role: m.sender === 'rabbit' ? 'assistant' : 'user',
           content: m.sender === 'rabbit' ? body.slice(0, 3200) : `${prefix}${body.slice(0, 3600)}${boardNote}`,
@@ -665,6 +671,8 @@ export class RabbitManager {
       let thinkUnsupported = false;
       const seenSignatures = new Set<string>();
       let promiseNudges = 0;
+      const stepTexts: string[] = [];
+      let repeats = 0;
 
       for (let step = 0; step < maxSteps; step++) {
         if (controller.signal.aborted) break;
@@ -851,9 +859,26 @@ export class RabbitManager {
             tool_name: call.name,
             content: (rec.result || '').slice(0, 4200),
           });
+          // Something changed (a file, an install, a process), so running the same command again
+          // is a real retry, not a loop.
+          if (STATE_CHANGING_TOOLS.has(call.name) && rec.status !== 'error') {
+            seenSignatures.clear();
+            seenSignatures.add(sig);
+          }
         }
 
-        if (res.content) finalContent += `${res.content}\n`;
+        if (res.content.trim()) {
+          if (repeatsEarlierStep(stepTexts, res.content)) {
+            repeats += 1;
+            if (repeats >= 2) {
+              finalContent += `\n_${rabbit.name} kept repeating the same step without making progress, so it stopped here._\n`;
+              break;
+            }
+          } else {
+            finalContent += `${res.content}\n`;
+            stepTexts.push(res.content);
+          }
+        }
         if (controller.signal.aborted) break;
       }
 
@@ -941,27 +966,27 @@ export class RabbitManager {
 }
 
 /**
- * What an Ottobot did in an earlier turn, for its own history: the history keeps only its reply
- * text, so one Ottobot that sent a poem to the lead could not say what the poem was. Text it sent
- * to others is kept word for word (capped); other tools get one line each.
+ * What an Ottobot did in an earlier turn, as real tool calls and results in its history. Its
+ * history used to keep only its reply text, so one Ottobot that sent a poem to the lead could not
+ * say what the poem was. (A text summary appended to its replies was copied into later replies.)
  */
-export function recallOwnActions(calls: { name: string; arguments: Record<string, unknown>; status?: string }[]): string {
-  const lines: string[] = [];
-  let budget = 2400;
-  for (const c of calls.slice(-8)) {
-    const a = c.arguments || {};
-    const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v));
-    let line: string;
-    if (c.name === 'send_agent_message') line = `send_agent_message to ${str(a.to)}: ${str(a.message ?? a.text ?? a.content)}`;
-    else if (c.name === 'report_to_lead') line = `report_to_lead: ${str(a.summary)}`;
-    else if (c.name === 'message_board')
-      line = `message_board ${str(a.action)}${a.board ? ` #${str(a.board)}` : ''}${a.text || a.message ? `: ${str(a.text ?? a.message)}` : ''}`;
-    else line = `${c.name} ${JSON.stringify(a).slice(0, 160)}`;
-    if (c.status === 'error') line += ' (failed)';
-    line = line.slice(0, Math.max(0, budget));
-    if (!line) break;
-    budget -= line.length;
-    lines.push(`- ${line}`);
+export function ownToolHistory(
+  calls: { name: string; arguments: Record<string, unknown>; result?: string; status?: string }[]
+): OllamaChatMessage[] {
+  const recent = calls.slice(-8);
+  if (recent.length === 0) return [];
+  const clip = (v: unknown): unknown => (typeof v === 'string' && v.length > 2000 ? `${v.slice(0, 2000)}…` : v);
+  const out: OllamaChatMessage[] = [
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: recent.map((c) => ({
+        function: { name: c.name, arguments: Object.fromEntries(Object.entries(c.arguments || {}).map(([k, v]) => [k, clip(v)])) },
+      })),
+    },
+  ];
+  for (const c of recent) {
+    out.push({ role: 'tool', tool_name: c.name, content: `${c.status === 'error' ? '(failed) ' : ''}${(c.result || '').slice(0, 400)}` });
   }
-  return lines.length ? `\n\n[Your tool calls in this turn, exactly as you made them:]\n${lines.join('\n')}` : '';
+  return out;
 }

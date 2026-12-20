@@ -43,6 +43,7 @@ import { HarnessRsiEngine } from './harnessRsi';
 import { createMainSlash } from './mainSlash';
 import { sessionContextFor } from '../shared/sessionTree';
 import { parseSlash, slashHelpText } from '../shared/slashCommands';
+import { goalKickoffPrompt, goalStatusLine, newGoal, nextGoalStep, parseGoalArgs, resumeGoal, goalContinuePrompt, type GoalCommand, type GoalState } from '../shared/goal';
 import { runSlash, type SlashApi, type SlashHost } from '../shared/slashRunner';
 
 // ---------- arguments ----------
@@ -611,10 +612,65 @@ export async function main(argv: string[]): Promise<number> {
     process.exit(code);
   };
 
+  // ---- /goal: keep working across turns until the goal is checked and met ----
+  let goal: GoalState | null = null;
+  const goalCommand = (cmd: GoalCommand): string => {
+    if (cmd.kind === 'status') return goalStatusLine(goal);
+    if (cmd.kind === 'stop') {
+      if (!goal || goal.status !== 'active') return 'No goal is running.';
+      goal = { ...goal, status: 'stopped', note: 'stopped by you' };
+      if (busy) agentRunner.abort();
+      return 'Goal stopped. /goal resume picks it up again.';
+    }
+    if (cmd.kind === 'resume') {
+      if (!goal) return 'No goal to resume. Use /goal <what you want done>.';
+      goal = resumeGoal({ ...goal, sessionId: session.id });
+      queued.push({ text: goalContinuePrompt(goal) });
+      return `Resuming goal: ${goal.text}`;
+    }
+    goal = newGoal(cmd.text, session.id);
+    queued.push({ text: goalKickoffPrompt(goal) });
+    return `Goal set: ${goal.text}\nOtto keeps working until it checks the goal is met (up to ${goal.maxTurns} turns). /goal stop stops it.`;
+  };
+  /** After each turn: queue the next goal turn, or say why the goal ended. */
+  const afterGoalTurn = (msg: ChatMessage | null) => {
+    if (!goal || goal.status !== 'active' || goal.sessionId !== session.id) return;
+    const step = nextGoalStep(goal, {
+      id: msg?.id || `failed-${Date.now()}`,
+      content: msg?.content || '',
+      toolCalls: msg?.toolCalls?.length || 0,
+      aborted: !msg,
+    });
+    if (step.action === 'none') return;
+    goal = step.goal;
+    if (step.action === 'continue') {
+      process.stdout.write(dim(`\n◎ goal: ${goal.note} — continuing\n`));
+      queued.push({ text: step.prompt });
+    } else process.stdout.write(`\n${bold('◎')} ${step.message}\n`);
+  };
+
   // ---- one-shot (-p, or piped) ----
   if (!interactive) {
-    const msg = await runTurn(prompt!, args.stride);
-    while (queued.length) await runTurn(queued.shift()!.text, args.stride);
+    let msg: ChatMessage | null;
+    const p0 = parseSlash(prompt!);
+    if (p0 && p0.name === 'goal') {
+      console.log(goalCommand(parseGoalArgs(p0.args)));
+      msg = null;
+    } else {
+      msg = await runTurn(prompt!, args.stride);
+      afterGoalTurn(msg);
+    }
+    while (queued.length) {
+      msg = await runTurn(queued.shift()!.text, args.stride);
+      afterGoalTurn(msg);
+    }
+    // `goal` is set inside goalCommand/afterGoalTurn, which TypeScript does not follow here.
+    const g = goal as GoalState | null;
+    if (g) console.log(goalStatusLine(g));
+    if (g && p0?.name === 'goal') {
+      shutdown(g.status === 'done' ? 0 : 1);
+      return g.status === 'done' ? 0 : 1;
+    }
     shutdown(msg ? 0 : 1);
     return msg ? 0 : 1;
   }
@@ -727,6 +783,7 @@ export async function main(argv: string[]): Promise<number> {
       openSettings: () => {},
       restoreCheckpoint: async (id) => checkpointEngine.restore(id),
       sideChat: (q) => queued.push({ text: `\u0000btw ${q}` }),
+      goal: goalCommand,
       exportMarkdown: async (md) => {
         const file = path.join(ws, `otto-chat-${session.id.replace(/\D/g, '').slice(-8) || Date.now()}.md`);
         fs.writeFileSync(file, md, 'utf8');
@@ -743,7 +800,7 @@ export async function main(argv: string[]): Promise<number> {
     while (queued.length && !busy) {
       const next = queued.shift()!;
       if (next.text.startsWith('\u0000btw ')) await sideChat(next.text.slice(5));
-      else await runTurn(next.text, next.stride ?? args.stride);
+      else afterGoalTurn(await runTurn(next.text, next.stride ?? args.stride));
     }
     rl?.prompt();
   };

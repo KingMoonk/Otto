@@ -106,3 +106,38 @@ export function isDirectBuildRequest(prompt: string): boolean {
   if (/^(how|what|why|which|should|can you explain|is it)\b/i.test(p)) return false;
   return /\b(build|create|make|write|implement|set up|launch|run|install|fix|add)\b/i.test(p);
 }
+
+const words = (t: string) =>
+  new Set(
+    t
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 2)
+  );
+
+/**
+ * True when `text` says again what an earlier step of the same turn already said. One 9B run
+ * wrote the same "Analysis … Let me try to run it" block eight times in one reply, each with a
+ * call the loop guard refused; the user saw all eight copies.
+ */
+export function repeatsEarlierStep(earlier: string[], text: string): boolean {
+  const a = words(text);
+  if (a.size < 8) return false;
+  return earlier.some((e) => {
+    const b = words(e);
+    if (b.size < 8) return false;
+    let shared = 0;
+    for (const w of a) if (b.has(w)) shared += 1;
+    return shared / Math.min(a.size, b.size) >= 0.85;
+  });
+}
+
+/**
+ * "I should wait for Tess's results by calling wait_for_ottobots." as the last words, with no call:
+ * the reply names one of its own tools as the next step and stops.
+ */
+export function endsNamingOwnTool(text: string, toolNames: string[]): boolean {
+  const tail = text.replace(/```[\s\S]*?```/g, ' ').trim().slice(-300);
+  return toolNames.some((n) => new RegExp(`\\b(call|calling|use|using|run|running|invoke)\\s+\`?${n}\\b`, 'i').test(tail));
+}

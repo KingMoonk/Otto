@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GoalBar } from '../components/GoalBar';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -687,6 +688,8 @@ export const ChatPanel: React.FC = () => {
     restoreCheckpoint,
     setViewMode,
     openSettings,
+    goal,
+    goalCommand,
   } = useApp();
 
   const [input, setInput] = useState('');
@@ -1026,6 +1029,7 @@ export const ChatPanel: React.FC = () => {
         setViewMode,
         openSettings: () => openSettings(),
         restoreCheckpoint,
+        goal: goalCommand,
       };
       try {
         const res = await runSlash(typed, host);
@@ -1969,6 +1973,11 @@ export const ChatPanel: React.FC = () => {
         onSubmit={handleSubmit}
         className="px-3 pb-3 pt-1.5 border-t border-[var(--sa-border)] bg-[var(--sa-panel)] shrink-0 relative"
       >
+        <GoalBar goal={goal} sessionId={activeSession?.id || activeSessionId} onCommand={(cmd) => {
+            const out = goalCommand(cmd);
+            appendChatNote(`/goal ${cmd.kind === 'set' ? cmd.text : cmd.kind}`, out);
+            return out;
+          }} />
         {/* Tactile Drag-to-Resize Handle for Composer Box */}
         <div
           onMouseDown={startComposerResize}
