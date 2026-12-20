@@ -368,6 +368,7 @@ export async function main(argv: string[]): Promise<number> {
   toolEngine.setRabbitManager(rabbitManager);
   const comms = new AgentComms(store.dataDir, rabbitManager);
   rabbitManager.setComms(comms);
+  rabbitManager.adoptOrphans(store.getSessions());
   toolEngine.setAgentComms(comms);
   toolEngine.setDiagnosticsEngine(diagnosticsEngine);
   toolEngine.setRsiEngines(rsiJournal, harnessRsi, reflexionEngine);

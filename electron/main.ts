@@ -347,6 +347,12 @@ toolEngine.setRabbitManager(rabbitManager);
 // Agent IDs, direct agent-to-agent messages and shared message boards (~/.simpleagent/boards.json).
 const agentComms = new AgentComms(store.dataDir, rabbitManager, (boards) => broadcast('sync:boards', boards));
 rabbitManager.setComms(agentComms);
+// Ottobots saved before they recorded their chat join the chat that spawned them.
+try {
+  rabbitManager.adoptOrphans(store.getSessions());
+} catch {
+  // a broken sessions file leaves them unassigned
+}
 toolEngine.setAgentComms(agentComms);
 // When Otto starts `ollama serve`: 8-bit KV cache + flash attention (Models page toggle)
 ollama.setServerTuning(() => ({ kvCacheQ8: store.getConfig().intelligence.ollamaKvCacheQ8 !== false }));
@@ -1343,9 +1349,11 @@ function registerIpcHandlers(): void {
         images?: ChatImageAttachment[];
         attachments?: { path: string; name: string }[];
         waitForResult?: boolean;
+        parentSessionId?: string;
       }
     ) =>
       rabbitManager.spawnRabbit({
+        parentSessionId: payload.parentSessionId,
         config: store.getConfig(),
         name: payload.name,
         role: payload.role,

@@ -376,6 +376,7 @@ const api = {
     images?: ChatImageAttachment[];
     attachments?: { path: string; name: string }[];
     waitForResult?: boolean;
+    parentSessionId?: string;
   }): Promise<{ rabbit: RabbitRecord; reply?: string }> =>
     ipcRenderer.invoke('rabbits:spawn', payload),
   rabbitSendMessage: (payload: {

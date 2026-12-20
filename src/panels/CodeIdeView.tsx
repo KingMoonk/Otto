@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { GoalBar } from '../components/GoalBar';
 import { renderSafeMarkdown } from '../lib/markdown';
 import {
   AlertTriangle,
@@ -256,6 +257,10 @@ export const CodeIdeView: React.FC = () => {
     setCollabModalOpen,
     setViewMode,
     openSettings,
+    goal,
+    goalCommand,
+    registerGoalSender,
+    goalTurnEnded,
   } = useApp();
   const api = getApi();
 
@@ -1852,6 +1857,12 @@ export const CodeIdeView: React.FC = () => {
    * Sends a turn from the Shift+Space Chat Bubble.
    * Keeps its own persistent transcript AND automatically routes discoveries into the 4-Tier Meta-Memory DB!
    */
+  // /goal in Code mode: the goal driver sends its next turn through this assistant.
+  const sendBubblePromptRef = useRef<(p: string) => void>(() => {});
+  useEffect(() => {
+    registerGoalSender('code', (prompt) => sendBubblePromptRef.current(prompt));
+    return () => registerGoalSender('code', null);
+  }, [registerGoalSender]);
   const sendBubblePrompt = async (promptText: string, modeOverride?: CodeCopilotMode, strideOverride?: AgentStrideMode) => {
     const trimmed = promptText.trim();
     if (!trimmed) return;
@@ -1886,6 +1897,7 @@ export const CodeIdeView: React.FC = () => {
         setViewMode,
         openSettings: () => openSettings(),
         restoreCheckpoint,
+        goal: (cmd) => goalCommand(cmd, 'code'),
       };
       try {
         const res = await runSlash(trimmed, host);
@@ -2001,6 +2013,7 @@ export const CodeIdeView: React.FC = () => {
         collabRemote: ownOttoOnHost || undefined,
       });
       setBubbleMessages((prev) => [...prev, reply]);
+      goalTurnEnded(bubbleSessionId, reply, false);
 
       // Intelligent Meta-Memory Routing: automatically archive meaningful coding answers into Tier-3 DB!
       if (reply.content.length > 90 && !reply.content.startsWith('**Error')) {
@@ -2028,6 +2041,7 @@ export const CodeIdeView: React.FC = () => {
           timestamp: Date.now(),
         },
       ]);
+      goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
     } finally {
       setBubbleBusy(false);
       setBubbleStreamText('');
@@ -2037,6 +2051,7 @@ export const CodeIdeView: React.FC = () => {
       setBubbleStreamStatus('');
     }
   };
+  sendBubblePromptRef.current = (p: string) => void sendBubblePrompt(p);
 
   // Resize a whole docked edge (its width, or its height for top/bottom).
   const startEdgeResize = (edge: DockEdge) => (e: React.MouseEvent) => {
@@ -3347,6 +3362,16 @@ export const CodeIdeView: React.FC = () => {
                 }}
                 className="p-2 border-t border-slate-800/90 bg-[#0a0f19] shrink-0 space-y-1"
               >
+                <GoalBar
+                  goal={goal}
+                  sessionId={bubbleSessionId}
+                  onCommand={(cmd) => {
+                    const out = goalCommand(cmd, 'code');
+                    const now = Date.now();
+                    setBubbleMessages((prev) => [...prev, { id: `cb-goal-${now}`, role: 'assistant', content: `\`\`\`text\n${out}\n\`\`\``, timestamp: now, model: 'Slash command' }]);
+                    return out;
+                  }}
+                />
                 <MentionPicker
                   query={bubbleMentionMatch}
                   files={displayedFiles}

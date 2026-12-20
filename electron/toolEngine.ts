@@ -1934,7 +1934,7 @@ export class ToolEngine {
 
       case 'list_ottobots': {
         if (!this.rabbitManager) return 'No Ottobots active.';
-        const list = this.rabbitManager.list();
+        const list = this.rabbitManager.listForLead();
         if (list.length === 0) return 'No Ottobot subagents have been spawned yet.';
         return list
           .map(
@@ -1949,13 +1949,13 @@ export class ToolEngine {
         const id = args.rabbitId ? String(args.rabbitId).trim() : '';
         const bot = id ? this.rabbitManager.get(id) : undefined;
         if (id && !bot) return `No Ottobot "${id}". Call list_ottobots to see them.`;
-        if (this.rabbitManager.list().length === 0) return 'No Ottobots have been spawned yet.';
+        if (this.rabbitManager.listForLead().length === 0) return 'No Ottobots have been spawned yet.';
         const secs = Math.min(600, Math.max(5, Number(args.timeoutSec) || 120));
         const started = Date.now();
         const why = await this.rabbitManager.waitForActivity(bot?.id, secs * 1000, signal);
         const waited = Math.round((Date.now() - started) / 1000);
         const inbox = this.rabbitManager.formatUnreadLeadInbox();
-        const status = (bot ? [bot] : this.rabbitManager.list())
+        const status = (bot ? [bot] : this.rabbitManager.listForLead())
           .map((r) => `• ${r.name} [${r.id}]: ${r.status}${r.lastReport ? ` — last: ${r.lastReport.slice(0, 200)}` : ''}`)
           .join('\n');
         const head =

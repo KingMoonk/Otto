@@ -42,7 +42,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   { name: 'sprint', args: '[request]', description: 'Sprint mode: edits files and runs tools', scopes: CONVO, group: 'Agent' },
   { name: 'instinct', args: '[request]', description: 'Instinct mode: picks Plan, Ask or Sprint per message', scopes: CONVO, group: 'Agent' },
   { name: 'agents', description: 'List defined Ottobot agents (.otto/agents/*.md)', scopes: ALL, main: true, group: 'Agent' },
-  { name: 'goal', args: '[goal|stop|resume]', description: 'Keep working on a goal across turns until it is checked and met', scopes: ['chat'], group: 'Agent' },
+  { name: 'goal', args: '[goal|stop|resume]', description: 'Keep working on a goal across turns until it is checked and met', scopes: CONVO, group: 'Agent' },
   { name: 'init', description: 'Have the agent write an AGENTS.md guide for this project', scopes: CONVO, group: 'Agent' },
   { name: 'spider', args: '<moves>', description: 'Choreograph the spider (tazer, laser, breach, backflip, roll, groom, show)', scopes: CONVO, group: 'Agent' },
 

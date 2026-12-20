@@ -4,6 +4,9 @@
  * The app and the CLI both drive it with these functions, so they behave the same.
  */
 
+/** Code mode's assistant keeps its own chat under this id. */
+export const CODE_BUBBLE_SESSION = 'code-bubble-session';
+
 export type GoalStatus = 'active' | 'done' | 'blocked' | 'stopped' | 'limit' | 'stalled';
 
 export interface GoalState {
@@ -19,6 +22,8 @@ export interface GoalState {
   idleTurns: number;
   /** The last assistant reply already judged, so one reply is never counted twice. */
   lastHandledId?: string;
+  /** Where it runs: the Chat panel (default) or Code mode's assistant. */
+  surface?: 'chat' | 'code';
   /** Why it stopped, or the latest progress line. */
   note?: string;
 }
@@ -33,8 +38,8 @@ const markerNote = (raw: string | undefined) => (raw || '').replace(/^[\s—–:
 
 const UNTESTED_RE = /final version has not been run or tested|has not been run or tested/i;
 
-export function newGoal(text: string, sessionId: string, now = Date.now()): GoalState {
-  return { text: text.trim(), sessionId, status: 'active', startedAt: now, turns: 0, idleTurns: 0, ...GOAL_DEFAULTS };
+export function newGoal(text: string, sessionId: string, now = Date.now(), surface: 'chat' | 'code' = 'chat'): GoalState {
+  return { text: text.trim(), sessionId, surface, status: 'active', startedAt: now, turns: 0, idleTurns: 0, ...GOAL_DEFAULTS };
 }
 
 const MARKER_RULES =

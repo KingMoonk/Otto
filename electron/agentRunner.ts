@@ -768,6 +768,7 @@ export class AgentRunner {
         ? `${config.assistantName} (${config.assistantNickname})`
         : config.assistantName || 'Otto';
 
+    this.rabbitManager?.setLeadSession(params.sessionId);
     this.rabbitManager?.setCurrentLeadMedia(images);
     // Reports, direct messages from other agents, and new posts on boards Otto is on.
     const comms = this.rabbitManager?.getComms();
@@ -792,7 +793,7 @@ export class AgentRunner {
 
     const hydratedToolNames = new Set<string>();
     // Ottobots from earlier turns: "message them again" names no agent, so keep the tools to reach them loaded.
-    if (this.rabbitManager?.list().some((r) => r.status !== 'stopped')) {
+    if (this.rabbitManager?.listForLead().some((r) => r.status !== 'stopped')) {
       for (const n of ['message_ottobot', 'wait_for_ottobots', 'list_ottobots', 'send_agent_message']) hydratedToolNames.add(n);
     }
     const activeExt = activeFile ? path.extname(activeFile.path).toLowerCase() : '';

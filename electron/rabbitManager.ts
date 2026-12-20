@@ -250,6 +250,46 @@ export class RabbitManager {
     return this.rabbits.map((r) => ({ ...r, messages: [...r.messages] }));
   }
 
+  /** The chat whose Otto is running a turn now: its Ottobots are the ones the lead sees. */
+  private leadSessionId?: string;
+  setLeadSession(sessionId: string | undefined): void {
+    this.leadSessionId = sessionId || undefined;
+  }
+
+  /** Ottobots that belong to the running lead's chat (all of them when no chat is known). */
+  private mine(): RabbitRecord[] {
+    const sid = this.leadSessionId;
+    return sid ? this.rabbits.filter((r) => r.parentSessionId === sid) : this.rabbits;
+  }
+
+  /** The lead's own Ottobots, for list_ottobots / wait_for_ottobots. */
+  listForLead(): RabbitRecord[] {
+    return this.mine().map((r) => ({ ...r, messages: [...r.messages] }));
+  }
+
+  /** Reports addressed to the running lead's chat. */
+  private myReports(): RabbitLeadReport[] {
+    const ids = new Set(this.mine().map((r) => r.id));
+    return this.leadSessionId ? this.leadReports.filter((r) => ids.has(r.rabbitId)) : this.leadReports;
+  }
+
+  /**
+   * Ottobots saved before they recorded their chat: give each the chat whose messages name its
+   * id (the spawn result does). Ones no chat mentions stay unassigned and are not listed anywhere.
+   */
+  adoptOrphans(sessions: { id: string; messages: unknown[] }[]): void {
+    let changed = false;
+    for (const r of this.rabbits) {
+      if (r.parentSessionId) continue;
+      const owner = sessions.find((s) => JSON.stringify(s.messages).includes(r.id));
+      if (owner) {
+        r.parentSessionId = owner.id;
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+  }
+
   get(idOrName: string): RabbitRecord | undefined {
     const q = (idOrName || '').trim().toLowerCase();
     if (!q) return undefined;
@@ -265,7 +305,7 @@ export class RabbitManager {
   /** Formats unread/recent Rabbit reports for injection into Jack Rabbit's next turn */
   /** Whether an Ottobot report or message for the lead has not been shown to it yet. */
   hasUnreadLeadReports(): boolean {
-    return this.leadReports.some((r) => !r.read);
+    return this.myReports().some((r) => !r.read);
   }
 
   /**
@@ -277,7 +317,7 @@ export class RabbitManager {
   async waitForActivity(rabbitId: string | undefined, timeoutMs: number, signal?: AbortSignal): Promise<'message' | 'idle' | 'timeout' | 'aborted'> {
     const target = rabbitId ? this.get(rabbitId) : undefined;
     const busy = () =>
-      (target ? [target] : this.rabbits).some((r) => r.status === 'working' || this.pendingWake.has(r.id));
+      (target ? [target] : this.mine()).some((r) => r.status === 'working' || this.pendingWake.has(r.id));
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       if (signal?.aborted) return 'aborted';
@@ -289,7 +329,7 @@ export class RabbitManager {
   }
 
   formatUnreadLeadInbox(): string {
-    const unread = this.leadReports.filter((r) => !r.read).slice(0, 6);
+    const unread = this.myReports().filter((r) => !r.read).slice(0, 6);
     if (unread.length === 0) return '';
     for (const item of unread) item.read = true;
     this.save();
@@ -437,6 +477,8 @@ export class RabbitManager {
     waitForResult?: boolean;
     agent?: RabbitRecord['agent'];
     isolate?: boolean;
+    /** The chat it belongs to; defaults to the chat whose Otto is running. */
+    parentSessionId?: string;
   }): Promise<{ rabbit: RabbitRecord; reply?: string }> {
     const chosenModel = await this.resolveModelForRabbit(params.config, params.model);
     const id = `rabbit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -460,6 +502,7 @@ export class RabbitManager {
       model: chosenModel,
       status: 'working',
       createdBy: params.createdBy,
+      ...(params.parentSessionId || this.leadSessionId ? { parentSessionId: params.parentSessionId || this.leadSessionId } : {}),
       createdAt: now,
       updatedAt: now,
       unreadCount: 1,

@@ -670,6 +670,8 @@ export interface RabbitRecord {
   model: string;
   status: RabbitStatus;
   createdBy: 'lead' | 'user';
+  /** The chat that spawned it: it belongs to that chat's Otto and is listed only there. */
+  parentSessionId?: string;
   createdAt: number;
   updatedAt: number;
   lastReport?: string;

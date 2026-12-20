@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { buildReportForParent, removeSessionKeepChildren } from '../../shared/sessionTree';
 import type {
   ActiveFileContext,
@@ -45,7 +45,7 @@ import { findSlash } from '../../shared/slashCommands';
 import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shared/defaults';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
-import { goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
+import { CODE_BUBBLE_SESSION, goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
 import {
   AlwaysOnWakeWordListener,
   extractWakeWordCommand,
@@ -183,8 +183,11 @@ interface AppContextValue {
   abortChat: () => Promise<void>;
   /** The goal Otto keeps working on (`/goal`), if any. */
   goal: GoalState | null;
-  /** Runs a parsed `/goal` command; returns the note to show. */
-  goalCommand: (cmd: GoalCommand) => string;
+  /** Runs a parsed `/goal` command (in Chat, or Code mode's assistant); returns the note to show. */
+  goalCommand: (cmd: GoalCommand, surface?: 'chat' | 'code') => string;
+  /** Code mode sends its own turns: it registers how, and reports each finished turn here. */
+  registerGoalSender: (surface: 'code', send: ((prompt: string) => void) | null) => void;
+  goalTurnEnded: (sessionId: string, msg: ChatMessage, failed: boolean) => void;
   /** Feed a message into the running turn. False when nothing is running. */
   steerChat: (text: string) => Promise<boolean>;
 
@@ -437,8 +440,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [rabbitStreams, setRabbitStreams] = useState<Record<string, RabbitStreamState>>({});
   const [rabbitReports, setRabbitReports] = useState<RabbitLeadReport[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<'lead' | string>('lead');
-  const rabbitsRef = useRef<RabbitRecord[]>(rabbits);
-  rabbitsRef.current = rabbits;
+  // Ottobots belong to the chat that spawned them: each chat lists only its own.
+  const sessionRabbits = useMemo(() => rabbits.filter((r) => r.parentSessionId === activeSessionId), [rabbits, activeSessionId]);
+  const rabbitsRef = useRef<RabbitRecord[]>(sessionRabbits);
+  rabbitsRef.current = sessionRabbits;
+  // Switching chats leaves an Ottobot thread that belongs to the previous chat.
+  useEffect(() => {
+    if (activeThreadId !== 'lead' && rabbits.some((r) => r.id === activeThreadId) && !sessionRabbits.some((r) => r.id === activeThreadId)) {
+      setActiveThreadId('lead');
+    }
+  }, [activeThreadId, rabbits, sessionRabbits]);
   const activeThreadRef = useRef<'lead' | string>(activeThreadId);
   activeThreadRef.current = activeThreadId;
 
@@ -758,6 +769,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         task: payload.task,
         model: payload.model,
         createdBy: 'user',
+        parentSessionId: activeSessionRef.current || undefined,
         copilotMode: payload.copilotMode,
         images: payload.images,
         attachments: payload.attachments,
@@ -1699,16 +1711,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTimeout(() => {
       const cur = goalRef.current;
       if (!cur || cur.status !== 'active') return;
-      if (activeSessionRef.current !== cur.sessionId) {
-        setGoal({ ...cur, status: 'stopped', note: 'you switched to another chat, so the goal is paused. Go back and send /goal resume.' });
-        return;
-      }
-      void sendChatRef.current?.(step.prompt);
+      sendGoalPrompt(cur, step.prompt);
     }, 800);
   };
+  const goalSendersRef = useRef<{ code?: (prompt: string) => void }>({});
+  /** Sends a goal turn where the goal lives: Code mode's own sender, or this chat. */
+  const sendGoalPrompt = (g: GoalState, prompt: string) => {
+    if (g.surface === 'code') {
+      const send = goalSendersRef.current.code;
+      if (!send) {
+        setGoal({ ...g, status: 'stopped', note: 'Code mode was closed, so the goal is paused. Open it and send /goal resume.' });
+        return;
+      }
+      send(prompt);
+      return;
+    }
+    if (activeSessionRef.current !== g.sessionId) {
+      setGoal({ ...g, status: 'stopped', note: 'you switched to another chat, so the goal is paused. Go back and send /goal resume.' });
+      return;
+    }
+    void sendChatRef.current?.(prompt);
+  };
+  const registerGoalSender = useCallback((surface: 'code', send: ((prompt: string) => void) | null) => {
+    if (send) goalSendersRef.current[surface] = send;
+    else delete goalSendersRef.current[surface];
+  }, []);
+  const goalTurnEnded = useCallback((sessionId: string, msg: ChatMessage, failed: boolean) => {
+    goalAfterTurnRef.current(sessionId, msg, failed);
+  }, []);
   const goalCommand = useCallback(
-    (cmd: GoalCommand): string => {
+    (cmd: GoalCommand, surface: 'chat' | 'code' = 'chat'): string => {
       const g = goalRef.current;
+      const sessionHere = surface === 'code' ? CODE_BUBBLE_SESSION : activeSessionRef.current;
       if (cmd.kind === 'status') return goalStatusLine(g);
       if (cmd.kind === 'stop') {
         if (!g || g.status !== 'active') return 'No goal is running.';
@@ -1719,14 +1753,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (streamingRef.current.active) return 'Otto is busy with a turn. Try /goal again when it finishes, or /stop first.';
       if (cmd.kind === 'resume') {
         if (!g) return 'No goal to resume. Use /goal <what you want done>.';
-        const next = resumeGoal({ ...g, sessionId: activeSessionRef.current });
+        const next = resumeGoal({ ...g, sessionId: sessionHere, surface });
         setGoal(next);
-        setTimeout(() => void sendChatRef.current?.(goalContinuePrompt(next)), 0);
+        setTimeout(() => sendGoalPrompt(next, goalContinuePrompt(next)), 0);
         return `Resuming goal: ${next.text}`;
       }
-      const next = newGoal(cmd.text, activeSessionRef.current);
+      const next = newGoal(cmd.text, sessionHere, Date.now(), surface);
       setGoal(next);
-      setTimeout(() => void sendChatRef.current?.(goalKickoffPrompt(next)), 0);
+      setTimeout(() => sendGoalPrompt(next, goalKickoffPrompt(next)), 0);
       return `Goal set: ${next.text}\nOtto keeps working until it checks the goal is met (up to ${next.maxTurns} turns or ${Math.round(next.maxMs / 60000)} minutes). /goal stop stops it.`;
     },
     [api, setGoal]
@@ -1761,7 +1795,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void sendChatRef.current?.(text);
   }, [api]);
   const wakeLeadRef = useRef<(rep: RabbitLeadReport) => void>(() => {});
+  const rabbitsAllRef = useRef<RabbitRecord[]>([]);
+  rabbitsAllRef.current = rabbits;
   wakeLeadRef.current = (rep: RabbitLeadReport) => {
+    // Only the chat that owns this Ottobot is woken; another chat's Otto reads it on its next turn.
+    const owner = rabbitsAllRef.current.find((r) => r.id === rep.rabbitId)?.parentSessionId;
+    if (owner !== activeSessionRef.current) return;
     pendingWakeRef.current.push(rep);
     if (!wakeTimerRef.current) wakeTimerRef.current = setTimeout(() => void fireLeadWake(), 1500);
   };
@@ -2046,6 +2085,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         abortChat,
         goal,
         goalCommand,
+        registerGoalSender,
+        goalTurnEnded,
         steerChat,
         proposedEdits,
         acceptProposedEdit,
@@ -2080,7 +2121,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         shellLines,
         appendShellLine,
         clearShellLines,
-        rabbits,
+        rabbits: sessionRabbits,
         rabbitStreams,
         rabbitReports,
         activeThreadId,
