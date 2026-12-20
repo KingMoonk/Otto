@@ -59,8 +59,17 @@ export function terminalHintFor(tail: string, shown: Set<string>): string | null
 /**
  * Windows keeps an orphan's ParentProcessId, so programs a finished shell left running can still be
  * found and closed (with their own trees). Returns how many were closed.
+ *
+ * Windows also reuses process IDs, so an unrelated program whose long-gone parent happened to have the
+ * same number would match too. `startedAtMs` (when the shell was spawned) rules those out: only
+ * programs created after the shell started can be its children.
  */
-export function killOrphanedChildren(parentPid: number): number {
+/** Milliseconds since 1970 as a Windows FILETIME (100 ns ticks since 1601), for PowerShell date filters. */
+export function msToFileTime(ms: number): string {
+  return (BigInt(Math.floor(ms)) * 10000n + 116444736000000000n).toString();
+}
+
+export function killOrphanedChildren(parentPid: number, startedAtMs?: number): number {
   if (os.platform() !== 'win32') return 0;
   try {
     const out = execFileSync(
@@ -69,7 +78,9 @@ export function killOrphanedChildren(parentPid: number): number {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Math.floor(parentPid)}" | Where-Object { $_.Name -ne 'conhost.exe' } | ForEach-Object { $_.ProcessId }`,
+        `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Math.floor(parentPid)}" | Where-Object { $_.Name -ne 'conhost.exe'${
+          startedAtMs ? ` -and $_.CreationDate -ge [DateTime]::FromFileTimeUtc(${msToFileTime(startedAtMs - 1000)}).ToLocalTime()` : ''
+        } } | ForEach-Object { $_.ProcessId }`,
       ],
       { windowsHide: true, timeout: 10000, encoding: 'utf8' }
     );
@@ -432,6 +443,7 @@ export class ShellManager {
       const exe = isWin ? 'powershell.exe' : '/bin/bash';
       const args = isWin ? buildPowerShellArgs(translateForPowerShell(command)) : ['-lc', command];
 
+      const spawnedAt = Date.now();
       const proc = spawn(exe, args, {
         cwd: cwd || process.cwd(),
         env: childEnv(),
@@ -449,7 +461,7 @@ export class ShellManager {
           cleanup();
           // Kill the whole tree: a timed-out `npm run dev` would otherwise keep running forever.
           killProcessTree(proc);
-          if (isWin && proc.pid !== undefined) killOrphanedChildren(proc.pid);
+          if (isWin && proc.pid !== undefined) killOrphanedChildren(proc.pid, spawnedAt);
           resolve({
             exitCode: 124,
             stdout,
@@ -494,7 +506,7 @@ export class ShellManager {
           done = true;
           cleanup();
           clearTimeout(timer);
-          const killed = killOrphanedChildren(pid);
+          const killed = killOrphanedChildren(pid, spawnedAt);
           resolve({
             exitCode: code ?? 0,
             stdout,

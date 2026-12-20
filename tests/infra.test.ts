@@ -287,3 +287,12 @@ describe2('blocked safety patterns', () => {
     expect2(blockedPatternMatches('', 'anything')).toBe(false);
   });
 });
+
+describe('msToFileTime', () => {
+  it('converts the Unix epoch and a known date to Windows FILETIME ticks', async () => {
+    const { msToFileTime } = await import('../electron/shellManager');
+    expect(msToFileTime(0)).toBe('116444736000000000');
+    // 2020-01-01T00:00:00Z
+    expect(msToFileTime(Date.UTC(2020, 0, 1))).toBe('132223104000000000');
+  });
+});
