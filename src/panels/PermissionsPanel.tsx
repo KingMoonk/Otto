@@ -1,3 +1,4 @@
+import { SAFETY_PRESET_INFO } from '../../shared/safetyPresets';
 import React, { useState } from 'react';
 import {
   Brain,
@@ -94,7 +95,7 @@ export const PermissionsPanel: React.FC = () => {
   const handlePreset = async (preset: SafetyPreset) => {
     await updateConfig((c) => ({
       ...c,
-      safety: buildSafetyPreset(preset, c.workspacePath),
+      safety: { ...buildSafetyPreset(preset, c.workspacePath), alwaysAllowed: c.safety.alwaysAllowed },
     }));
   };
 
@@ -334,7 +335,7 @@ print(chain.invoke({"input": "Hello from SimpleAgent + LangChain!"}).content)
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Safety Preset (synced live with `/safety` in Shell)
+                  How much Otto asks before acting
                 </h3>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -342,20 +343,20 @@ print(chain.invoke({"input": "Hello from SimpleAgent + LangChain!"}).content)
                   [
                     {
                       id: 'strict',
-                      title: 'Strict Guard',
-                      desc: 'Workspace sandbox ON. Approves every write, shell command, and network fetch.',
+                      title: SAFETY_PRESET_INFO.strict.title,
+                      desc: SAFETY_PRESET_INFO.strict.desc,
                       accent: 'emerald',
                     },
                     {
                       id: 'balanced',
-                      title: 'Balanced (Recommended)',
-                      desc: 'Auto-allows safe reads & trusted git/ollama commands. Asks before edits or shell writes.',
+                      title: `${SAFETY_PRESET_INFO.balanced.title} (recommended)`,
+                      desc: SAFETY_PRESET_INFO.balanced.desc,
                       accent: 'sky',
                     },
                     {
                       id: 'autonomous',
-                      title: 'Autonomous / Power',
-                      desc: 'Runs tools automatically with destructive command blocklist still active.',
+                      title: SAFETY_PRESET_INFO.autonomous.title,
+                      desc: SAFETY_PRESET_INFO.autonomous.desc,
                       accent: 'amber',
                     },
                   ] as const

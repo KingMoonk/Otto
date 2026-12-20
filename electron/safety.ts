@@ -197,8 +197,11 @@ export class SafetyEngine {
       'propose_edit',
       'rename_assistant',
     ]);
-    const policy: PermissionPolicy =
-      safety.toolPolicies[toolName] ?? (readOnlyTools.has(toolName) ? 'allow' : 'ask');
+    const userAllowed = safety.alwaysAllowed ?? [];
+    const userAllowedTool = userAllowed.includes(toolName);
+    const policy: PermissionPolicy = userAllowedTool
+      ? 'allow'
+      : (safety.toolPolicies[toolName] ?? (readOnlyTools.has(toolName) ? 'allow' : 'ask'));
     if (policy === 'deny') {
       return {
         decision: 'deny',
@@ -250,7 +253,7 @@ export class SafetyEngine {
           }
         }
 
-        if (APPROVAL_WRITE_TOOLS.has(toolName) && safety.requireApprovalForWrite) {
+        if (APPROVAL_WRITE_TOOLS.has(toolName) && safety.requireApprovalForWrite && !userAllowedTool) {
           return {
             decision: policy === 'allow' && safety.preset === 'autonomous' ? 'allow' : 'ask',
             riskLevel: 'medium',
@@ -283,6 +286,11 @@ export class SafetyEngine {
         };
       }
 
+      const userPrefixes = userAllowed.filter((a) => a.startsWith('shell:')).map((a) => a.slice(6));
+      if (userPrefixes.length > 0 && isShellCommandAutoAllowed(cmd, userPrefixes)) {
+        return { decision: 'allow', riskLevel: 'low', reason: 'You chose to always allow this kind of command.' };
+      }
+
       const matchesAllowedPrefix = isShellCommandAutoAllowed(cmd, safety.allowedShellPrefixes);
 
       if (matchesAllowedPrefix && safety.preset !== 'strict') {
@@ -308,7 +316,7 @@ export class SafetyEngine {
 
     // 4. Network checks
     if (toolName === 'web_fetch' || toolName === 'http_request') {
-      if (safety.requireApprovalForNetwork || policy === 'ask') {
+      if ((safety.requireApprovalForNetwork && !userAllowedTool) || policy === 'ask') {
         return {
           decision: 'ask',
           riskLevel: 'medium',
@@ -385,7 +393,7 @@ export class SafetyEngine {
           const preset: SafetyPreset = arg === 'yolo' ? 'autonomous' : (arg as SafetyPreset);
           const next: AgentConfig = {
             ...cfg,
-            safety: buildSafetyPreset(preset, cfg.workspacePath),
+            safety: { ...buildSafetyPreset(preset, cfg.workspacePath), alwaysAllowed: cfg.safety.alwaysAllowed },
           };
           this.store.saveConfig(next);
           this.recordAudit('/safety', preset, 'allowed', `Preset switched to ${preset} via shell`);

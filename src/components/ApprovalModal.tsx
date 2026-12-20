@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, Check, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { alwaysAllowEntry, describeAllowEntry } from '../../shared/safetyPresets';
 import { useFocusTrap } from './CommandPalette';
 
 export const ApprovalModal: React.FC = () => {
-  const { pendingApproval, pendingApprovalCount, resolveApproval } = useApp();
+  const { pendingApproval, pendingApprovalCount, resolveApproval, updateConfig } = useApp();
   const dialogRef = useRef<HTMLDivElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
   const requestId = pendingApproval?.id;
@@ -111,14 +112,36 @@ export const ApprovalModal: React.FC = () => {
             <X className="w-3.5 h-3.5" />
             Deny
           </button>
+          {pendingApproval.riskLevel !== 'high' && (() => {
+            const entry = alwaysAllowEntry(pendingApproval.toolName, pendingApproval.args);
+            return (
+              <button
+                type="button"
+                onClick={async () => {
+                  await updateConfig((c) => ({
+                    ...c,
+                    safety: {
+                      ...c.safety,
+                      alwaysAllowed: Array.from(new Set([...(c.safety.alwaysAllowed ?? []), entry])),
+                    },
+                  })).catch(() => null);
+                  void resolveApproval(true, false);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1.5 transition"
+                title={`${describeAllowEntry(entry)}: never ask again (undo in Settings > Safety)`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Always allow
+              </button>
+            );
+          })()}
           <button
             type="button"
             onClick={() => void resolveApproval(true, true)}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1.5 transition"
-            title={`Allow ${pendingApproval.toolName} without asking again for the rest of this session`}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition"
+            title={`Allow ${pendingApproval.toolName} without asking again until Otto restarts`}
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Allow for Session
+            Allow for now
           </button>
           <button
             type="button"
@@ -126,7 +149,7 @@ export const ApprovalModal: React.FC = () => {
             className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-indigo-500/25 transition"
           >
             <Check className="w-3.5 h-3.5" />
-            Allow Once
+            Allow once
           </button>
         </div>
       </div>

@@ -1177,6 +1177,11 @@ export interface SafetyConfig {
   requireApprovalForShell: boolean;
   requireApprovalForNetwork: boolean;
   maxToolStepsPerTurn: number;
+  /**
+   * Actions the user chose "Always allow" for: tool names, or `shell:<command start>` for commands.
+   * Kept when the preset changes. Blocked paths/commands and hard-to-undo commands still apply.
+   */
+  alwaysAllowed?: string[];
 }
 
 // ---- Graphify Knowledge Graph ----

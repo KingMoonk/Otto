@@ -24,7 +24,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { AgentStrideMode, AppThemeId, MCPServerConfig, SafetyPreset } from '../../shared/types';
+import type { AgentStrideMode, AppThemeId, MCPServerConfig } from '../../shared/types';
+import { SAFETY_PRESET_INFO, SAFETY_PRESET_ORDER, describeAllowEntry, summarizeSafety } from '../../shared/safetyPresets';
 import { MCP_TEMPLATES } from '../../shared/defaults';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
@@ -1494,28 +1495,73 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {(['strict', 'balanced', 'autonomous'] as SafetyPreset[]).map((p) => (
+                  {SAFETY_PRESET_ORDER.map((p) => (
                     <button
                       key={p}
                       aria-pressed={config.safety.preset === p}
                       onClick={() => void api.slashCommand(`/safety ${p}`).catch(() => undefined)}
-                      className={`p-3 rounded-xl border text-left capitalize transition ${
+                      className={`p-3 rounded-xl border text-left transition ${
                         config.safety.preset === p
                           ? 'bg-cyan-500/15 border-cyan-400/60 text-white'
                           : 'bg-[#090d16] border-zinc-800 text-zinc-300 hover:border-zinc-600'
                       }`}
                     >
-                      <div className="font-semibold">{p}</div>
-                      <div className="text-[10px] text-zinc-400 mt-0.5">
-                        {p === 'strict'
-                          ? 'Reads auto, writes & shell ask'
-                          : p === 'balanced'
-                            ? 'Lenient reads/tools, safe shell guardrails'
-                            : 'Full speed (destructive paths still blocked)'}
-                      </div>
+                      <div className="font-semibold">{SAFETY_PRESET_INFO[p].title}</div>
+                      <div className="text-[10px] text-zinc-400 mt-0.5 leading-snug">{SAFETY_PRESET_INFO[p].desc}</div>
                     </button>
                   ))}
                 </div>
+                {(() => {
+                  const sum = summarizeSafety(config.safety);
+                  const mine = config.safety.alwaysAllowed ?? [];
+                  return (
+                    <div className="rounded-xl bg-[#090d16] border border-zinc-800 p-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px]">
+                      <div>
+                        <div className="font-semibold text-emerald-300 mb-1">Does without asking</div>
+                        <ul className="space-y-0.5 text-zinc-300">
+                          {sum.free.map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
+                          {mine.map((x) => (
+                            <li key={x} className="flex items-center gap-1">
+                              <span className="min-w-0 truncate" title="You chose Always allow">
+                                {describeAllowEntry(x)}
+                              </span>
+                              <button
+                                className="text-zinc-500 hover:text-rose-300 shrink-0"
+                                title="Ask about this again"
+                                onClick={() =>
+                                  void updateConfig((c) => ({
+                                    ...c,
+                                    safety: { ...c.safety, alwaysAllowed: (c.safety.alwaysAllowed ?? []).filter((e) => e !== x) },
+                                  }))
+                                }
+                              >
+                                ×
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-amber-300 mb-1">Asks you first</div>
+                        <ul className="space-y-0.5 text-zinc-300">
+                          {sum.asks.map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-rose-300 mb-1">Never does</div>
+                        <ul className="space-y-0.5 text-zinc-300">
+                          {sum.never.map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  );
+                })()}
                 <button
                   onClick={() => {
                     closeSettings();

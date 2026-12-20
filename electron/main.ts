@@ -2337,7 +2337,7 @@ function applyAgentPack(pack: AgentPack): { ok: boolean; error?: string } {
       assistantNickname: pack.assistantNickname || cfg.assistantNickname,
       systemPrompt: pack.systemPrompt || cfg.systemPrompt,
       safety: pack.safetyPreset
-        ? buildSafetyPreset(pack.safetyPreset, cfg.workspacePath)
+        ? { ...buildSafetyPreset(pack.safetyPreset, cfg.workspacePath), alwaysAllowed: cfg.safety.alwaysAllowed }
         : cfg.safety,
       mcpServers:
         pack.mcpServers && pack.mcpServers.length > 0
