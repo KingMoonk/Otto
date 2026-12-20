@@ -1,3 +1,4 @@
+import { CONTINUE_PROMPT } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GoalBar } from '../components/GoalBar';
 import {
@@ -8,6 +9,7 @@ import {
   Brain,
   Camera,
   Check,
+  Play,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -328,6 +330,7 @@ const MessageBubble = React.memo(function MessageBubble({
   prevUserPrompt,
   onRegenerate,
   onApprovePlan,
+  onContinue,
   onRewind,
   onSpeak,
   onContinueInCode,
@@ -342,6 +345,8 @@ const MessageBubble = React.memo(function MessageBubble({
   onRegenerate?: () => void;
   /** Shown on the latest plan reply: runs the plan in Sprint. */
   onApprovePlan?: () => void;
+  /** Shown on the latest reply when it stopped at the step limit mid-work. */
+  onContinue?: () => void;
   /** User messages: go back to before this message (files, chat, both) or fork a new chat from here. */
   onRewind?: (mode: RewindMode) => void;
   onSpeak?: (text: string) => void;
@@ -448,6 +453,17 @@ const MessageBubble = React.memo(function MessageBubble({
             title="Switch this turn to Sprint and carry out the plan"
           >
             <Check className="w-3.5 h-3.5" /> Approve plan &amp; build
+          </button>
+        )}
+
+        {onContinue && (
+          <button
+            type="button"
+            onClick={onContinue}
+            className="order-last inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25 transition"
+            title="Otto ran out of steps for this turn: let it keep going"
+          >
+            <Play className="w-3.5 h-3.5" /> Continue
           </button>
         )}
 
@@ -1004,6 +1020,10 @@ export const ChatPanel: React.FC = () => {
       strideMode: 'sprint',
     });
   }, [sendChatMessage]);
+
+  const continueTurn = useCallback(() => {
+    void sendChatMessage(CONTINUE_PROMPT, { strideMode });
+  }, [sendChatMessage, strideMode]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -1867,6 +1887,11 @@ export const ChatPanel: React.FC = () => {
                 onApprovePlan={
                   idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.stride === 'plan' && !streaming.active
                     ? approvePlan
+                    : undefined
+                }
+                onContinue={
+                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.unfinished && !streaming.active
+                    ? continueTurn
                     : undefined
                 }
                 onRewind={msg.role === 'user' && !streaming.active ? (mode) => void rewindTo(msg, mode) : undefined}

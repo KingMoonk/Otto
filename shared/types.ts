@@ -1080,6 +1080,11 @@ export interface ChatMessage {
   images?: ChatImageAttachment[];
   voiceOrigin?: boolean;
   usedCloud?: boolean;
+  /**
+   * The turn stopped at its tool step limit mid-work. `progressed`: it was still changing files or
+   * running Ottobots, so the app continues it on its own (a few times); otherwise it offers Continue.
+   */
+  unfinished?: { progressed: boolean };
 }
 
 export interface ChatSession {

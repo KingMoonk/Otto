@@ -4,6 +4,7 @@
  * or `otto.cmd` next to the installed app. Chats are saved with the app's, so they show up in
  * its Sessions tab.
  */
+import { AUTO_CONTINUE_LIMIT, CONTINUE_PROMPT, shouldAutoContinue } from '../shared/autoContinue';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -471,7 +472,12 @@ export async function main(argv: string[]): Promise<number> {
   const queued: { text: string; stride?: AgentStrideMode }[] = [];
 
   // ---- one turn ----
+  /** Unfinished turns continued automatically since the user's last own message. */
+  let autoContinues = 0;
+  let nextTurnIsAuto = false;
   const runTurn = async (text: string, stride?: AgentStrideMode): Promise<ChatMessage | null> => {
+    if (!nextTurnIsAuto) autoContinues = 0;
+    nextTurnIsAuto = false;
     cfg = runtimeConfig();
     const { attachments, images, missing } = parseMentions(text, ws);
     if (missing.length) process.stdout.write(dim(`(not found: ${missing.join(', ')})\n`));
@@ -587,6 +593,13 @@ export async function main(argv: string[]): Promise<number> {
       session.messages.push(msg);
       persist();
       for (const s of msg.unconsumedSteers || []) queued.push({ text: s });
+      const goalOn = Boolean(goal && goal.status === 'active');
+      if (!msg.unconsumedSteers?.length && shouldAutoContinue(msg, autoContinues, goalOn)) {
+        autoContinues += 1;
+        nextTurnIsAuto = true;
+        write(dim(`↻ still working when the step limit hit — continuing (${autoContinues}/${AUTO_CONTINUE_LIMIT})\n`));
+        queued.unshift({ text: CONTINUE_PROMPT });
+      }
       return msg;
     } catch (err) {
       endThinking();

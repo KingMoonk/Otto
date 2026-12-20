@@ -1,3 +1,4 @@
+import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { buildReportForParent, removeSessionKeepChildren } from '../../shared/sessionTree';
 import type {
@@ -1522,6 +1523,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAttachedFiles((prev) => prev.filter((f) => f.path !== filePath));
   }, []);
 
+  /** Unfinished turns continued automatically, per chat, since the user's last own message. */
+  const autoContinuesRef = useRef(new Map<string, number>());
   const sendChatMessage = useCallback(
     async (
       prompt: string,
@@ -1533,6 +1536,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         copilotMode?: CodeCopilotMode;
         strideMode?: AgentStrideMode;
         activeFile?: ActiveFileContext;
+        /** Sent by the app itself to continue an unfinished turn. */
+        autoContinue?: boolean;
       }
     ): Promise<ChatMessage | null> => {
       const trimmed = prompt.trim();
@@ -1607,6 +1612,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const sessionId = curSession.id;
       const history = curSession.messages;
+      if (!opts?.autoContinue) autoContinuesRef.current.delete(sessionId);
 
       const allAttachments = [...attachedFilesRef.current, ...(opts?.extraAttachments || [])];
       const userMsg: ChatMessage = {
@@ -1670,6 +1676,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const text = assistantMsg.unconsumedSteers.join('\n\n');
           const stride = opts?.strideMode;
           setTimeout(() => void sendChatRef.current?.(text, { strideMode: stride }), 0);
+        }
+        const g = goalRef.current;
+        const n = autoContinuesRef.current.get(sessionId) || 0;
+        if (!assistantMsg.unconsumedSteers?.length && shouldAutoContinue(assistantMsg, n, Boolean(g && g.status === 'active' && g.sessionId === sessionId))) {
+          autoContinuesRef.current.set(sessionId, n + 1);
+          const resend = { strideMode: opts?.strideMode, copilotMode: opts?.copilotMode, autoContinue: true };
+          setTimeout(() => {
+            if (activeSessionRef.current === sessionId) void sendChatRef.current?.(CONTINUE_PROMPT, resend);
+          }, 800);
         }
         goalAfterTurnRef.current(sessionId, assistantMsg, false);
         return assistantMsg;

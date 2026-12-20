@@ -1,3 +1,4 @@
+import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { GoalBar } from '../components/GoalBar';
 import { renderSafeMarkdown } from '../lib/markdown';
@@ -1858,14 +1859,17 @@ export const CodeIdeView: React.FC = () => {
    * Keeps its own persistent transcript AND automatically routes discoveries into the 4-Tier Meta-Memory DB!
    */
   // /goal in Code mode: the goal driver sends its next turn through this assistant.
-  const sendBubblePromptRef = useRef<(p: string) => void>(() => {});
+  const sendBubblePromptRef = useRef<(p: string, autoContinue?: boolean) => void>(() => {});
+  /** Unfinished turns continued automatically since the user's last own message. */
+  const autoContinueCountRef = useRef(0);
   useEffect(() => {
     registerGoalSender('code', (prompt) => sendBubblePromptRef.current(prompt));
     return () => registerGoalSender('code', null);
   }, [registerGoalSender]);
-  const sendBubblePrompt = async (promptText: string, modeOverride?: CodeCopilotMode, strideOverride?: AgentStrideMode) => {
+  const sendBubblePrompt = async (promptText: string, modeOverride?: CodeCopilotMode, strideOverride?: AgentStrideMode, autoContinue = false) => {
     const trimmed = promptText.trim();
     if (!trimmed) return;
+    if (!autoContinue) autoContinueCountRef.current = 0;
 
     // Slash commands from the shared list (/btw and /spider keep their own handling below).
     const slashHit = findSlash(trimmed, 'code');
@@ -2013,6 +2017,13 @@ export const CodeIdeView: React.FC = () => {
         collabRemote: ownOttoOnHost || undefined,
       });
       setBubbleMessages((prev) => [...prev, reply]);
+      {
+        const n = autoContinueCountRef.current;
+        if (shouldAutoContinue(reply, n, Boolean(goal && goal.status === 'active' && goal.sessionId === bubbleSessionId))) {
+          autoContinueCountRef.current = n + 1;
+          setTimeout(() => sendBubblePromptRef.current?.(CONTINUE_PROMPT, true), 800);
+        }
+      }
       goalTurnEnded(bubbleSessionId, reply, false);
 
       // Intelligent Meta-Memory Routing: automatically archive meaningful coding answers into Tier-3 DB!
@@ -2051,7 +2062,7 @@ export const CodeIdeView: React.FC = () => {
       setBubbleStreamStatus('');
     }
   };
-  sendBubblePromptRef.current = (p: string) => void sendBubblePrompt(p);
+  sendBubblePromptRef.current = (p: string, autoContinue?: boolean) => void sendBubblePrompt(p, undefined, undefined, autoContinue);
 
   // Resize a whole docked edge (its width, or its height for top/bottom).
   const startEdgeResize = (edge: DockEdge) => (e: React.MouseEvent) => {
@@ -3250,7 +3261,7 @@ export const CodeIdeView: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    {bubbleMessages.map((m) => (
+                    {bubbleMessages.map((m, mi) => (
                       <div
                         key={m.id}
                         className={`rounded-xl p-2.5 text-xs space-y-1.5 ${
@@ -3286,6 +3297,16 @@ export const CodeIdeView: React.FC = () => {
                               __html: renderSafeMarkdown(m.content || ''),
                             }}
                           />
+                        )}
+                        {m.role === 'assistant' && m.unfinished && mi === bubbleMessages.length - 1 && !bubbleBusy && (
+                          <button
+                            type="button"
+                            onClick={() => void sendBubblePrompt(CONTINUE_PROMPT)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25 transition"
+                            title="Otto ran out of steps for this turn: let it keep going"
+                          >
+                            <Play className="w-3 h-3" /> Continue
+                          </button>
                         )}
                       </div>
                     ))}

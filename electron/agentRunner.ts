@@ -2661,6 +2661,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       }
     }
 
+    let unfinished: { progressed: boolean } | undefined;
     // ---- 7a. Step budget exhausted while the model was still calling tools ----
     // The last tool results were never shown to the model, so the reply would otherwise be just
     // intermediate narration (or "(Completed tool execution)"). Ask for one tool-free wrap-up.
@@ -2708,7 +2709,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           ? unseen
             ? `\n\n_${unseen.trim()}_`
             : ''
-          : `\n\n_Stopped at the tool step limit for this turn, so the work may be unfinished.${unseen} Send "continue" to pick it up._`;
+          : `\n\n_Stopped at the tool step limit for this turn, so the work may be unfinished.${unseen} Press Continue (or send "continue") to pick it up._`;
+        if (!declaredDone) unfinished = { progressed: codeEpoch > 0 || toolRecords.some((t) => AGENT_COORDINATION_TOOLS.has(t.name)) };
         if (note) {
           finalContent += note;
           callbacks.onToken(note);
@@ -2980,6 +2982,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       graphContextNodes: graphNodeLabels.length > 0 ? graphNodeLabels : undefined,
       voiceOrigin: isVoice,
       stride: effectiveStride,
+      ...(unfinished ? { unfinished } : {}),
     };
     } finally {
       // Only tear down shared state if no newer turn has replaced us. A superseded turn (aborted
