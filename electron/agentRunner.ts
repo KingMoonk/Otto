@@ -2645,9 +2645,17 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           launchState !== 'none' && !lookedAtProgram
             ? ' The program was launched but never screenshotted, so how it looks and whether it works were not checked.'
             : '';
-        const note = `\n\n_Stopped at the tool step limit for this turn, so the work may be unfinished.${unseen} Send "continue" to pick it up._`;
-        finalContent += note;
-        callbacks.onToken(note);
+        // A /goal wrap-up that reports the goal met should not end on "the work may be unfinished".
+        const declaredDone = /\bGOAL:\s*DONE\b/i.test(wrapText);
+        const note = declaredDone
+          ? unseen
+            ? `\n\n_${unseen.trim()}_`
+            : ''
+          : `\n\n_Stopped at the tool step limit for this turn, so the work may be unfinished.${unseen} Send "continue" to pick it up._`;
+        if (note) {
+          finalContent += note;
+          callbacks.onToken(note);
+        }
       } catch {
         // best-effort wrap-up; keep whatever content we already have
       }
