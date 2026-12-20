@@ -45,6 +45,7 @@ import { findSlash } from '../../shared/slashCommands';
 import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shared/defaults';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
+import { pulseAura } from '../lib/auraPulse';
 import { CODE_BUBBLE_SESSION, goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
 import {
   AlwaysOnWakeWordListener,
@@ -1143,6 +1144,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       api.onShellOutput((ev) => enqueueShellLine(ev.data, ev.stream)),
       api.onAgentToken(({ sessionId, token }) => {
         bufferAgentChunk(sessionId, 'content', token);
+        // Each token makes the live aura's mail glint a little brighter.
+        pulseAura(0.05);
       }),
       api.onAgentReset(({ sessionId, reason }) => {
         // Tokens buffered before the reset belong to the discarded draft.
@@ -1159,8 +1162,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }),
       api.onAgentThinking(({ sessionId, chunk }) => {
         bufferAgentChunk(sessionId, 'thinking', chunk);
+        pulseAura(0.035);
       }),
       api.onAgentTool(({ sessionId, record }) => {
+        // A tool starting or finishing: a quick flash across the mail.
+        pulseAura(0.45);
         // Thinking still waiting in the flush buffer happened before this call: place it first.
         const buffered = agentTokenBufRef.current.get(sessionId);
         const pendingThinking = buffered?.thinking || '';

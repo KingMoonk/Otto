@@ -211,6 +211,21 @@ interface ActiveSilk {
   catchSpeed: number;
   swungChains: number;
   yankMaterial?: 'divider' | 'text' | 'wall';
+  /** A climb from the ground: Otto reels the line in to get up off the floor, and sometimes reels it back out. */
+  reel?: SilkReel;
+}
+
+interface SilkReel {
+  /** in: hauling itself up; hang: dangling on a short line; out: paying out line to lower itself. */
+  phase: 'in' | 'hang' | 'out';
+  /** What Otto climbs onto when it reaches the anchor (none = hang, then lower back down). */
+  mount: 'platform' | 'ceiling' | 'none';
+  platform: RectBox | null;
+  /** Line length to stop at before hanging (only for mount 'none'). */
+  hangLen: number;
+  hangUntil: number;
+  /** The height Otto started from: lowering stops once it is back down there. */
+  startY: number;
 }
 
 interface SnappedSilkHalf {
@@ -269,6 +284,9 @@ const BODY_COLLIDE_R = 13;
 const CEILING_Y = 44;
 const GRAVITY = 1260;
 const ROPE_SEGMENTS = 14;
+/** Reeling a climb line in and out, in px per second. */
+const REEL_IN_SPEED = 175;
+const REEL_OUT_SPEED = 105;
 const WEB_SWING_COOLDOWN_MS = 11_000;
 const FIRE_COOLDOWN_MS = 15_500; // Playfully mischievous arsonist frequency!
 const YANK_COOLDOWN_MS = 13_500;
@@ -1471,27 +1489,59 @@ export const RoamSpiderOverlay: React.FC = () => {
       const p = physRef.current;
       const { platforms, walls } = worldRef.current;
       const nowPerf = performance.now();
-      const anchor = findSolidWebAnchor({
-        x: p.x,
-        y: p.y,
-        platforms,
-        walls,
-        minDist: 75,
-        maxDist: 380,
-        preferAbove: true,
-        preferDirX,
-        isBreachedAt: (dx, hy) => isDividerBreachedAt(dx, hy, nowPerf),
-      });
+      const pick = () =>
+        findSolidWebAnchor({
+          x: p.x,
+          y: p.y,
+          platforms,
+          walls,
+          minDist: 75,
+          maxDist: 380,
+          preferAbove: true,
+          preferDirX,
+          isBreachedAt: (dx, hy) => isDividerBreachedAt(dx, hy, nowPerf),
+        });
+      let anchor = pick();
+      // On the ground, a line to something barely overhead only drags Otto along the floor: look for a higher one.
+      for (let tries = 0; tries < 5 && anchor && p.surface === 'floor' && anchor.y > p.y - 110; tries++) {
+        const again = pick();
+        if (again && again.y < anchor.y) anchor = again;
+      }
       if (!anchor) return false;
 
       const dist = Math.hypot(anchor.x - p.x, anchor.y - p.y);
+      // From the ground to something well overhead, a swing just arcs back down a few feet away.
+      // Climb the line instead: reel in to get up there, or hang a while and lower back down.
+      const climb = chains === 0 && p.surface === 'floor' && anchor.y < p.y - 110;
+      let reel: SilkReel | undefined;
+      if (climb) {
+        const platform =
+          platforms.find(
+            (pl) =>
+              anchor.x >= pl.left &&
+              anchor.x <= pl.right &&
+              Math.abs(pl.top + Math.min(4, pl.height * 0.35) - anchor.y) < 0.5
+          ) ?? null;
+        const canMount = platform ? 'platform' : anchor.y === CEILING_Y ? 'ceiling' : 'none';
+        const mount = canMount !== 'none' && Math.random() < 0.72 ? canMount : 'none';
+        reel = {
+          phase: 'in',
+          mount,
+          platform: mount === 'platform' ? platform : null,
+          // Short enough that it really dangles clear of the floor, under the anchor.
+          hangLen: Math.max(40, (p.y - anchor.y) * (0.35 + Math.random() * 0.25)),
+          hangUntil: 0,
+          startY: p.y,
+        };
+      }
       const ok = createSilkStrand('swing', anchor.x, anchor.y, {
-        restLen: dist * 0.96,
-        maxDurationMs: Math.min(1800, Math.max(850, dist * 4.5)),
-        breakStrain: 1.75,
+        restLen: climb ? dist : dist * 0.96,
+        maxDurationMs: climb ? 12_000 : Math.min(1800, Math.max(850, dist * 4.5)),
+        breakStrain: climb ? 2.4 : 1.75,
         chains,
       });
       if (!ok) return false;
+      if (reel && silkStateRef.current.active) silkStateRef.current.active.reel = reel;
 
       p.sleeping = false;
       p.deskUntil = 0;
@@ -1501,6 +1551,12 @@ export const RoamSpiderOverlay: React.FC = () => {
       p.currentWall = null;
       p.desiredWall = null;
       p.lastWebAt = Date.now();
+      if (climb) {
+        // A small hop to get its feet off the ground; the reel does the rest.
+        p.vx = Math.sign(anchor.x - p.x) * 30;
+        p.vy = -90;
+        return true;
+      }
       // Give Otto an acrobatic vault kick perpendicular to the silk so it swings like Spider-Man!
       const dx = anchor.x - p.x;
       const swingSide = Math.sign(dx) || (preferDirX || (Math.random() < 0.5 ? 1 : -1));
@@ -2533,7 +2589,9 @@ export const RoamSpiderOverlay: React.FC = () => {
           : null;
       },
       rips: () => (fireEmitterRef.current.rips || []).map((r) => ({ surface: r.surface, stage: r.stage, glyph: r.glyph, x: Math.round(r.x), y: Math.round(r.y), tension: r.tension, wires: r.wires.length })),
-      phys: () => ({ x: Math.round(physRef.current.x), y: Math.round(physRef.current.y), surface: physRef.current.surface, bt: breachTaskRef.current ? breachTaskRef.current.kind + ':' + breachTaskRef.current.phase : null, silk: silkStateRef.current.active?.mode ?? null, grabbed: physRef.current.grabbed }),
+      phys: () => ({ x: Math.round(physRef.current.x), y: Math.round(physRef.current.y), surface: physRef.current.surface, bt: breachTaskRef.current ? breachTaskRef.current.kind + ':' + breachTaskRef.current.phase : null, silk: silkStateRef.current.active?.mode ?? null, reel: silkStateRef.current.active?.reel ? silkStateRef.current.active.reel.phase + ':' + silkStateRef.current.active.reel.mount : null, grabbed: physRef.current.grabbed }),
+      /** Fire a web swing now (from the floor, a climb that reels in or out). */
+      swing: (dir = 1) => launchAcrobaticSwing(dir, 0),
       /** Drop Otto at (x, y) (e.g. into another pane) to test travel. */
       place: (x: number, y: number) => {
         const p = physRef.current;
@@ -2568,7 +2626,7 @@ export const RoamSpiderOverlay: React.FC = () => {
     return () => {
       delete w.__ottoSpider;
     };
-  }, [launchWebPull, launchDrones, blastTerrain, pickCutTarget, triggerFireBreath]);
+  }, [launchWebPull, launchDrones, blastTerrain, pickCutTarget, triggerFireBreath, launchAcrobaticSwing]);
 
   // Sync Otto Spider calmly with Lead Otto's live work
   useEffect(() => {
@@ -4650,7 +4708,26 @@ export const RoamSpiderOverlay: React.FC = () => {
 
         p.vy += GRAVITY * dt;
 
-        if (silk.mode === 'swing') {
+        const reel = silk.mode === 'swing' ? silk.reel : undefined;
+        if (reel) {
+          // Climbing the line: haul in, dangle, or pay out. Sway is damped so it climbs instead of arcing.
+          const elapsedS = (now - silk.startedAt) / 1000;
+          if (reel.phase === 'in') {
+            const spin = Math.min(1, elapsedS / 0.3);
+            const floorLen = reel.mount === 'none' ? reel.hangLen : 22;
+            silk.restLen = Math.max(floorLen, Math.min(silk.restLen, distA + 6) - REEL_IN_SPEED * spin * dt);
+            if (reel.mount === 'none' && silk.restLen <= reel.hangLen + 0.5 && distA < reel.hangLen + 8) {
+              reel.phase = 'hang';
+              reel.hangUntil = now + 1400 + Math.random() * 1600;
+            }
+          } else if (reel.phase === 'hang') {
+            if (now > reel.hangUntil) reel.phase = 'out';
+          } else {
+            silk.restLen += REEL_OUT_SPEED * dt;
+          }
+          p.vx *= Math.pow(reel.phase === 'hang' ? 0.985 : 0.95, dt * 60);
+          if (reel.phase === 'out') p.vy = Math.min(p.vy, REEL_OUT_SPEED + 20);
+        } else if (silk.mode === 'swing') {
           silk.restLen = Math.max(46, silk.restLen - dt * 28);
           const tangX = -dirAy;
           const tangY = dirAx;
@@ -4729,7 +4806,8 @@ export const RoamSpiderOverlay: React.FC = () => {
         }
 
         // Deflect cleanly off substantial solid UI blocks & horizontal panel dividers while swinging
-        for (let oi = 0; oi < platforms.length; oi++) {
+        // (not while climbing a line: Otto climbs up past blocks it is hanging in front of).
+        for (let oi = 0; oi < (reel ? 0 : platforms.length); oi++) {
           const pl = platforms[oi];
           if (pl.kind !== 'ledge' && pl.height < 22) continue;
           const padX = BODY_COLLIDE_R * 0.82;
@@ -4792,6 +4870,43 @@ export const RoamSpiderOverlay: React.FC = () => {
             p.surface = 'air';
             p.vy = Math.min(p.vy, 95);
             brainRef.current?.recordSkillOutcome('spiderman_swing', 0.9);
+          }
+        } else if (reel) {
+          const mounted = reel.phase === 'in' && reel.mount !== 'none' && distA < 30;
+          const lowered = reel.phase === 'out' && (p.y >= reel.startY - 4 || p.y >= window.innerHeight - FOOT_OFFSET - 6);
+          if (mounted) {
+            // Up and over: climb onto the ledge (or the ceiling) the line was fixed to.
+            st.active = null;
+            p.vx = 0;
+            p.vy = 0;
+            p.angVel = 0;
+            if (reel.mount === 'ceiling') {
+              p.surface = 'ceiling';
+              p.y = CEILING_Y + FOOT_OFFSET;
+              p.targetX = Math.max(60, Math.min(window.innerWidth - 60, p.x + (Math.random() < 0.5 ? -1 : 1) * (140 + Math.random() * 200)));
+              p.wallDetachUntil = now + 850;
+            } else {
+              const pl =
+                platforms.find((q) => q.left === reel.platform!.left && q.top === reel.platform!.top) ?? reel.platform!;
+              p.surface = 'floor';
+              p.currentPlatform = pl;
+              p.angle = 0;
+              p.y = pl.top - FOOT_OFFSET;
+              p.x = Math.max(pl.left + 6, Math.min(pl.right - 6, silk.anchorX));
+              p.targetX = p.x;
+            }
+            applyImpactShock(0.22, 0, -1);
+            startCuriousPause(1600);
+            p.nextDecisionAt = Date.now() + 2600 + Math.random() * 2000;
+            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.95);
+          } else if (lowered || elapsedMs > silk.maxDurationMs) {
+            // Back down (or out of time): let go of the line and drop the last bit.
+            st.active = null;
+            p.surface = 'air';
+            p.vy = Math.min(p.vy, 60);
+            p.fallStartY = p.y;
+            p.fallCatchAttempted = true;
+            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.85);
           }
         } else {
           const swingMastery = brainRef.current?.getMastery('spiderman_swing') ?? 0.2;

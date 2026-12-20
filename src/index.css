@@ -112,6 +112,16 @@
   animation: none !important;
 }
 
+/* No motion: keep the faint mail, drop the moving glint. */
+[data-animations="off"] :is(.thinking-magma-aura, .action-emerald-aura, .agent-ask-aura, .awareness-glimmer-overlay, .awareness-magma-overlay)::before {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.thinking-magma-aura, .action-emerald-aura, .agent-ask-aura, .awareness-glimmer-overlay, .awareness-magma-overlay)::before {
+    display: none;
+  }
+}
+
 /* Honour the OS "reduce motion" setting for the decorative glimmer/aura/idle loops too. */
 @media (prefers-reduced-motion: reduce) {
   .text-glimmer-active,
@@ -438,111 +448,154 @@
   animation: text-glimmer-sweep 3.6s linear infinite;
 }
 
-@keyframes magma-flow-drift {
-  0% {
-    background-position: 0 0, 0% 100%, 100% 0%;
-  }
-  50% {
-    background-position: 0 -18px, 100% 30%, 0% 80%;
-  }
-  100% {
-    background-position: 0 -36px, 0% 100%, 100% 0%;
-  }
+/* =====================================================================
+   Live auras: chain mail in the sun
+   ---------------------------------------------------------------------
+   Green (working / tools / reading), magma (thinking / planning) and cyan (asking).
+   Three layers:
+   1. Mail: a faint staggered lattice of links, fixed in place (the host background, never repainted).
+   2. Glint (::before): sun streaks and twinkles that light ONLY the links they pass over. The streaks
+      live in the background, and the lattice is the mask, so the light stays on the metal.
+   3. Energy: --aura-energy (0..1), set from live tokens and tool calls by src/lib/auraPulse.ts.
+      Every token brightens the glint a touch; a tool call flashes it. It falls back to a calm 0.
+   ===================================================================== */
+@property --aura-energy {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
 }
 
-/* Situational Magma-Flow Flames Dotted Effect (Thinking / Planning / Deep Reasoning) */
-.thinking-magma-aura {
-  border-color: rgba(249, 115, 22, 0.42) !important;
-  background-image:
-    radial-gradient(rgba(251, 146, 60, 0.34) 1.2px, transparent 1.2px),
-    radial-gradient(ellipse at 20% 100%, rgba(239, 68, 68, 0.16), transparent 62%),
-    radial-gradient(ellipse at 82% 10%, rgba(245, 158, 11, 0.15), transparent 58%);
-  background-size: 14px 14px, 160% 160%, 160% 160%;
-  animation: magma-flow-drift 7.5s ease-in-out infinite;
-  box-shadow:
-    inset 0 0 26px rgba(249, 115, 22, 0.12),
-    0 0 18px rgba(249, 115, 22, 0.08);
+.thinking-magma-aura,
+.awareness-magma-overlay {
+  --aura-dot: 251, 146, 60;
+  --aura-glint: 255, 196, 120;
+  --aura-hot: 255, 243, 214;
+  --aura-wash-a: rgba(239, 68, 68, 0.09);
+  --aura-wash-b: rgba(245, 158, 11, 0.08);
+  --aura-edge: rgba(249, 115, 22, 0.4);
+  --aura-glow: rgba(249, 115, 22, 0.1);
+  --aura-speed: 3.4s;
 }
-
-/* Situational Green Dotted Action Aura (Live Tool Execution / Reading / Agent Editing) */
-.action-emerald-aura {
-  border-color: rgba(52, 211, 153, 0.44) !important;
-  background-image:
-    radial-gradient(rgba(52, 211, 153, 0.32) 1.2px, transparent 1.2px),
-    linear-gradient(120deg, rgba(16, 185, 129, 0.12), transparent 55%, rgba(34, 211, 238, 0.1));
-  background-size: 14px 14px, 220% 100%;
-  animation: awareness-shimmer 8.5s ease-in-out infinite;
-  box-shadow:
-    inset 0 0 24px rgba(16, 185, 129, 0.11),
-    0 0 18px rgba(16, 185, 129, 0.08);
-}
-
-/* Situational Ask-User-Question Attention Aura */
-.agent-ask-aura {
-  border-color: rgba(34, 211, 238, 0.5) !important;
-  background-image:
-    radial-gradient(rgba(34, 211, 238, 0.25) 1.15px, transparent 1.15px),
-    linear-gradient(135deg, rgba(34, 211, 238, 0.12), rgba(245, 158, 11, 0.08));
-  background-size: 15px 15px, 100% 100%;
-  box-shadow: 0 0 24px rgba(34, 211, 238, 0.14);
-}
-
-/* Ollama Real-Time Awareness Green Dotted Background Glimmer (Code Canvas) */
-@keyframes awareness-shimmer {
-  0% {
-    background-position: 0 0, -180% 0;
-  }
-  100% {
-    background-position: 0 0, 180% 0;
-  }
-}
-
-@keyframes awareness-dot-pulse {
-  0%,
-  100% {
-    opacity: 0.42;
-  }
-  50% {
-    opacity: 0.82;
-  }
-}
-
+.action-emerald-aura,
 .awareness-glimmer-overlay {
-  pointer-events: none;
-  background-image:
-    radial-gradient(rgba(52, 211, 153, 0.34) 1.25px, transparent 1.25px),
-    linear-gradient(
-      115deg,
-      transparent 28%,
-      rgba(16, 185, 129, 0.14) 46%,
-      rgba(110, 231, 183, 0.22) 50%,
-      rgba(16, 185, 129, 0.12) 54%,
-      transparent 72%
-    );
-  background-size: 16px 16px, 240% 100%;
-  animation:
-    awareness-shimmer 9.5s ease-in-out infinite,
-    awareness-dot-pulse 6.5s ease-in-out infinite;
-  box-shadow: inset 0 0 38px rgba(16, 185, 129, 0.16);
+  --aura-dot: 52, 211, 153;
+  --aura-glint: 167, 243, 208;
+  --aura-hot: 240, 253, 250;
+  --aura-wash-a: rgba(16, 185, 129, 0.08);
+  --aura-wash-b: rgba(34, 211, 238, 0.06);
+  --aura-edge: rgba(52, 211, 153, 0.4);
+  --aura-glow: rgba(16, 185, 129, 0.09);
+  --aura-speed: 4.2s;
+}
+.agent-ask-aura {
+  --aura-dot: 34, 211, 238;
+  --aura-glint: 165, 243, 252;
+  --aura-hot: 240, 253, 255;
+  --aura-wash-a: rgba(34, 211, 238, 0.09);
+  --aura-wash-b: rgba(245, 158, 11, 0.06);
+  --aura-edge: rgba(34, 211, 238, 0.48);
+  --aura-glow: rgba(34, 211, 238, 0.12);
+  --aura-speed: 3.8s;
 }
 
+.thinking-magma-aura,
+.action-emerald-aura,
+.agent-ask-aura,
+.awareness-glimmer-overlay,
+.awareness-magma-overlay {
+  isolation: isolate;
+  background-image:
+    radial-gradient(circle, rgba(var(--aura-dot), 0.13) 0.75px, transparent 1.25px),
+    radial-gradient(circle, rgba(var(--aura-dot), 0.09) 0.75px, transparent 1.25px),
+    radial-gradient(ellipse at 12% 110%, var(--aura-wash-a), transparent 60%),
+    radial-gradient(ellipse at 92% -10%, var(--aura-wash-b), transparent 58%);
+  background-size: 10px 10px, 10px 10px, 100% 100%, 100% 100%;
+  background-position: 0 0, 5px 5px, 0 0, 0 0;
+  box-shadow:
+    inset 0 0 22px var(--aura-glow),
+    0 0 calc(12px + var(--aura-energy) * 10px) var(--aura-glow);
+  transition: box-shadow 0.18s ease-out, border-color 0.25s ease;
+}
+.thinking-magma-aura,
+.action-emerald-aura,
+.agent-ask-aura {
+  border-color: var(--aura-edge) !important;
+}
+.awareness-glimmer-overlay,
 .awareness-magma-overlay {
   pointer-events: none;
+  box-shadow: inset 0 0 36px var(--aura-glow);
+}
+/* The glint layer needs a positioned host; leave hosts that already are one alone. */
+:is(.thinking-magma-aura, .action-emerald-aura, .agent-ask-aura):not(.absolute, .fixed, .sticky) {
+  position: relative;
+}
+
+.thinking-magma-aura::before,
+.action-emerald-aura::before,
+.agent-ask-aura::before,
+.awareness-glimmer-overlay::before,
+.awareness-magma-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
   background-image:
-    radial-gradient(rgba(251, 146, 60, 0.34) 1.25px, transparent 1.25px),
+    /* the main sun streak: narrow, hot core */
     linear-gradient(
-      125deg,
-      transparent 26%,
-      rgba(249, 115, 22, 0.14) 46%,
-      rgba(253, 186, 116, 0.2) 50%,
-      rgba(239, 68, 68, 0.12) 56%,
-      transparent 74%
-    );
-  background-size: 16px 16px, 240% 100%;
+      108deg,
+      transparent 42%,
+      rgba(var(--aura-glint), 0.55) 47.5%,
+      rgba(var(--aura-hot), 1) 50%,
+      rgba(var(--aura-glint), 0.55) 52.5%,
+      transparent 58%
+    ),
+    /* a broad, softer counter-sweep: where it crosses the streak the mail flares */
+    linear-gradient(72deg, transparent 30%, rgba(var(--aura-glint), 0.38) 50%, transparent 70%),
+    /* sparse twinkles: two drifting layers with large, unrelated tile sizes, so single links
+       flare here and there instead of forming a second grid */
+    radial-gradient(circle at 31% 63%, rgba(var(--aura-hot), 0.95) 0 1px, transparent 2.4px),
+    radial-gradient(circle at 72% 18%, rgba(var(--aura-glint), 0.85) 0 1px, transparent 2.2px);
+  background-size: 260% 100%, 340% 100%, 113px 79px, 167px 131px;
+  background-repeat: no-repeat, no-repeat, repeat, repeat;
+  /* Only the links catch the light: slightly oval, like rings seen at an angle. */
+  -webkit-mask-image:
+    radial-gradient(ellipse 1.7px 1.25px, #000 55%, transparent 100%),
+    radial-gradient(ellipse 1.7px 1.25px, #000 55%, transparent 100%);
+  mask-image:
+    radial-gradient(ellipse 1.7px 1.25px, #000 55%, transparent 100%),
+    radial-gradient(ellipse 1.7px 1.25px, #000 55%, transparent 100%);
+  -webkit-mask-size: 10px 10px;
+  mask-size: 10px 10px;
+  -webkit-mask-position: 0 0, 5px 5px;
+  mask-position: 0 0, 5px 5px;
+  opacity: calc(0.5 + var(--aura-energy) * 0.5);
+  filter: brightness(calc(1 + var(--aura-energy) * 0.7));
   animation:
-    awareness-shimmer 9s ease-in-out infinite,
-    awareness-dot-pulse 6s ease-in-out infinite;
-  box-shadow: inset 0 0 36px rgba(249, 115, 22, 0.14);
+    aura-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards,
+    aura-glint var(--aura-speed) cubic-bezier(0.55, 0.06, 0.3, 1) infinite;
+  will-change: background-position;
+}
+
+/* A quick pass, then a beat of rest, like light catching as the mail moves. */
+@keyframes aura-glint {
+  0% {
+    background-position: 135% 0, -60% 0, 0 0, 0 0;
+  }
+  62% {
+    background-position: -35% 0, 40% 0, 31px -19px, -37px 23px;
+  }
+  100% {
+    background-position: -35% 0, 160% 0, 50px -30px, -60px 37px;
+  }
+}
+@keyframes aura-in {
+  from {
+    opacity: 0;
+    filter: brightness(2.2);
+  }
 }
 
 .cm-ollama-aware-line {
