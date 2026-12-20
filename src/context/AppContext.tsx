@@ -1,3 +1,4 @@
+import { explainError } from '../../shared/errorHelp';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { buildReportForParent, removeSessionKeepChildren } from '../../shared/sessionTree';
@@ -1689,10 +1690,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         goalAfterTurnRef.current(sessionId, assistantMsg, false);
         return assistantMsg;
       } catch (err) {
+        const raw = describeError(err);
+        const help = explainError(raw);
         const errMsg: ChatMessage = {
           id: `msg-err-${Date.now()}`,
           role: 'assistant',
-          content: `**Unable to complete response:** ${describeError(err)}`,
+          content: `**${help.title}.** ${help.kind === 'unknown' ? raw : help.detail}`,
+          error: raw,
           timestamp: Date.now(),
           model: configRef.current?.activeModel,
         };

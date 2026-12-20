@@ -4,6 +4,7 @@
  * or `otto.cmd` next to the installed app. Chats are saved with the app's, so they show up in
  * its Sessions tab.
  */
+import { explainError } from '../shared/errorHelp';
 import { AUTO_CONTINUE_LIMIT, CONTINUE_PROMPT, shouldAutoContinue } from '../shared/autoContinue';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -604,7 +605,9 @@ export async function main(argv: string[]): Promise<number> {
     } catch (err) {
       endThinking();
       const e = err instanceof Error ? err.message : String(err);
-      write(`\n${red(`Error: ${e}`)}\n`);
+      const help = explainError(e);
+      write(`\n${red(help.kind === 'unknown' ? `Error: ${e}` : `${help.title}.`)} ${help.kind === 'unknown' ? '' : help.detail}\n`);
+      if (help.kind !== 'unknown') write(dim(`(${e})\n`));
       session.messages.push({ id: `msg-err-${Date.now()}`, role: 'assistant', content: `**Unable to complete response:** ${e}`, timestamp: Date.now(), model: cfg.activeModel });
       persist();
       return null;

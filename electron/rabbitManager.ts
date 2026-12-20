@@ -1,3 +1,4 @@
+import { errorLine } from '../shared/errorHelp';
 import { describeToolStatus } from '../shared/liveStatus';
 import fs from 'node:fs';
 import { canonicalToolName } from '../shared/defaults';
@@ -1074,7 +1075,7 @@ export class RabbitManager {
       rabbit.messages.push({
         id: `rm-err-${Date.now()}`,
         sender: 'system',
-        content: controller.signal.aborted ? 'Ottobot stopped by user.' : `Error: ${errMsg}`,
+        content: controller.signal.aborted ? 'Ottobot stopped by user.' : `Error: ${errorLine(errMsg)}`,
         timestamp: Date.now(),
       });
       rabbit.updatedAt = Date.now();

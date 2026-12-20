@@ -1,3 +1,5 @@
+import ErrorFixBar from '../components/ErrorFixBar';
+import { errorLine } from '../../shared/errorHelp';
 import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -1864,6 +1866,8 @@ export const CodeIdeView: React.FC = () => {
   /** Unfinished turns continued automatically since the user's last own message. */
   const autoContinueCountRef = useRef(0);
   const bubbleStartedAtRef = useRef(Date.now());
+  /** The prompt of a turn that failed, for the error's "Try again". */
+  const lastBubblePromptRef = useRef<{ text: string; mode?: CodeCopilotMode; stride?: AgentStrideMode } | null>(null);
   useEffect(() => {
     registerGoalSender('code', (prompt) => sendBubblePromptRef.current(prompt));
     return () => registerGoalSender('code', null);
@@ -2051,10 +2055,12 @@ export const CodeIdeView: React.FC = () => {
         {
           id: `cb-err-${Date.now()}`,
           role: 'assistant',
-          content: `**Unable to respond:** ${cleanErr}`,
+          content: errorLine(cleanErr),
+          error: cleanErr,
           timestamp: Date.now(),
         },
       ]);
+      lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
       goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
     } finally {
       setBubbleBusy(false);
@@ -3293,6 +3299,19 @@ export const CodeIdeView: React.FC = () => {
                         )}
                         {m.role === 'user' ? (
                           <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
+                        ) : m.error ? (
+                          <ErrorFixBar
+                            compact
+                            raw={m.error}
+                            onRetry={
+                              mi === bubbleMessages.length - 1 && !bubbleBusy && lastBubblePromptRef.current
+                                ? () => {
+                                    const last = lastBubblePromptRef.current!;
+                                    void sendBubblePrompt(last.text, last.mode, last.stride);
+                                  }
+                                : undefined
+                            }
+                          />
                         ) : (
                           <div
                             className="md-body text-xs"

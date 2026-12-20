@@ -1,3 +1,4 @@
+import ErrorFixBar from '../components/ErrorFixBar';
 import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -515,6 +516,8 @@ const MessageBubble = React.memo(function MessageBubble({
               )}
               <span className="min-w-0">{msg.content}</span>
             </div>
+          ) : msg.error ? (
+            <ErrorFixBar raw={msg.error} onRetry={onRegenerate} />
           ) : (
             <div ref={bodyRef} className="md-body" dangerouslySetInnerHTML={{ __html: html }} />
           )}

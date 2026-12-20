@@ -1085,6 +1085,8 @@ export interface ChatMessage {
    * running Ottobots, so the app continues it on its own (a few times); otherwise it offers Continue.
    */
   unfinished?: { progressed: boolean };
+  /** The raw error when the turn failed: the app explains it and offers fixes. */
+  error?: string;
 }
 
 export interface ChatSession {
