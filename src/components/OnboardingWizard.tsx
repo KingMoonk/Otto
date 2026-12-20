@@ -14,6 +14,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { useFocusTrap } from './CommandPalette';
+import { STARTER_MODELS, SAMPLE_TASK_PROMPT, isChatModel, recommendStarterModel } from '../../shared/starterModels';
 
 export const OnboardingWizard: React.FC = () => {
   const {
@@ -27,6 +28,7 @@ export const OnboardingWizard: React.FC = () => {
     pullProgress,
     startModelPull,
     setViewMode,
+    sendChatMessage,
   } = useApp();
   const api = getApi();
 
@@ -58,7 +60,7 @@ export const OnboardingWizard: React.FC = () => {
 
   if (!onboardingOpen || !config) return null;
 
-  const finish = async (mode: 'chat' | 'code') => {
+  const finish = async (mode: 'chat' | 'code', sample = false) => {
     if (finishing) return;
     setFinishing(true);
     try {
@@ -76,7 +78,14 @@ export const OnboardingWizard: React.FC = () => {
     }
     setViewMode(mode);
     setOnboardingOpen(false);
+    if (sample) void sendChatMessage(SAMPLE_TASK_PROMPT, { strideMode: 'sprint' }).catch(() => null);
   };
+
+  const useModel = (tag: string) => void updateConfig((c) => ({ ...c, activeModel: tag })).catch(() => null);
+  const chatModels = ollamaStatus.installedModels.filter((m) => isChatModel(m.name));
+  const recommended = recommendStarterModel(metrics?.vramTotalMB ?? 0);
+  const activeInstalled = chatModels.some((m) => m.name === config?.activeModel);
+  const canTrySample = ollamaStatus.online && activeInstalled && Boolean(config?.workspacePath);
 
   const handleStartOllama = async () => {
     setStartingOllama(true);
@@ -195,7 +204,14 @@ export const OnboardingWizard: React.FC = () => {
                   <p role="alert" className="text-[11px] text-rose-300 leading-relaxed">
                     Couldn't start Ollama ({ollamaError}). Make sure Ollama is installed from
                     ollama.com, then try again — you can also finish setup and start it later from the
-                    title bar.
+                    title bar.{' '}
+                    <button
+                      type="button"
+                      className="underline text-rose-200 hover:text-white"
+                      onClick={() => void api.openExternal('https://ollama.com/download').catch(() => {})}
+                    >
+                      Get Ollama
+                    </button>
                   </p>
                 )}
               </div>
@@ -205,29 +221,17 @@ export const OnboardingWizard: React.FC = () => {
           {step === 2 && (
             <>
               <p className="text-zinc-400 leading-relaxed">
-                Pick a starter local model tuned for 8GB VRAM. You already have{' '}
-                <span className="text-zinc-200 font-medium">
-                  {ollamaStatus.installedModels.length}
-                </span>{' '}
-                model(s) installed locally.
+                Otto needs one model to think with. The marked one fits your graphics card; you can
+                add others later in Models.
               </p>
 
               <div className="space-y-2">
-                {[
-                  {
-                    tag: 'qwen3.5:4b',
-                    title: 'Qwen 3.5 4B (3.3 GB)',
-                    desc: 'Fast vision + tool calling — ideal for Ctrl+Space voice & rapid coding.',
-                  },
-                  {
-                    tag: 'ministral-3:8b',
-                    title: 'Ministral 3 8B (6.0 GB)',
-                    desc: 'Edge-agentic 8B powerhouse with strong coding, vision & 256K context.',
-                  },
-                ].map((m) => {
-                  const installed = ollamaStatus.installedModels.some((im) =>
+                {STARTER_MODELS.map((m) => {
+                  const installedAs = ollamaStatus.installedModels.find((im) =>
                     im.name.toLowerCase().startsWith(m.tag.toLowerCase())
-                  );
+                  )?.name;
+                  const installed = Boolean(installedAs);
+                  const inUse = installed && config.activeModel === installedAs;
                   const prog = pullProgress[m.tag];
                   const pulling = Boolean(prog && !prog.done);
                   return (
@@ -238,7 +242,12 @@ export const OnboardingWizard: React.FC = () => {
                       <div className="min-w-0">
                         <div className="font-medium text-zinc-100 flex items-center gap-2">
                           <Cpu className="w-3.5 h-3.5 text-zinc-400" />
-                          {m.title}
+                          {m.title} <span className="text-zinc-500 font-normal">({m.sizeGB} GB)</span>
+                          {m.tag === recommended.tag && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[10px] font-normal">
+                              Best fit for your PC
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-zinc-500 mt-0.5">{m.desc}</div>
                         {prog && !prog.done && (
@@ -247,14 +256,29 @@ export const OnboardingWizard: React.FC = () => {
                           </div>
                         )}
                       </div>
-                      {installed ? (
+                      {inUse ? (
                         <span className="px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 shrink-0 flex items-center gap-1">
-                          <Check className="w-3 h-3" /> Installed
+                          <Check className="w-3 h-3" /> In use
                         </span>
+                      ) : installed ? (
+                        <button
+                          type="button"
+                          onClick={() => useModel(installedAs!)}
+                          className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 shrink-0"
+                        >
+                          Use this
+                        </button>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => void startModelPull(m.tag).catch(() => {})}
+                          onClick={() =>
+                            void startModelPull(m.tag)
+                              .then((r) => {
+                                // First model on this PC: start using it straight away.
+                                if (r.ok && !activeInstalled) useModel(m.tag);
+                              })
+                              .catch(() => {})
+                          }
                           disabled={pulling || !ollamaStatus.online}
                           title={!ollamaStatus.online ? 'Start Ollama first (step 1)' : undefined}
                           className="px-2.5 py-1 rounded-md bg-zinc-200 hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed text-zinc-950 font-medium shrink-0 flex items-center gap-1"
@@ -266,6 +290,23 @@ export const OnboardingWizard: React.FC = () => {
                   );
                 })}
               </div>
+              {chatModels.some((im) => !STARTER_MODELS.some((m) => im.name.startsWith(m.tag))) && (
+                <label className="block space-y-1">
+                  <span className="text-zinc-400">Or use one you already have</span>
+                  <select
+                    value={activeInstalled ? config.activeModel : ''}
+                    onChange={(e) => e.target.value && useModel(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0d12] border border-zinc-700 text-zinc-100"
+                  >
+                    <option value="">Choose a model…</option>
+                    {chatModels.map((im) => (
+                      <option key={im.name} value={im.name}>
+                        {im.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </>
           )}
 
@@ -346,6 +387,20 @@ export const OnboardingWizard: React.FC = () => {
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 Open Chat
+              </button>
+              <button
+                type="button"
+                disabled={finishing || !canTrySample}
+                onClick={() => void finish('chat', true)}
+                title={
+                  canTrySample
+                    ? 'Otto builds a small to-do page in your project folder so you can see how it works'
+                    : 'Needs Ollama running, a model in use, and a project folder'
+                }
+                className="px-3 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Try a sample task
               </button>
               <button
                 type="button"
