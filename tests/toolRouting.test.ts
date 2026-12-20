@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_TOOLS } from '../shared/defaults';
 import { buildCompressedToolBundle } from '../electron/toolSchemaRouter';
+import { RISKY_SHELL_PATTERNS } from '../electron/safety';
 
 const active = (userPrompt: string, numCtx = 8192) =>
   buildCompressedToolBundle({ allTools: BUILTIN_TOOLS, userPrompt, copilotMode: 'agent', numCtx }).activeTools.map((t) => t.name);
@@ -34,8 +35,7 @@ describe('tool routing ignores everyday coding words', () => {
 });
 
 describe('risky shell commands', () => {
-  it('match the always-ask list', async () => {
-    const { RISKY_SHELL_PATTERNS } = await import('../electron/safety');
+  it('match the always-ask list', () => {
     const risky = (c: string) => RISKY_SHELL_PATTERNS.some((r) => r.re.test(c));
     for (const c of ['git push --force origin main', 'git push -f', 'git reset --hard HEAD~1', 'git clean -fdx', 'rm -rf build', 'Remove-Item dist -Recurse -Force', 'npm publish']) {
       expect(risky(c)).toBe(true);

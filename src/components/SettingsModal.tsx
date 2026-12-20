@@ -24,7 +24,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { AgentStrideMode, AppThemeId, MCPServerConfig } from '../../shared/types';
+import type { AgentStrideMode, AppThemeId, MCPServerConfig, UpdateState } from '../../shared/types';
 import { SAFETY_PRESET_INFO, SAFETY_PRESET_ORDER, describeAllowEntry, summarizeSafety } from '../../shared/safetyPresets';
 import { MCP_TEMPLATES } from '../../shared/defaults';
 import { useApp } from '../context/AppContext';
@@ -337,7 +337,7 @@ const NAV_ITEMS = [
     id: 'general',
     label: 'General & Identity',
     icon: User,
-    keywords: 'name nickname ollama url endpoint workspace folder system prompt wizard export pack factory reset',
+    keywords: 'name nickname ollama url endpoint workspace folder system prompt wizard export pack updates github auto update factory reset',
   },
   {
     id: 'appearance',
@@ -443,6 +443,14 @@ export const SettingsModal: React.FC = () => {
     setOnboardingOpen,
   } = useApp();
   const api = getApi();
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [updateActionNote, setUpdateActionNote] = useState('');
+
+  useEffect(() => {
+    if (!settingsOpen || !api.updaterState) return;
+    api.updaterState().then(setUpdateState).catch(() => null);
+    return api.onUpdaterState?.(setUpdateState);
+  }, [settingsOpen, api]);
 
   const [section, setSection] = useState<SettingsTabId>('general');
   const [sidebarWidth, setSidebarWidth] = useState(215);
@@ -862,6 +870,118 @@ export const SettingsModal: React.FC = () => {
                       {packNote.text}
                     </span>
                   )}
+                </div>
+
+                {/* GitHub Auto-Update */}
+                <div className="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-xs text-zinc-100 flex items-center gap-1.5">
+                        <Download className="w-3.5 h-3.5 text-sky-400" />
+                        Updates (GitHub {updateState?.branch || config.updates?.branch || 'master'})
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        {updateState?.currentCommit ? `Current build: ${updateState.currentCommit}` : 'Checks GitHub for newer commits'}
+                        {updateState?.status === 'checking' && ' · Checking…'}
+                        {updateState?.status === 'none' && ' · Up to date'}
+                        {updateState?.status === 'available' &&
+                          ` · ${updateState.aheadBy || 1} commit${(updateState.aheadBy || 1) === 1 ? '' : 's'} behind (${updateState.latestCommit || 'new'})`}
+                        {updateState?.status === 'updating' && ` · ${updateState.progressText || 'Updating…'}`}
+                        {updateState?.status === 'ready' && ' · Ready to restart'}
+                        {updateState?.status === 'error' && updateState.error && ` · ${updateState.error}`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={updateState?.status === 'checking' || updateState?.status === 'updating'}
+                        onClick={async () => {
+                          setUpdateActionNote('');
+                          const next = await api.updaterCheck?.().catch(() => null);
+                          if (next) setUpdateState(next);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] disabled:opacity-50"
+                      >
+                        {updateState?.status === 'checking' ? 'Checking…' : 'Check now'}
+                      </button>
+                      {(updateState?.status === 'available' || updateState?.status === 'ready') && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setUpdateActionNote('');
+                            const res = await api.updaterApply?.().catch((e) => ({ ok: false, error: String(e) }));
+                            if (res && !res.ok && res.error) setUpdateActionNote(res.error);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/85 hover:bg-emerald-500 text-black font-medium text-[11px]"
+                        >
+                          {updateState.status === 'ready'
+                            ? 'Restart now'
+                            : updateState.canAutoApply
+                              ? 'Update now'
+                              : 'View on GitHub'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-4 pt-0.5 text-[11px] text-zinc-300">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.updates?.autoCheck !== false}
+                        onChange={(e) =>
+                          void updateConfig((prev) => ({
+                            ...prev,
+                            updates: {
+                              autoCheck: e.target.checked,
+                              autoUpdate: prev.updates?.autoUpdate ?? false,
+                              branch: prev.updates?.branch ?? '',
+                              sourceRepoPath: prev.updates?.sourceRepoPath ?? '',
+                            },
+                          }))
+                        }
+                      />
+                      Check GitHub on startup &amp; every 2h
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.updates?.autoUpdate)}
+                        onChange={(e) =>
+                          void updateConfig((prev) => ({
+                            ...prev,
+                            updates: {
+                              autoCheck: prev.updates?.autoCheck !== false,
+                              autoUpdate: e.target.checked,
+                              branch: prev.updates?.branch ?? '',
+                              sourceRepoPath: prev.updates?.sourceRepoPath ?? '',
+                            },
+                          }))
+                        }
+                      />
+                      Auto-update when behind
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="text-zinc-400 shrink-0">Local repo (optional):</span>
+                    <input
+                      type="text"
+                      value={config.updates?.sourceRepoPath || ''}
+                      placeholder="Auto-detected when running from repo or open workspace"
+                      onChange={(e) =>
+                        void updateConfig((prev) => ({
+                          ...prev,
+                          updates: {
+                            autoCheck: prev.updates?.autoCheck !== false,
+                            autoUpdate: prev.updates?.autoUpdate ?? false,
+                            branch: prev.updates?.branch ?? '',
+                            sourceRepoPath: e.target.value,
+                          },
+                        }))
+                      }
+                      className="flex-1 px-2 py-1 rounded bg-zinc-950 border border-zinc-800 text-zinc-200 text-[11px]"
+                    />
+                  </div>
+                  {updateActionNote && <div className="text-[11px] text-rose-300">{updateActionNote}</div>}
                 </div>
 
                 {/* Danger Zone: Factory Reset Otto (Config, Layout, Sessions, Memory + Optional Ollama Models) */}

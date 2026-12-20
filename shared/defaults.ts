@@ -1973,6 +1973,12 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
       hasApiKey: false,
       autoEscalateOnFailure: false,
     },
+    updates: {
+      autoCheck: true,
+      autoUpdate: false,
+      branch: '',
+      sourceRepoPath: '',
+    },
     mcpServers: MCP_TEMPLATES.slice(0, 2).map((tpl, idx) => ({
       ...tpl,
       id: `mcp-tpl-${idx + 1}`,

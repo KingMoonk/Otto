@@ -177,7 +177,7 @@ export class AppStore {
     // Drop nested sections with the wrong shape (hand edits / older versions) so spreads cannot inject
     // string characters as keys or crash later on `.map` of a non-array.
     const saved = { ...savedRaw } as Partial<AgentConfig>;
-    for (const k of ['safety', 'intelligence', 'voice', 'cloud', 'langchain'] as const) {
+    for (const k of ['safety', 'intelligence', 'voice', 'cloud', 'langchain', 'updates'] as const) {
       if (k in saved && !isPlainObject(saved[k])) delete saved[k];
     }
     for (const k of ['mcpServers', 'connectors'] as const) {
@@ -259,6 +259,14 @@ export class AppStore {
       voice: { ...defaults.voice, ...(saved.voice || {}), wakeWordPhrase },
       cloud: { ...defaults.cloud, ...(saved.cloud || {}) },
       langchain: { ...defaults.langchain, ...(saved.langchain || {}) },
+      updates: {
+        autoCheck: true,
+        autoUpdate: false,
+        branch: '',
+        sourceRepoPath: '',
+        ...(defaults.updates || {}),
+        ...(saved.updates || {}),
+      },
       mcpServers: saved.mcpServers ?? defaults.mcpServers,
       connectors: saved.connectors ?? defaults.connectors,
     };

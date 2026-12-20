@@ -1372,6 +1372,7 @@ export interface AgentConfig {
   mcpServers: MCPServerConfig[];
   connectors: ConnectorConfig[];
   langchain: LangChainConfig;
+  updates?: UpdateConfig;
 }
 
 // ---- File System ----
@@ -1513,11 +1514,36 @@ export interface CollabFileSyncEvent {
   saved?: boolean;
 }
 
-/** Background updater state (per-user install, GitHub releases). */
+/** User preferences for GitHub branch update checks and automatic updates. */
+export interface UpdateConfig {
+  /** Check GitHub main/master automatically on startup and periodically. */
+  autoCheck: boolean;
+  /** Automatically pull/build/install (or apply downloaded release) when behind GitHub. */
+  autoUpdate: boolean;
+  /** Optional GitHub branch override (empty = auto-detect master/main). */
+  branch?: string;
+  /** Optional local Otto git checkout path used to pull & rebuild when no GitHub Release exists. */
+  sourceRepoPath?: string;
+}
+
+/** Background updater state (GitHub main/master branch + GitHub Releases). */
 export interface UpdateState {
-  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'none' | 'error';
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'updating' | 'ready' | 'none' | 'error';
   version?: string;
   percent?: number;
+  currentCommit?: string;
+  latestCommit?: string;
+  latestCommitMessage?: string;
+  latestCommitDate?: string;
+  aheadBy?: number;
+  branch?: string;
+  repo?: string;
+  compareUrl?: string;
+  /** True when Otto can apply the update in-app (downloaded release or local git checkout). */
+  canAutoApply?: boolean;
+  progressText?: string;
+  error?: string;
+  lastCheckedAt?: number;
   /** An older all-users copy in Program Files, which shows up as a second Otto in search. */
   legacyInstall?: string;
 }

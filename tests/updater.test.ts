@@ -1,8 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ app: { isPackaged: false }, ipcMain: { handle: vi.fn() } }));
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd() },
+  ipcMain: { handle: vi.fn() },
+  shell: { openExternal: vi.fn() },
+}));
 
-import { findLegacyInstall } from '../electron/updater';
+import { checkGithubBranch, findLegacyInstall, isOttoRepoDir, readBuildInfo } from '../electron/updater';
 
 describe('findLegacyInstall', () => {
   const pf = (process.env.ProgramFiles || 'C:\\Program Files') + '\\Otto';
@@ -13,5 +20,129 @@ describe('findLegacyInstall', () => {
   it('ignores itself and missing installs', () => {
     expect(findLegacyInstall(pf + '\\Otto.exe', () => true)).toBeUndefined();
     expect(findLegacyInstall('C:\\x\\Otto.exe', () => false)).toBeUndefined();
+  });
+});
+
+describe('checkGithubBranch', () => {
+  it('reports available updates when GitHub is ahead of current commit', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ahead_by: 3,
+        html_url: 'https://github.com/KingMoonk/Otto/compare/1111111...master',
+        commits: [
+          { sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', commit: { message: 'older\nbody' } },
+          {
+            sha: 'bbbbbbb1234567890abcdef1234567890abcdef1',
+            commit: { message: 'feat: shiny update\n\ndetails', committer: { date: '2026-12-20T18:00:00Z' } },
+          },
+        ],
+      }),
+    }));
+    const res = await checkGithubBranch({
+      repo: 'KingMoonk/Otto',
+      branch: 'master',
+      currentCommit: '1111111000000000000000000000000000000000',
+      fetchImpl,
+    });
+    expect(res).toMatchObject({
+      status: 'available',
+      aheadBy: 3,
+      currentCommit: '1111111',
+      latestCommit: 'bbbbbbb',
+      latestCommitMessage: 'feat: shiny update',
+      branch: 'master',
+    });
+  });
+
+  it('reports up to date when ahead_by is 0', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ahead_by: 0, commits: [] }),
+    }));
+    const res = await checkGithubBranch({
+      repo: 'KingMoonk/Otto',
+      branch: 'master',
+      currentCommit: '1111111000000000000000000000000000000000',
+      fetchImpl,
+    });
+    expect(res.status).toBe('none');
+    expect(res.aheadBy).toBe(0);
+  });
+
+  it('falls back from main to master when main does not exist', async () => {
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.endsWith('...main') || url.endsWith('/commits/main')) {
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ahead_by: 2,
+          commits: [{ sha: 'ccccccc000000000000000000000000000000000', commit: { message: 'fix: bug' } }],
+        }),
+      };
+    });
+    const res = await checkGithubBranch({
+      repo: 'KingMoonk/Otto',
+      branch: 'main',
+      currentCommit: '1111111000000000000000000000000000000000',
+      fetchImpl,
+    });
+    expect(res.status).toBe('available');
+    expect(res.branch).toBe('master');
+    expect(res.aheadBy).toBe(2);
+    expect(calls.some((u) => u.endsWith('...master'))).toBe(true);
+  });
+
+  it('falls back to branch tip when local commit is unknown on GitHub', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes('/compare/')) return { ok: false, status: 404, json: async () => ({}) };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          sha: 'ddddddd999999999999999999999999999999999',
+          html_url: 'https://github.com/KingMoonk/Otto/commit/ddddddd',
+          commit: { message: 'feat: tip' },
+        }),
+      };
+    });
+    const res = await checkGithubBranch({
+      repo: 'KingMoonk/Otto',
+      branch: 'master',
+      currentCommit: '9999999000000000000000000000000000000000',
+      fetchImpl,
+    });
+    expect(res.status).toBe('available');
+    expect(res.latestCommit).toBe('ddddddd');
+    expect(res.latestCommitMessage).toBe('feat: tip');
+  });
+});
+
+describe('readBuildInfo and isOttoRepoDir', () => {
+  it('reads build-info.json and recognizes Otto checkouts', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-upd-'));
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'build-info.json'),
+        JSON.stringify({ commit: '1234567890abcdef', repo: 'KingMoonk/Otto', branch: 'master' })
+      );
+      const info = readBuildInfo(dir);
+      expect(info.shortCommit).toBe('1234567');
+      expect(info.branch).toBe('master');
+
+      expect(isOttoRepoDir(dir)).toBe(false);
+      fs.mkdirSync(path.join(dir, '.git'));
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'simpleagent' }));
+      expect(isOttoRepoDir(dir)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

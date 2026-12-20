@@ -2464,7 +2464,7 @@ app.whenReady().then(() => {
   }
 
   registerIpcHandlers();
-  setupUpdater(broadcast, logger);
+  setupUpdater(broadcast, logger, () => store.getConfig());
   createTrayIcon();
   createMainWindow();
   registerVoiceHotkey(store.getConfig().voice.hotkey);

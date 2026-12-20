@@ -569,6 +569,9 @@ const api = {
   onUiAction: (cb: (ev: AgentUiActionEvent) => void) => subscribe('agent:uiAction', cb),
   onTimersUpdated: (cb: (timers: AgentTimerRecord[]) => void) => subscribe('sync:timers', cb),
   updaterState: (): Promise<UpdateState> => ipcRenderer.invoke('updater:state'),
+  updaterCheck: (): Promise<UpdateState> => ipcRenderer.invoke('updater:check'),
+  updaterApply: (): Promise<{ ok: boolean; openedBrowser?: boolean; error?: string }> =>
+    ipcRenderer.invoke('updater:apply'),
   updaterInstall: (): Promise<boolean> => ipcRenderer.invoke('updater:install'),
   updaterRemoveLegacy: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:removeLegacy'),
   onUpdaterState: (cb: (s: UpdateState) => void) => subscribe('updater:state', cb),
