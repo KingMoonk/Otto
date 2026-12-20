@@ -56,6 +56,24 @@ describe('safety engine', () => {
     expect(safety.evaluateTool(cfg, 'file_outline', { path: '.ssh/id_rsa' }).decision).toBe('deny');
   });
 
+  it('an explicit run_shell "allow" beats the preset shell approval, but risky commands still ask', () => {
+    const store = new AppStore(path.join(tmpRoot, 'safety-allow-store'));
+    const safety = new SafetyEngine(store);
+    const base = store.getConfig();
+    expect(base.safety.requireApprovalForShell).toBe(true);
+    const cfg = {
+      ...base,
+      workspacePath: tmpRoot,
+      safety: { ...base.safety, toolPolicies: { ...base.safety.toolPolicies, run_shell: 'allow' as const } },
+    };
+    expect(safety.evaluateTool(cfg, 'run_shell', { command: 'mkdir tests' }).decision).toBe('allow');
+    expect(safety.evaluateTool(cfg, 'run_shell', { command: 'Remove-Item build -Recurse -Force' }).decision).toBe('ask');
+    expect(safety.evaluateTool(cfg, 'run_shell', { command: 'rm -rf /' }).decision).toBe('deny');
+    // Left on the default ("ask"), the same harmless command still asks.
+    const def = { ...base, workspacePath: tmpRoot };
+    expect(safety.evaluateTool(def, 'run_shell', { command: 'mkdir tests' }).decision).toBe('ask');
+  });
+
   it('handles drive-root workspaces and refuses sibling-prefix paths', () => {
     const root = path.parse(tmpRoot).root;
     expect(isPathWithinRoot(root, path.join(root, 'x', 'y'))).toBe(true);

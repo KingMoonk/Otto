@@ -293,7 +293,9 @@ export class SafetyEngine {
         };
       }
 
-      if (safety.requireApprovalForShell || policy === 'ask') {
+      // A tool set to "allow" on purpose beats the preset's blanket shell approval; risky and blocked
+      // commands are still caught above.
+      if ((safety.requireApprovalForShell && policy !== 'allow') || policy === 'ask') {
         return {
           decision: 'ask',
           // Asked because of the setting, not because the command is dangerous (that is RISKY_SHELL_PATTERNS
