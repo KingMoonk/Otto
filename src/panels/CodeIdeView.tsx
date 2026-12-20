@@ -1,3 +1,4 @@
+import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { GoalBar } from '../components/GoalBar';
@@ -1862,6 +1863,7 @@ export const CodeIdeView: React.FC = () => {
   const sendBubblePromptRef = useRef<(p: string, autoContinue?: boolean) => void>(() => {});
   /** Unfinished turns continued automatically since the user's last own message. */
   const autoContinueCountRef = useRef(0);
+  const bubbleStartedAtRef = useRef(Date.now());
   useEffect(() => {
     registerGoalSender('code', (prompt) => sendBubblePromptRef.current(prompt));
     return () => registerGoalSender('code', null);
@@ -1989,6 +1991,7 @@ export const CodeIdeView: React.FC = () => {
     const nextHistory = [...bubbleMessages, userMsg];
     setBubbleMessages(nextHistory);
     setBubbleBusy(true);
+    bubbleStartedAtRef.current = Date.now();
     setBubbleStreamText('');
     setBubbleStreamThinking('');
     setBubbleStreamTools([]);
@@ -3319,7 +3322,7 @@ export const CodeIdeView: React.FC = () => {
                             : 'action-emerald-aura bg-[#0b1915]'
                         }`}
                       >
-                        <div className="flex items-center gap-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
                           <OmniMechMascot
                             state={bubbleStreamThinking && !bubbleStreamText ? 'thinking' : 'working'}
                             size={24}
@@ -3334,6 +3337,12 @@ export const CodeIdeView: React.FC = () => {
                           >
                             {bubbleStreamStatus || 'Thinking...'}
                           </span>
+                          <LiveTurnClock
+                            compact
+                            startedAt={bubbleStartedAtRef.current}
+                            activity={`${bubbleStreamStatus}|${bubbleStreamText.length}|${bubbleStreamThinking.length}|${bubbleStreamTools.length}`}
+                            toolRunning={bubbleStreamTools.some((t) => t.status === 'running')}
+                          />
                         </div>
                         {bubbleStreamThinking && (
                           <div className="rounded-lg bg-black/40 border border-orange-500/25 p-2 text-[10px] font-mono text-orange-100/85 whitespace-pre-wrap max-h-28 overflow-y-auto">

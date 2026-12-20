@@ -1,3 +1,4 @@
+import { describeToolStatus } from '../shared/liveStatus';
 import fs from 'node:fs';
 import { canonicalToolName } from '../shared/defaults';
 import { looksLikeQuestion } from './questionDetect';
@@ -107,6 +108,16 @@ export class RabbitManager {
    * the UI one replaced the other's splitTip() with page code and the tests could no longer import it.
    */
   private fileOwners = new Map<string, string>();
+  /** What each working Ottobot is doing right now, in plain words ("Writing tip.js"). */
+  private activity = new Map<string, string>();
+
+  /** "TipCoder: writing tip.js · Clover: thinking", for the lead's status while it waits. */
+  activitySummary(): string {
+    return this.mine()
+      .filter((r) => r.status === 'working')
+      .map((r) => `${r.name}: ${(this.activity.get(r.id) || 'thinking').replace(/^\w/, (c) => c.toLowerCase())}`)
+      .join(' · ');
+  }
   private pendingLeadMedia: ChatImageAttachment[] = [];
 
   constructor(
@@ -759,6 +770,7 @@ export class RabbitManager {
           type: 'status',
           status: step === 0 ? `${rabbit.name} working (${model})...` : `${rabbit.name} step ${step + 1}/${maxSteps}...`,
         });
+        this.activity.set(rabbit.id, 'thinking');
 
         let res: {
           content: string;
@@ -906,6 +918,7 @@ export class RabbitManager {
           };
           toolRecords.push(rec);
           this.onStreamEvent({ rabbitId: rabbit.id, type: 'tool', record: { ...rec } });
+          this.activity.set(rabbit.id, describeToolStatus(call.name, call.arguments));
 
           const ownerClash = this.siblingOwnsFile(rabbit, toolConfig.workspacePath, call.name, call.arguments);
           if (call.name === 'report_to_lead') {

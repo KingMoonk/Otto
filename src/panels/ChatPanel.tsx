@@ -1,3 +1,4 @@
+import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GoalBar } from '../components/GoalBar';
@@ -1925,7 +1926,7 @@ export const ChatPanel: React.FC = () => {
                 </div>
                 <div className="flex-1 min-w-0 space-y-2">
                   {/* Shimmering Live Status Line */}
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                     <Loader2
                       className={`w-3.5 h-3.5 animate-spin ${
                         isThinkingPhase ? 'text-orange-400' : 'text-emerald-400'
@@ -1941,6 +1942,11 @@ export const ChatPanel: React.FC = () => {
                     <span className="text-[10px] font-mono uppercase px-1.5 py-0.2 rounded bg-white/5 border border-white/10 text-zinc-400">
                       {strideMode}
                     </span>
+                    <LiveTurnClock
+                      startedAt={streaming.startedAt}
+                      activity={`${streaming.status}|${streaming.content.length}|${streaming.chain.length}|${streaming.toolCalls.length}|${streaming.thinking?.length ?? 0}`}
+                      toolRunning={streaming.toolCalls.some((t) => t.status === 'running')}
+                    />
                   </div>
 
                   {/* Live work chain: thinking streams into its own section, tool calls join the chain as they run */}

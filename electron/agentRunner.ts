@@ -66,6 +66,7 @@ import {
 } from './toolCallRepair';
 import { ageOldToolResultsInMessages, foldOldToolCallArgs, HorizonLedger } from './horizonLedger';
 import { buildAstPrefetchBlock } from './astPrefetch';
+import { describeToolStatus, shortModelName } from '../shared/liveStatus';
 import { changedSince, checkWebPages, isCodeFile, isTestCommand, isTestFile } from './finishChecks';
 import { compressToolOutput } from './toolOutputCompressor';
 import { CODE_CAPTURE_GUIDE, captureCodeBlocks, isCreateIntent } from './codeCapture';
@@ -1471,8 +1472,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       callbacks.onStatus(
         step === 0
-          ? `Thinking (${stepModel})...`
-          : `Step ${step + 1}/${maxSteps} (${stepModel})...`
+          ? `Thinking (${shortModelName(stepModel)})...`
+          : `Thinking: step ${step + 1} of ${maxSteps} (${shortModelName(stepModel)})...`
       );
 
       // Per-step AbortController so the live Code-In-Chat Interceptor can abort a raw code dump EARLY!
@@ -2247,14 +2248,24 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           rec.result = `Tool "${call.name}" is unavailable in current mode (${copilotMode || 'chat'}).`;
           callbacks.onToolUpdate({ ...rec });
         } else {
-          callbacks.onStatus(`Running ${call.name}...`);
+          callbacks.onStatus(`${describeToolStatus(call.name, callArgs)}...`);
           const pre =
             hooksOn && this.hooks!.has('PreToolUse', config.workspacePath, trustedHooks)
               ? await this.hooks!.run('PreToolUse', { tool: call.name, args: callArgs }, config.workspacePath, trustedHooks, controller.signal)
               : {};
+          // Waiting on Ottobots can take minutes: keep the status saying what each one is doing.
+          const botTicker =
+            call.name === 'wait_for_ottobots' && this.rabbitManager
+              ? setInterval(() => {
+                  const now = this.rabbitManager?.activitySummary();
+                  if (now) callbacks.onStatus(`Waiting for Ottobots: ${now}`);
+                }, 1500)
+              : null;
           const execRes = pre.block
             ? { status: 'error' as const, result: `Blocked by a PreToolUse hook: ${pre.block}`, durationMs: 0 }
-            : await this.tools.executeTool(config, def, callArgs, false, controller.signal);
+            : await this.tools.executeTool(config, def, callArgs, false, controller.signal).finally(() => {
+                if (botTicker) clearInterval(botTicker);
+              });
           if (
             execRes.status === 'completed' &&
             FILE_MUTATING_TOOLS.has(call.name) &&
