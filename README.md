@@ -73,8 +73,8 @@ npm start
 ### First-Time Setup (Fresh Clone)
 
 ```powershell
-git clone https://github.com/KingMoonk/SimpleAgent.git
-cd SimpleAgent
+git clone https://github.com/KingMoonk/Otto.git
+cd Otto
 npm install
 
 # If npm 12+ skips postinstall hooks, install native binaries once:
