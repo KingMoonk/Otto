@@ -2167,7 +2167,9 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           ollamaMessages.push({
             role: 'tool',
             tool_name: call.name,
-            content: toolSigResults.has(sig)
+            content: FILE_MUTATING_TOOLS.has(call.name)
+              ? `[HARNESS ANTI-LOOP GUARD]: You already made exactly this ${call.name} call, so the file already holds this content and writing it again changes nothing. If something still fails, the cause is somewhere else: read the latest error output again line by line (the failing assertion and the values it compared) and change something different.`
+              : toolSigResults.has(sig)
               ? `[HARNESS ANTI-LOOP GUARD]: You already ran ${call.name} with identical arguments and it worked; it returned: "${toolSigResults.get(sig)}". That step is done, so do not repeat it or say you are about to do it. Go on to the next step of the user's request.`
               : `[HARNESS ANTI-LOOP GUARD]: You already ran ${call.name} with identical arguments. Do NOT repeat it. Synthesize your answer from the data already gathered or inspect a different symbol/file.`,
           });
@@ -2205,7 +2207,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             mutationEpoch += 1;
             codeEpoch += 1;
           }
-          rec.status = execRes.status;
+          // "Edit failed: target snippet not found" comes back as a completed call; show it as failed.
+          rec.status = execRes.status === 'completed' && execRes.result.startsWith('Edit failed:') ? 'error' : execRes.status;
           rec.result = execRes.result;
           if (execRes.status === 'completed') toolSigResults.set(sig, execRes.result.replace(/\s+/g, ' ').slice(0, 240));
           // run_shell hands GUI launches to start_process: track them as launches.
@@ -2582,8 +2585,17 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       // Coordinating Ottobots costs steps too (create a board, spawn two, add both, post, read): the same
       // extension while the lead is still spawning, messaging or using boards.
       const orchestrating = calls.some((c) => AGENT_COORDINATION_TOOLS.has(c.name));
-      if (step >= maxSteps - 2 && (verifyBonusGiven || orchestrating) && progressExtensions < 3 && !loopTriggered) {
-        const progressed = calls.some((c) => FILE_MUTATING_TOOLS.has(c.name) || c.name === 'start_process' || c.name === 'interact_process' || AGENT_COORDINATION_TOOLS.has(c.name));
+      // A build request still installing, testing and fixing counts too: one Flask build ran out at
+      // step 10 between "pip install flask" and the test rerun, before it ever started the server.
+      if (step >= maxSteps - 2 && (verifyBonusGiven || orchestrating || createIntent) && progressExtensions < 3 && !loopTriggered) {
+        const progressed = calls.some(
+          (c) =>
+            FILE_MUTATING_TOOLS.has(c.name) ||
+            c.name === 'start_process' ||
+            c.name === 'interact_process' ||
+            (createIntent && c.name === 'run_shell') ||
+            AGENT_COORDINATION_TOOLS.has(c.name)
+        );
         if (progressed && maxSteps < budgetCap) {
           progressExtensions += 1;
           grantSteps(6);
