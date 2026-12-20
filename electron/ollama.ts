@@ -386,12 +386,13 @@ export class OllamaClient {
     // event, NOT a throw. Without a listener that event crashes the Electron main process.
     let spawnError: string | null = null;
     try {
-      const child = spawn('ollama', ['serve'], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        env: { ...this.resolveModelsDirEnv(), ...this.serverTuningEnv },
-      });
+      const env = { ...this.resolveModelsDirEnv(), ...this.serverTuningEnv };
+      // On Windows a detached `ollama serve` has no console at all, so every helper it starts on a
+      // model load (llama-server, --list-devices, gpu-discover) opens its own console window: bursts
+      // of three terminals flashing and stealing focus. Not detached, with windowsHide, it gets a
+      // console with no window that its helpers share. It then stops when Otto exits.
+      const isWin = process.platform === 'win32';
+      const child = spawn('ollama', ['serve'], { detached: !isWin, stdio: 'ignore', windowsHide: true, env });
       child.on('error', (err) => {
         spawnError = err instanceof Error ? err.message : String(err);
         this.logger?.error('ollama', 'Failed to spawn ollama serve', spawnError);
