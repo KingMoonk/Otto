@@ -138,14 +138,28 @@ function startWorkspaceWatcher(workspacePath: string): void {
         // ignore unreadable
       }
     });
+    // Files and folders appearing or disappearing (the agent's tools, its shell commands, the
+    // user's own tools): tell the file explorer, batched so a scaffold of 50 files is one refresh.
+    let treeTimer: NodeJS.Timeout | null = null;
+    const treeChanged = () => {
+      if (treeTimer) return;
+      treeTimer = setTimeout(() => {
+        treeTimer = null;
+        broadcast('fs:treeChanged', { workspacePath });
+      }, 400);
+    };
     workspaceWatcher.on('add', (filePath) => {
       const stats = codeIndex.updateSingleFile(filePath);
       if (stats) broadcast('sync:repoStats', stats);
+      treeChanged();
     });
     workspaceWatcher.on('unlink', (filePath) => {
       const stats = codeIndex.removeSingleFile(filePath);
       if (stats) broadcast('sync:repoStats', stats);
+      treeChanged();
     });
+    workspaceWatcher.on('addDir', treeChanged);
+    workspaceWatcher.on('unlinkDir', treeChanged);
     logger.info('watcher', `Live chokidar watcher active on ${workspacePath}`);
   } catch (err) {
     logger.warn('watcher', 'Failed to start workspace watcher', err);

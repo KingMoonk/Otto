@@ -821,6 +821,13 @@ export const CodeIdeView: React.FC = () => {
     void loadWorkspaceData();
   }, [loadWorkspaceData, config?.workspacePath]);
 
+  // New, deleted or renamed files on disk (Otto's tools, its commands, other programs) show up in
+  // the explorer straight away instead of after a manual refresh.
+  useEffect(() => {
+    if (isCollabGuest) return;
+    return api.onFileTreeChanged(() => void loadWorkspaceData());
+  }, [api, loadWorkspaceData, isCollabGuest]);
+
   // Restore persisted per-workspace IDE state (open tabs, active file, mode, Shift+Space transcript!)
   useEffect(() => {
     const ws = config?.workspacePath || '';

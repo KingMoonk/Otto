@@ -553,6 +553,7 @@ const api = {
     subscribe('sync:checkpoints', cb),
   onDiagnosticsUpdated: (cb: (list: CodeDiagnostic[]) => void) =>
     subscribe('sync:diagnostics', cb),
+  onFileTreeChanged: (cb: (ev: { workspacePath: string }) => void) => subscribe('fs:treeChanged', cb),
   onLiveFileEdit: (cb: (ev: LiveFileEditEvent) => void) => subscribe('fs:liveEdit', cb),
   onApprovalRequest: (cb: (req: PendingApproval) => void) =>
     subscribe('agent:approvalRequest', cb),
