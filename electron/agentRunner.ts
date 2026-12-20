@@ -66,6 +66,7 @@ import {
 } from './toolCallRepair';
 import { ageOldToolResultsInMessages, foldOldToolCallArgs, HorizonLedger } from './horizonLedger';
 import { buildAstPrefetchBlock } from './astPrefetch';
+import { changedSince, checkWebPages, isCodeFile, isTestCommand, isTestFile } from './finishChecks';
 import { compressToolOutput } from './toolOutputCompressor';
 import { CODE_CAPTURE_GUIDE, captureCodeBlocks, isCreateIntent } from './codeCapture';
 import { chainAddThinking, chainAddTool, chainCloseThinking, type AgentChainStep, parseTaskItems, type AgentTask } from '../shared/agentChain';
@@ -1382,6 +1383,12 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     /** Successful file edits this turn (mutationEpoch also counts context folds). */
     let codeEpoch = 0;
     let retestNudged = false;
+    // Self-checks before finishing: web pages Otto (or its Ottobots) changed, and tests not rerun.
+    const turnStartedAt = Date.now() - 1000;
+    let pageCheckNudges = 0;
+    let testRunNudged = false;
+    /** When a test command last ran this turn (0: never). */
+    let lastTestRunAt = 0;
     /** Ollama's real prompt size over our estimate, from the last step (1 until known). */
     let promptScale = 1;
     // True when the last executed step ended with tool results the model never got to see
@@ -1990,6 +1997,46 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         continue;
       }
 
+      if (calls.length === 0 && ollamaTools.length > 0 && (pageCheckNudges < 2 || !testRunNudged) && step < budgetCap - 2 && config.workspacePath) {
+        const changed = changedSince(config.workspacePath, turnStartedAt);
+        const pageIssues = pageCheckNudges < 2 ? checkWebPages(config.workspacePath, changed) : [];
+        if (pageIssues.length > 0) {
+          pageCheckNudges += 1;
+          grantSteps(4);
+          this.logger?.warn('agent', `${stepModel} tried to finish with web page problems — nudging (${pageCheckNudges}/2): ${pageIssues[0]}`);
+          callbacks.onStatus(`Otto's page check found ${pageIssues.length} problem(s) — asking Otto to fix them...`);
+          ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
+          ollamaMessages.push({
+            role: 'user',
+            content: `[HARNESS] Before you finish: Otto checked the web pages in this folder and found problems that stop them from working in a browser:\n${pageIssues.map((i) => `- ${i}`).join('\n')}\nFix them now, then finish. Do not report the page as working until they are fixed.`,
+          });
+          continue;
+        }
+        const tests = changed.filter(isTestFile);
+        const lastCodeChange = Math.max(
+          0,
+          ...changed.filter((f) => isCodeFile(f)).map((f) => {
+            try {
+              return fs.statSync(path.join(config.workspacePath, f)).mtimeMs;
+            } catch {
+              return 0;
+            }
+          })
+        );
+        if (!testRunNudged && tests.length > 0 && lastCodeChange > lastTestRunAt) {
+          testRunNudged = true;
+          grantSteps(3);
+          this.logger?.warn('agent', `${stepModel} tried to finish without running the tests after the last change — nudging`);
+          callbacks.onStatus('The tests have not run since the last change — asking Otto to run them...');
+          ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
+          ollamaMessages.push({
+            role: 'user',
+            content: `[HARNESS] Before you finish: the code changed after the tests last ran${lastTestRunAt ? '' : ' (they never ran this turn)'}. Run them now (${tests.slice(0, 3).join(', ')}) and fix any failure, then report the real result.`,
+          });
+          continue;
+        }
+      }
+
       if (calls.length === 0 && failureSeen && failureEpoch === codeEpoch && !failureNudged && step < budgetCap - 2) {
         failureNudged = true;
         grantSteps(5);
@@ -2233,6 +2280,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             epochAtLaunch = codeEpoch;
           }
           if (call.name === 'interact_process' || (call.name === 'check_process' && callArgs.screenshot === true)) justTested = true;
+          if (call.name === 'run_tests' || (call.name === 'run_shell' && isTestCommand(String(callArgs.command || '')))) lastTestRunAt = Date.now();
           const pageErr = /The page's JavaScript failed: ([^\n]*?)\. Code after/.exec(execRes.result);
           if (pageErr && (launchName === 'start_process' || call.name === 'check_process' || call.name === 'interact_process')) {
             failureSeen = `The page's JavaScript failed: ${pageErr[1]}`;
@@ -2685,6 +2733,16 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     if (sawProgram && featureChecks.length > 0 && !staleFinal && !controller.signal.aborted) {
       const note = untestedNote(untestedFeatures(featureChecks, sentKinds));
       if (note) {
+        finalContent += note;
+        callbacks.onToken(note);
+      }
+    }
+
+    // Say plainly if the page check still fails, whatever the model claimed.
+    if (pageCheckNudges > 0 && config.workspacePath && !controller.signal.aborted) {
+      const left = checkWebPages(config.workspacePath, changedSince(config.workspacePath, turnStartedAt));
+      if (left.length > 0) {
+        const note = `\n\n_Otto's page check still finds a problem, so the page may not work in a browser: ${left[0]}_`;
         finalContent += note;
         callbacks.onToken(note);
       }
