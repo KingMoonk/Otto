@@ -336,8 +336,12 @@ for line in sys.stdin:
     voiceCfg: VoiceConfig
   ): Promise<{ text: string; engine: string; latencyMs: number }> {
     const start = Date.now();
+    const wavBytes = Buffer.from(wavBase64 || '', 'base64');
+    // Under ~0.25 s of 16-bit mono 16 kHz audio (a click, a stray key press): nothing to recognise.
+    // Spawning a recogniser for it used to surface "speech recognition failed" with no voice use.
+    if (wavBytes.length < 44 + 8000) return { text: '', engine: 'none', latencyMs: 0 };
     const wavPath = path.join(this.tempDir, `utt-${Date.now()}.wav`);
-    fs.writeFileSync(wavPath, Buffer.from(wavBase64, 'base64'));
+    fs.writeFileSync(wavPath, wavBytes);
 
     try {
       // Try warm Faster-Whisper worker first if selected or auto
@@ -412,11 +416,19 @@ try {
           execFile(
             'powershell.exe',
             ['-NoProfile', '-NonInteractive', '-Command', ps],
-            { timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+            // A cold PowerShell loading System.Speech while Ollama loads a model can take well over 15 s.
+            { timeout: 40000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
             (err, stdout, stderr) => {
               if (err) {
+                const timedOut = (err as NodeJS.ErrnoException & { killed?: boolean }).killed;
                 const detail = String(stderr || '').trim().split(/\r?\n/)[0];
-                reject(new Error(`Windows speech recognition failed${detail ? `: ${detail.slice(0, 300)}` : ''}`));
+                reject(
+                  new Error(
+                    timedOut
+                      ? 'Windows speech recognition took too long (the PC may be busy loading a model). Try again, or install Whisper in Settings > Voice for faster local speech-to-text.'
+                      : `Windows speech recognition failed${detail ? `: ${detail.slice(0, 300)}` : ''}`
+                  )
+                );
               } else resolve(stdout.trim());
             }
           );

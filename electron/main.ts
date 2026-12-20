@@ -1944,9 +1944,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('voice:installNeuralTts', (_ev, backend: 'kokoro' | 'piper' | 'edge-tts') =>
     voiceEngine.installNeuralTts(backend, (log) => broadcast('voice:installLog', log))
   );
-  ipcMain.handle('voice:transcribe', (_ev, wavBase64: string) =>
-    voiceEngine.transcribeWav(wavBase64, store.getConfig().voice)
-  );
+  ipcMain.handle('voice:transcribe', async (_ev, wavBase64: string) => {
+    try {
+      return await voiceEngine.transcribeWav(wavBase64, store.getConfig().voice);
+    } catch (err) {
+      // Returned, not thrown: a thrown error is printed by Electron as a handler failure on every try.
+      const error = err instanceof Error ? err.message : String(err);
+      logger.warn('voice', 'transcription failed', error);
+      return { text: '', engine: 'none', latencyMs: 0, error };
+    }
+  });
   ipcMain.handle('voice:speak', (_ev, text: string, voiceName?: string, rate?: number) => {
     const v = store.getConfig().voice;
     return voiceEngine.speakWithEngine(text, {

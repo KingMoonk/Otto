@@ -258,10 +258,17 @@ const api = {
     backend: 'kokoro' | 'piper' | 'edge-tts'
   ): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('voice:installNeuralTts', backend),
-  voiceTranscribe: (
-    wavBase64: string
-  ): Promise<{ text: string; engine: string; latencyMs: number }> =>
-    ipcRenderer.invoke('voice:transcribe', wavBase64),
+  /** Rejects with the engine's message when speech-to-text fails (the main process returns it as a value). */
+  voiceTranscribe: async (wavBase64: string): Promise<{ text: string; engine: string; latencyMs: number }> => {
+    const res = (await ipcRenderer.invoke('voice:transcribe', wavBase64)) as {
+      text: string;
+      engine: string;
+      latencyMs: number;
+      error?: string;
+    };
+    if (res.error) throw new Error(res.error);
+    return res;
+  },
   voiceSpeak: (text: string, voiceName?: string, rate?: number): Promise<void> =>
     ipcRenderer.invoke('voice:speak', text, voiceName, rate),
   voiceStopSpeaking: (): Promise<void> => ipcRenderer.invoke('voice:stopSpeaking'),
