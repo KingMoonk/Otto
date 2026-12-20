@@ -799,6 +799,20 @@
 .group:focus-within .composer-ghost-caret {
   display: none;
 }
+/* Shown only while the empty box is focused, so the idle composer stays clean. */
+.composer-slash-hint {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  font-size: 10px;
+  color: rgb(113 113 122 / 0.7);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease 0.6s;
+}
+.group:focus-within .composer-slash-hint {
+  opacity: 1;
+}
 @keyframes composer-ghost-caret {
   0%, 45% { opacity: 1; }
   55%, 92% { opacity: 0.12; }
