@@ -1,0 +1,21 @@
+name: Model Catalog Check
+
+on:
+  schedule:
+    # Weekly on Sundays at 07:00 UTC
+    - cron: '0 7 * * 0'
+  workflow_dispatch:
+
+jobs:
+  verify-catalog:
+    name: Verify Curated Ollama & HF Model Tags
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check all curated model tags against live registries
+        run: npm run check:models

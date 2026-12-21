@@ -2078,9 +2078,9 @@ export const CURATED_MODELS: CuratedModel[] = [
     caveat: '2025 model; no tool calling; best for one-shot algorithm questions.',
   },
   {
-    id: 'hf.co/legionarius/watt-tool-8B-GGUF:Q4_K_M',
+    id: 'hf.co/mradermacher/watt-tool-8B-GGUF:Q4_K_M',
     name: 'Watt Tool 8B',
-    tag: 'hf.co/legionarius/watt-tool-8B-GGUF:Q4_K_M',
+    tag: 'hf.co/mradermacher/watt-tool-8B-GGUF:Q4_K_M',
     family: 'Llama 3.1 (community)',
     sizeGB: 4.9,
     vramGB: 5.9,
