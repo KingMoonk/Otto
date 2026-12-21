@@ -1911,33 +1911,16 @@ export const CodeIdeView: React.FC = () => {
   };
 
   const handlePickProject = async () => {
-    const chosen = await pickWorkspaceForActiveSession();
-    if (chosen) {
-      dirtyBufferCache.clear();
-      lastDirtyCacheWorkspace = '';
-      publishCodeIdeUnsaved();
-      setOpenTabs([]);
-      setActiveFilePath('');
-      await loadWorkspaceData();
-    }
+    await pickWorkspaceForActiveSession();
   };
 
   const handleSwitchRecentProject = async (folder: string) => {
-    let switched = false;
     try {
-      switched = await setSessionWorkspace(folder, 'folder');
+      await setSessionWorkspace(folder, 'folder');
     } catch (err) {
       const msg = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err);
       setSaveError(`Could not open ${folder}: ${msg || 'folder no longer exists'}`);
-      return;
     }
-    if (!switched) return;
-    dirtyBufferCache.clear();
-    lastDirtyCacheWorkspace = '';
-    publishCodeIdeUnsaved();
-    setOpenTabs([]);
-    setActiveFilePath('');
-    await loadWorkspaceData();
   };
 
   /**
@@ -2257,7 +2240,9 @@ export const CodeIdeView: React.FC = () => {
       } else {
         persistDetachedReply(reply, nextHistory, reply.unconsumedSteers);
       }
-      if (!reply.error) {
+      if (reply.error) {
+        lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
+      } else {
         lastBubblePromptRef.current = null;
       }
       // Late steers that arrived after the final step go out as the next Code turn (matching ChatPanel).

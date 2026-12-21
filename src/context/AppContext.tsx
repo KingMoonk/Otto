@@ -53,7 +53,7 @@ import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shar
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
-import { confirmDiscardUnsavedChanges } from '../lib/unsavedRegistry';
+import { confirmDiscardUnsavedChanges, discardAllUnsavedChanges } from '../lib/unsavedRegistry';
 import { pulseAura } from '../lib/auraPulse';
 import { CODE_BUBBLE_SESSION, goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
 import {
@@ -1549,6 +1549,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetWs = (target?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
       if (target?.workspacePath && targetWs !== curWs) {
         if (!confirmDiscardUnsavedChanges('switch to that chat session’s workspace')) return;
+        discardAllUnsavedChanges();
       }
       activeSessionRef.current = id;
       setActiveSessionIdState(id);
@@ -1567,6 +1568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
       await api.switchWorkspace(folderPath);
+      if (nextWs && nextWs !== curWs) discardAllUnsavedChanges();
       const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
       if (curId) {
         const updated = sessionsRef.current.map((s) =>
@@ -1597,6 +1599,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cur = sessionsRef.current.find((s) => s.id === curId);
     const prevScratch = cur?.workspaceKind === 'scratch' ? cur.workspacePath : undefined;
     const created = await api.createChatWorktree(cur?.title);
+    discardAllUnsavedChanges();
     if (prevScratch && prevScratch !== created.path) {
       void api.pruneScratchWorktree(prevScratch).catch(() => {});
     }
@@ -1622,8 +1625,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const pickWorkspaceForActiveSession = useCallback(async (): Promise<string | null> => {
     if (!confirmDiscardUnsavedChanges('switch workspaces')) return null;
+    const curWs = (configRef.current?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
     const chosen = await api.pickWorkspaceFolder();
     if (!chosen) return null;
+    if (chosen.replace(/\\/g, '/').toLowerCase() !== curWs) {
+      discardAllUnsavedChanges();
+    }
     const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
     if (curId) {
       const updated = sessionsRef.current.map((s) =>
@@ -1655,6 +1662,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const cur = sessionsRef.current.find((s) => s.id === curId);
       const res = await api.createGitWorktree(repoPath, cur?.title);
       if (!res.ok || !res.path) return { ok: false, error: res.error || 'Could not create Git worktree' };
+      discardAllUnsavedChanges();
       if (curId) {
         const updated = sessionsRef.current.map((s) =>
           s.id === curId
@@ -1689,6 +1697,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const res = await api.mergeGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
     if (res.ok && curId) {
+      discardAllUnsavedChanges();
       const removedNorm = cur.workspacePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
       const updated = sessionsRef.current.map((s) => {
         const sNorm = (s.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -1723,6 +1732,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const res = await api.discardGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
     if (res.ok && curId) {
+      discardAllUnsavedChanges();
       const removedNorm = cur.workspacePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
       const updated = sessionsRef.current.map((s) => {
         const sNorm = (s.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -1755,6 +1765,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const scratchPath = cur?.workspacePath || configRef.current?.workspacePath || '';
     const res = await api.promoteScratchWorktree(scratchPath);
     if (res.ok && res.destination && curId) {
+      discardAllUnsavedChanges();
       const updated = sessionsRef.current.map((s) =>
         s.id === curId
           ? {
@@ -1792,8 +1803,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? true
           : Boolean(targetWsGuess && targetWsGuess.replace(/\\/g, '/').toLowerCase() !== curWsNorm);
       if (willSwitchWorkspace && !confirmDiscardUnsavedChanges('start a new chat in a different workspace')) {
-        return activeSessionRef.current || sessionsRef.current[0]?.id || '';
+        return '';
       }
+      if (willSwitchWorkspace) discardAllUnsavedChanges();
       const brief = opts?.brief?.trim() || undefined;
       const siblings = parent ? sessionsRef.current.filter((s) => s.parentId === parent.id).length : 0;
 
@@ -1992,6 +2004,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (willSwitch && !confirmDiscardUnsavedChanges('delete this session and switch workspaces')) {
           return;
         }
+        if (willSwitch) discardAllUnsavedChanges();
       }
       if (streamingRef.current.active && streamingRef.current.sessionId === id) {
         void api.agentAbort().catch(() => {});

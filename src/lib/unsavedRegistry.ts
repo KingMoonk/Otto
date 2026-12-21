@@ -9,6 +9,8 @@ export interface UnsavedSource {
   names: string[];
   /** Saves every unsaved file of this source; resolves false if any write failed. */
   save: () => Promise<boolean>;
+  /** Discards in-memory unsaved edits for this source after the user confirms a workspace switch. */
+  discard?: () => void;
 }
 
 const sources = new Map<string, UnsavedSource>();
@@ -72,6 +74,7 @@ export function getUnsavedNamesForTest(): string[] {
 /**
  * Prompts the user before discarding unsaved edits when switching workspaces outside CodeIdeView
  * (e.g. Command Palette, Settings, or switching sessions). Returns true if clean or confirmed.
+ * Call `discardAllUnsavedChanges()` once the switch is committed so cancelled dialogs never wipe buffers.
  */
 export function confirmDiscardUnsavedChanges(actionLabel = 'switch workspaces'): boolean {
   const names = getUnsavedNamesForTest();
@@ -81,4 +84,18 @@ export function confirmDiscardUnsavedChanges(actionLabel = 'switch workspaces'):
   return window.confirm(
     `You have ${names.length} unsaved file${names.length === 1 ? '' : 's'} (${preview}). Discard unsaved changes and ${actionLabel}?`
   );
+}
+
+/** Clears all registered unsaved buffers after the user confirmed discarding them on a workspace switch. */
+export function discardAllUnsavedChanges(): void {
+  const list = Array.from(sources.values());
+  sources.clear();
+  for (const s of list) {
+    try {
+      s.discard?.();
+    } catch {
+      // ignore
+    }
+  }
+  report();
 }
