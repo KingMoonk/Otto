@@ -18,7 +18,15 @@ async function openExternalSafe(target: string): Promise<void> {
   }
   const plat = os.platform();
   if (plat === 'win32') {
-    const child = spawn('cmd.exe', ['/d', '/c', 'start', '', target], { detached: true, stdio: 'ignore', windowsHide: true });
+    // Reject CR/LF/NUL and use PowerShell single-quoted Start-Process so URLs containing `&` or `|`
+    // are never truncated or interpreted as cmd.exe command separators.
+    if (/[\r\n\0]/.test(target)) return;
+    const safe = target.replace(/'/g, "''");
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', `Start-Process -FilePath '${safe}'`],
+      { detached: true, stdio: 'ignore', windowsHide: true }
+    );
     child.unref();
   } else if (plat === 'darwin') {
     const child = spawn('open', [target], { detached: true, stdio: 'ignore' });

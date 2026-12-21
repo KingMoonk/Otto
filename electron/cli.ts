@@ -309,14 +309,20 @@ export async function main(argv: string[]): Promise<number> {
   const cloudClient = new CloudFallbackClient();
 
   // Input routing: a pending approval/question takes the next line, a busy turn takes steers.
-  const lineWaiters: ((line: string) => void)[] = [];
+  const lineWaiters: ((line: string | null) => void)[] = [];
   let busy = false;
   let rl: readline.Interface | null = null;
   const ask = (question: string) =>
-    new Promise<string>((resolve) => {
+    new Promise<string | null>((resolve) => {
       process.stdout.write(question);
       lineWaiters.push(resolve);
     });
+  const cancelWaiters = () => {
+    while (lineWaiters.length > 0) {
+      const waiter = lineWaiters.shift();
+      waiter?.(null);
+    }
+  };
 
   let toolEngine!: ToolEngine;
   const onApproval = async (req: PendingApproval) => {
@@ -326,11 +332,11 @@ export async function main(argv: string[]): Promise<number> {
       return toolEngine.resolveApproval(req.id, { approved: false });
     }
     const risk = req.riskLevel === 'high' ? red('high risk') : req.riskLevel === 'medium' ? yellow('medium risk') : 'low risk';
-    const ans = (
-      await ask(`\n${yellow('?')} Allow ${bold(req.toolName)} ${dim(argsSummary(req.args))} (${risk}${req.reason ? `: ${req.reason}` : ''})\n  ${bold('y')} yes · ${bold('a')} always this session · ${bold('n')} no > `)
-    )
-      .trim()
-      .toLowerCase();
+    const rawAns = await ask(`\n${yellow('?')} Allow ${bold(req.toolName)} ${dim(argsSummary(req.args))} (${risk}${req.reason ? `: ${req.reason}` : ''})\n  ${bold('y')} yes · ${bold('a')} always this session · ${bold('n')} no > `);
+    if (rawAns === null) {
+      return toolEngine.resolveApproval(req.id, { approved: false });
+    }
+    const ans = rawAns.trim().toLowerCase();
     toolEngine.resolveApproval(req.id, { approved: ans === 'y' || ans === 'yes' || ans === 'a', allowForSession: ans === 'a' });
   };
 
@@ -389,9 +395,12 @@ export async function main(argv: string[]): Promise<number> {
       process.stdout.write(`\n${magenta('?')} ${bold(q.title)}${q.context ? `\n  ${dim(q.context)}` : ''}\n`);
       const answers: Record<string, string[]> = {};
       for (const item of q.questions) {
+        if (turnAborted) return toolEngine.resolveQuestion(q.id, { cancelled: true, answers: {} });
         process.stdout.write(`  ${item.question}\n`);
         item.options.forEach((o, i) => process.stdout.write(`    ${bold(String(i + 1))}. ${o.label}${o.description ? dim(` — ${o.description}`) : ''}\n`));
-        const raw = (await ask(`  ${dim(item.multiSelect ? 'numbers (comma-separated) or your own answer' : 'number or your own answer')} > `)).trim();
+        const rawLine = await ask(`  ${dim(item.multiSelect ? 'numbers (comma-separated) or your own answer' : 'number or your own answer')} > `);
+        if (rawLine === null || turnAborted) return toolEngine.resolveQuestion(q.id, { cancelled: true, answers: {} });
+        const raw = rawLine.trim();
         const nums = raw.split(/[\s,]+/).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= item.options.length);
         answers[item.id] = nums.length && /^[\d\s,]+$/.test(raw) ? nums.map((n) => item.options[n - 1].label) : raw ? [raw] : [];
       }
@@ -614,6 +623,7 @@ export async function main(argv: string[]): Promise<number> {
       persist();
       return null;
     } finally {
+      cancelWaiters();
       busy = false;
     }
   };
@@ -641,6 +651,7 @@ export async function main(argv: string[]): Promise<number> {
       goal = { ...goal, status: 'stopped', note: 'stopped by you' };
       if (busy) {
         turnAborted = true;
+        cancelWaiters();
         agentRunner.abort();
       }
       return 'Goal stopped. /goal resume picks it up again.';
@@ -837,6 +848,7 @@ export async function main(argv: string[]): Promise<number> {
   rl.on('SIGINT', () => {
     if (busy) {
       turnAborted = true;
+      cancelWaiters();
       if (goal && goal.status === 'active') {
         goal = { ...goal, status: 'stopped', note: 'stopped by you' };
       }
