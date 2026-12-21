@@ -1,3 +1,4 @@
+import { policyFor } from './commandLock';
 import { resolveSampling } from '../shared/modelProfiles';
 import { resolveOllamaKeepAlive } from './modelMemoryManager';
 import { compactToolSchemasForSmallModel, computeStepTelemetry, isSmallLocalModel } from './smallModelTuning';
@@ -2148,7 +2149,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
               callbacks.onStatus('Verifying edit with compiler diagnostics...');
               const editedAbs = callArgs.path;
               turnFilesEdited.add(editedAbs);
-              const diags = await this.diagnostics.runWorkspaceCheck(config.workspacePath, editedAbs);
+              const diags = await this.diagnostics.runWorkspaceCheck(config.workspacePath, editedAbs, policyFor(config));
               const matchesAnyEdited = (d: { filePath: string; relativePath: string }) => {
                 for (const ef of turnFilesEdited) {
                   if (

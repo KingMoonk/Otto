@@ -1218,6 +1218,8 @@ export interface SafetyConfig {
   allowInlineCode?: boolean;
   /** Names of environment variables holding secrets that Otto's commands may see. All others are hidden. */
   commandSecrets?: string[];
+  /** Windows only: commands may write only to the project folder. Default off. */
+  lockCommands?: boolean;
   maxToolStepsPerTurn: number;
   /**
    * Actions the user chose "Always allow" for: tool names, or `shell:<command start>` for commands.

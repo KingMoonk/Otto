@@ -1,3 +1,4 @@
+import { gitLaunch } from './commandLock';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -216,9 +217,10 @@ export class ProjectRunner {
 
     const runGit = (args: string[]): Promise<string | null> =>
       new Promise((resolve) => {
+        const git = gitLaunch(args, workspacePath);
         execFile(
-          'git',
-          args,
+          git.exe,
+          git.args,
           { cwd: workspacePath, timeout: 4000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
           (err, stdout) => {
             if (err) resolve(null);
@@ -285,9 +287,10 @@ export class ProjectRunner {
       const args = ['diff'];
       if (staged) args.push('--staged');
       if (filePath) args.push('--', filePath);
+      const git = gitLaunch(args, workspacePath);
       execFile(
-        'git',
-        args,
+        git.exe,
+        git.args,
         { cwd: workspacePath, timeout: 8000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
         (err, stdout, stderr) => {
           if (err) resolve(stderr || err.message);

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ShellOutputEvent } from '../shared/types';
 import { runNativeOrphans } from './nativeHelper';
-import { withoutSecrets } from './commandEnv';
+import { launchFor, prepareCommands, type CommandPolicy } from './commandLock';
 
 interface ShellSession {
   id: string;
@@ -534,14 +534,18 @@ export class ShellManager {
    * One-shot command execution used by the agent's `run_shell` tool (also mirrored into the Shell tab).
    * Aborting `signal` kills the whole process tree and resolves at once with exit code 130.
    */
-  runOneShot(
+  async runOneShot(
     command: string,
     cwd: string,
     timeoutMs = 30000,
     signal?: AbortSignal,
-    /** Names of secrets the user lets commands see. */
-    allowedSecrets: string[] = []
+    policy: CommandPolicy = {}
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    try {
+      await prepareCommands(policy);
+    } catch (err) {
+      return { exitCode: 125, stdout: '', stderr: (err as Error).message };
+    }
     return new Promise((resolve) => {
       if (signal?.aborted) {
         resolve({ exitCode: 130, stdout: '', stderr: '[Cancelled before start]' });
@@ -552,9 +556,10 @@ export class ShellManager {
       const args = isWin ? buildPowerShellArgs(translateForPowerShell(command)) : ['-lc', command];
 
       const spawnedAt = Date.now();
-      const proc = spawn(exe, args, {
+      const launch = launchFor(exe, args, childEnv(), policy);
+      const proc = spawn(launch.exe, launch.args, {
         cwd: cwd || process.cwd(),
-        env: withoutSecrets(childEnv(), allowedSecrets),
+        env: launch.env,
         windowsHide: true,
         detached: !isWin,
       });
