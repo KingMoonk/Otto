@@ -40,15 +40,28 @@ const CODE_EXTS = new Set([
 ]);
 
 const GRAPH_STOPWORDS = new Set(
-  'the and for with that this from into your you are can how what why when where which then than them they its it is be to of in on at by an or as do does did not but all any some make please just about want need use using get set new add'.split(' ')
+  (
+    'the and for with that this from into your you are can how what why when where which then than them they its it is be to of in on at by an or as do does did not but all any some make please just about want need use using get set new add ' +
+    'page list open close web app file files folder dir directory task tasks todo work works working save saved small tiny simple create build write delete deleted remove added ticked check browser run test code text line lines show help start stop update change changes fix read look here there also only have been will would should could off out back like'
+  ).split(' ')
 );
 
 function tokenize(text: string): string[] {
-  return text
+  const raw = text
     .toLowerCase()
     .replace(/[^a-z0-9_./-]+/g, ' ')
     .split(/\s+/)
     .filter((t) => t.length >= 2);
+  const out: string[] = [];
+  for (const tok of raw) {
+    out.push(tok);
+    if (/[-_./]/.test(tok)) {
+      for (const part of tok.split(/[-_./]+/)) {
+        if (part.length >= 2) out.push(part);
+      }
+    }
+  }
+  return out;
 }
 
 /** Query words worth matching on (no stopwords, 3+ chars). */
@@ -388,35 +401,72 @@ export class GraphifyEngine {
     const qTokens = queryTokens(query);
     if (qTokens.length === 0) return { nodes: [], edges: [], contextBlock: '' };
     const ws = workspace ? workspaceKey(workspace) : '';
+    const graphWs = workspaceKey(graph.workspacePath);
+    const sameWorkspaceGraph = !ws || !graphWs || graphWs === ws;
+
+    const isNodeInWorkspace = (node: GraphNode): boolean => {
+      if (!ws) return true;
+      if (node.type === 'file' || node.type === 'symbol') {
+        // File & symbol nodes belong strictly to graph.workspacePath — never leak files from another project!
+        return sameWorkspaceGraph;
+      }
+      // Memory / concept / entity nodes must match the active workspace (or be untagged legacy memories gated below)
+      return !node.workspace || node.workspace === ws;
+    };
 
     const scored = graph.nodes
-      // Memories learned in another workspace stay there.
-      .filter((node) => !ws || !node.workspace || node.workspace === ws)
+      .filter(isNodeInWorkspace)
       .map((node) => {
         const label = node.label.toLowerCase();
-        const words = new Set(tokenize(`${node.label} ${node.path || ''} ${node.summary} ${node.tags.join(' ')}`));
+        const labelTokens = new Set(tokenize(node.label));
+        const pathTokens = new Set(tokenize(node.path || ''));
+        const tagTokens = new Set(node.tags.map((t) => t.toLowerCase()));
+        const summaryTokens = new Set(tokenize(node.summary));
         let score = 0;
         let hits = 0;
+        let strongHits = 0;
+        let exactMatch = false;
+
         for (const tok of qTokens) {
           let hit = true;
-          if (label === tok) score += 8;
-          else if (label.includes(tok) && tok.length >= 4) score += 4;
-          else if (node.path && node.path.toLowerCase().includes(tok) && tok.length >= 4) score += 3;
-          else if (node.tags.includes(tok)) score += 2.5;
-          else if (words.has(tok)) score += 1.2;
-          else hit = false;
+          if (label === tok) {
+            score += 9;
+            strongHits += 1;
+            exactMatch = true;
+          } else if (labelTokens.has(tok)) {
+            score += 4.5;
+            if (tok.length >= 5) strongHits += 1;
+          } else if (pathTokens.has(tok)) {
+            score += 3.5;
+            if (tok.length >= 5) strongHits += 1;
+          } else if (tagTokens.has(tok)) {
+            score += 2.2;
+          } else if (summaryTokens.has(tok)) {
+            score += 1.0;
+          } else {
+            hit = false;
+          }
           if (hit) hits += 1;
         }
-        // Untagged legacy memories need a clearer match, since they may come from any workspace.
+
+        // Strict relevance gate so generic single-word overlaps never pollute a new task with unrelated files:
+        // - Exact filename/symbol label match passes immediately
+        // - Otherwise require >= 2 distinct matched tokens (score >= 5.5), OR for narrow 1-2 token technical
+        //   queries, a single specific (>=6 char) label/path token match (strongHits >= 1 && score >= 4.5).
+        const specificShortQuery = qTokens.length <= 2 && strongHits >= 1 && score >= 4.5;
+        const multiTokenMatch = hits >= 2 && score >= 5.5;
+        if (!exactMatch && !multiTokenMatch && !specificShortQuery) {
+          score = 0;
+        }
+        // Untagged legacy memories need >= 2 distinct matches since they may come from any workspace.
         if (node.type === 'memory' && !node.workspace && hits < 2) score = 0;
-        if (node.type === 'memory') score *= 1.35; // boost persistent memories
-        // Weight only breaks ties between nodes that already matched.
+        if (node.type === 'memory' && score > 0) score *= 1.25;
         const rank = score > 0 ? score + Math.min(1.5, node.weight * 0.15) : 0;
         return { node, score, rank };
       });
 
     const seeds = scored
-      .filter((s) => s.score >= 2.4)
+      .filter((s) => s.score >= 4.5)
       .sort((a, b) => b.rank - a.rank)
       .slice(0, topK)
       .map((s) => s.node);
@@ -426,27 +476,31 @@ export class GraphifyEngine {
     }
 
     const selectedIds = new Set(seeds.map((s) => s.id));
+    // Only expand high-signal structural links (imports / co_edit / remembers) within the same workspace
     const relatedEdges = graph.edges.filter(
-      (e) => selectedIds.has(e.source) || selectedIds.has(e.target)
+      (e) =>
+        (e.relation === 'imports' || e.relation === 'co_edit' || e.relation === 'remembers') &&
+        (selectedIds.has(e.source) || selectedIds.has(e.target))
     );
 
     const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
     const expanded: GraphNode[] = [...seeds];
     for (const edge of relatedEdges.slice(0, topK * 2)) {
       const otherId = selectedIds.has(edge.source) ? edge.target : edge.source;
-      if (!selectedIds.has(otherId) && expanded.length < topK + 5) {
+      if (!selectedIds.has(otherId) && expanded.length < topK) {
         const other = nodeById.get(otherId);
-        if (other) {
+        if (other && isNodeInWorkspace(other)) {
           selectedIds.add(otherId);
           expanded.push(other);
         }
       }
     }
 
+    const finalEdges = relatedEdges.filter((e) => selectedIds.has(e.source) && selectedIds.has(e.target));
     return {
       nodes: expanded,
-      edges: relatedEdges.slice(0, 12),
-      contextBlock: this.formatContextBlock(expanded, relatedEdges.slice(0, 10)),
+      edges: finalEdges.slice(0, 10),
+      contextBlock: this.formatContextBlock(expanded, finalEdges.slice(0, 10)),
     };
   }
 

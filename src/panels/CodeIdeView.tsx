@@ -3718,6 +3718,7 @@ export const CodeIdeView: React.FC = () => {
             {i > 0 && (
               <div
                 role="separator"
+                aria-orientation={column ? 'horizontal' : 'vertical'}
                 onMouseDown={startSplitResize(ids[i - 1], id, column)}
                 className={`${column ? 'h-1 cursor-row-resize' : 'w-1 cursor-col-resize'} shrink-0 bg-zinc-800/70 hover:bg-indigo-500/50 transition`}
                 title="Drag to resize"

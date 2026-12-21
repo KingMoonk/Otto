@@ -65,8 +65,13 @@ import {
 } from '../lib/spiderDrones';
 import {
   extractSolidDividers,
+  isBreachPassableAt,
+  pruneOrphanedBreaches,
   resolveDividerPenetration,
+  resolveHorizontalDividerPenetration,
+  segmentCrossesHorizontalDivider,
   segmentCrossesSolidDivider,
+  type HorizontalDividerSpan,
   type SolidDividerSpan,
 } from '../lib/spiderDividers';
 
@@ -74,7 +79,6 @@ import {
   anticsBusy,
   anticsClickThrough,
   anticsKinematic,
-  anticsPassingHoles,
   disposeAntics,
   debugBlow,
   anticsOwnsSpider,
@@ -130,6 +134,7 @@ interface ActiveDividerBreach {
   expiresAt: number;
   method: ExcavationMethod;
   bgColor: string;
+  orientation?: 'vertical' | 'horizontal';
 }
 
 interface ActiveTunnel {
@@ -310,15 +315,19 @@ const SLEEP_AFTER_MS = 34_000;
 const getUniqueDividers = (walls: VerticalWall[]): SolidDividerSpan[] => extractSolidDividers(walls);
 
 /**
- * How often the live DOM geometry (Range text rects, panels, walls) is re-sampled. Sampling forces
- * style/layout reads over hundreds of nodes, so it only runs when something changed (DOM mutation,
- * scroll, resize, font change) — at most every MIN gap — plus a slow safety re-sample.
+ * Two-tier DOM geometry sampling so UI wall changes react immediately (<0.2ms) while chat
+ * scrolling & token streaming NEVER stutter from heavy Range.getClientRects() reflows:
+ * - Tier 1 (`sampleStructuralGeometry`): panels, split separators (`[role="separator"]`), outer walls.
+ * - Tier 2 (`sampleTextAndUiPlatforms`): pixel-exact text lines & buttons, paused while scrolling
+ *   (`SCROLL_QUIET_MS`) and heavily throttled during streaming (`WORLD_SAMPLE_STREAMING_GAP_MS`).
  */
-const WORLD_SAMPLE_FALLBACK_MS = 1500;
-const WORLD_SAMPLE_MIN_GAP_MS = 240;
-const WORLD_SAMPLE_STREAMING_GAP_MS = 95;
-const WORLD_SAMPLE_URGENT_GAP_MS = 100;
-const WORLD_SAMPLE_SETTLE_MS = 360;
+const WORLD_SAMPLE_FALLBACK_MS = 4000;
+const WORLD_SAMPLE_MIN_GAP_MS = 320;
+const WORLD_SAMPLE_STREAMING_GAP_MS = 750;
+const WORLD_SAMPLE_WALLS_GAP_MS = 48;
+const WORLD_SAMPLE_STREAM_BOX_GAP_MS = 240;
+const SCROLL_QUIET_MS = 240;
+const TEXT_SAMPLE_BUDGET_MS = 4;
 
 // 4x4 Bayer ordered dithering matrix for crisp green dotted desk disintegration
 const BAYER_4X4 = [
@@ -334,80 +343,119 @@ function shortestAngleDelta(fromDeg: number, toDeg: number): number {
   return d;
 }
 
+function sampleStreamingBoxOnly(): { left: number; top: number; right: number; bottom: number } | null {
+  const vh = window.innerHeight;
+  const streamEl = document.querySelector<HTMLElement>('[data-streaming-bubble="true"]');
+  if (!streamEl) return null;
+  const sr = streamEl.getBoundingClientRect();
+  if (sr.width >= 20 && sr.height >= 16 && sr.bottom > CEILING_Y && sr.top < vh) {
+    return { left: sr.left, top: sr.top, right: sr.right, bottom: sr.bottom };
+  }
+  return null;
+}
+
 /**
- * Sample live DOM geometry with PIXEL-EXACT text-line bounding rects via Range.getClientRects()!
- * Ensures Otto NEVER walks on empty whitespace past the end of short text lines — it falls naturally into blank space!
+ * Tier 1: Ultra-fast (<0.2ms) structural panel & divider wall pass.
+ * Samples explicit `[role="separator"]` split handles PLUS structural panel edges (`[data-panel-wall]`,
+ * `[data-dock-panel]`, `.cm-editor`, `aside`) so resizing, mode switches, and narrow sidebars ALWAYS
+ * produce exact solid vertical & horizontal walls with zero gaps.
  */
-function sampleWorldGeometry(): {
+function sampleStructuralGeometry(): {
   panels: RectBox[];
-  platforms: RectBox[];
+  structuralPlatforms: RectBox[];
   walls: VerticalWall[];
+  horizontalDividers: HorizontalDividerSpan[];
   streamingBox: { left: number; top: number; right: number; bottom: number } | null;
 } {
   const panels: RectBox[] = [];
-  const platforms: RectBox[] = [];
-  const rawTextRects: RectBox[] = [];
+  const structuralPlatforms: RectBox[] = [];
   const rawDividerXs: { x: number; top: number; bottom: number }[] = [];
+  const rawDividerYs: { y: number; left: number; right: number }[] = [];
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  // Detect live streaming response bubble (if Ollama is actively generating tokens)
-  let streamingBox: { left: number; top: number; right: number; bottom: number } | null = null;
-  const streamEl = document.querySelector<HTMLElement>('[data-streaming-bubble="true"]');
-  if (streamEl) {
-    const sr = streamEl.getBoundingClientRect();
-    if (sr.width >= 20 && sr.height >= 16 && sr.bottom > CEILING_Y && sr.top < vh) {
-      streamingBox = { left: sr.left, top: sr.top, right: sr.right, bottom: sr.bottom };
-    }
-  }
+  const streamingBox = sampleStreamingBoxOnly();
 
-  // 1. Structural panels & genuine visible vertical dividing walls (NO phantom walls from forms/hidden elements!)
+  // 1a. Explicit split-pane dividers (`role="separator"` in DockLayout & CodeIdeView)
+  document.querySelectorAll<HTMLElement>('[role="separator"]').forEach((el) => {
+    if (el.closest('[data-spider-ui="true"]')) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || r.bottom <= CEILING_Y || r.top >= vh) return;
+    const orient = el.getAttribute('aria-orientation');
+    const isVert = orient === 'vertical' || (orient !== 'horizontal' && r.height >= r.width * 2);
+    if (isVert) {
+      if (r.height < 60) return;
+      const cx = (r.left + r.right) * 0.5;
+      if (cx <= 28 || cx >= vw - 28) return;
+      // Snap full-height vertical splitters that begin just under a pane tab bar cleanly up to CEILING_Y
+      const top = r.top <= CEILING_Y + 48 ? CEILING_Y : Math.max(CEILING_Y, r.top);
+      const bottom = Math.min(vh - 4, r.bottom);
+      rawDividerXs.push({ x: cx, top, bottom });
+    } else {
+      if (r.width < 60) return;
+      const cy = (r.top + r.bottom) * 0.5;
+      if (cy <= CEILING_Y + 24 || cy >= vh - 24) return;
+      const left = Math.max(4, r.left);
+      const right = Math.min(vw - 4, r.right);
+      rawDividerYs.push({ y: cy, left, right });
+      structuralPlatforms.push({
+        left,
+        top: cy - 3,
+        right,
+        bottom: cy + 5,
+        width: right - left,
+        height: 8,
+        kind: 'ledge',
+      });
+    }
+  });
+
+  // 1b. Structural panels & docked IDE panes (supports narrow sidebars down to 90px)
   document
-    .querySelectorAll<HTMLElement>('[data-panel-wall], .cm-editor, aside')
+    .querySelectorAll<HTMLElement>('[data-panel-wall], [data-dock-panel], .cm-editor, aside')
     .forEach((el) => {
+      if (el.closest('[data-spider-ui="true"]')) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 90 || r.height < 80 || r.bottom <= CEILING_Y || r.top >= vh) return;
       const cs = window.getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.1) return;
-      const r = el.getBoundingClientRect();
-      if (r.width >= 150 && r.height >= 90 && r.bottom > CEILING_Y && r.top < vh) {
-        const box: RectBox = {
-          left: Math.max(4, r.left),
-          top: Math.max(CEILING_Y, r.top),
-          right: Math.min(vw - 4, r.right),
-          bottom: Math.min(vh - 4, r.bottom),
-          width: r.width,
-          height: r.height,
-          kind: 'panel',
-        };
-        panels.push(box);
-        platforms.push({
-          left: box.left,
-          top: box.top,
-          right: box.right,
-          bottom: box.top + 8,
-          width: box.width,
-          height: 8,
-          kind: 'ledge',
-        });
+      const box: RectBox = {
+        left: Math.max(4, r.left),
+        top: Math.max(CEILING_Y, r.top),
+        right: Math.min(vw - 4, r.right),
+        bottom: Math.min(vh - 4, r.bottom),
+        width: r.width,
+        height: r.height,
+        kind: 'panel',
+      };
+      panels.push(box);
+      structuralPlatforms.push({
+        left: box.left,
+        top: box.top,
+        right: box.right,
+        bottom: box.top + 8,
+        width: box.width,
+        height: 8,
+        kind: 'ledge',
+      });
 
-        // Only create a vertical divider wall on an actual interior structural split edge!
-        if (box.height >= 180) {
-          if (box.left > 48 && box.left < vw - 48) {
-            rawDividerXs.push({ x: box.left, top: box.top, bottom: box.bottom });
-          }
-          if (box.right > 48 && box.right < vw - 48) {
-            rawDividerXs.push({ x: box.right, top: box.top, bottom: box.bottom });
-          }
+      if (box.height >= 120) {
+        const snapTop = box.top <= CEILING_Y + 48 ? CEILING_Y : box.top;
+        if (box.left > 36 && box.left < vw - 36) {
+          rawDividerXs.push({ x: box.left, top: snapTop, bottom: box.bottom });
+        }
+        if (box.right > 36 && box.right < vw - 36) {
+          rawDividerXs.push({ x: box.right, top: snapTop, bottom: box.bottom });
         }
       }
     });
 
-  // Also add the top ledge of the chat composer form as a walkable horizontal platform (NO vertical wall!)
+  // Top ledge of chat composer form (walkable platform, not a vertical wall)
   document.querySelectorAll<HTMLElement>('form').forEach((el) => {
-    const cs = window.getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.1) return;
+    if (el.closest('[data-spider-ui="true"]')) return;
     const r = el.getBoundingClientRect();
     if (r.width >= 160 && r.height >= 40 && r.top > CEILING_Y + 20 && r.top < vh - 8) {
-      platforms.push({
+      structuralPlatforms.push({
         left: Math.max(6, r.left),
         top: r.top,
         right: Math.min(vw - 6, r.right),
@@ -427,7 +475,7 @@ function sampleWorldGeometry(): {
   const mergedDividers: { x: number; top: number; bottom: number; count: number }[] = [];
   for (const d of rawDividerXs) {
     const existing = mergedDividers.find(
-      (m) => Math.abs(m.x - d.x) <= 18 && Math.min(m.bottom, d.bottom) - Math.max(m.top, d.top) > 60
+      (m) => Math.abs(m.x - d.x) <= 18 && Math.min(m.bottom, d.bottom) - Math.max(m.top, d.top) > 40
     );
     if (existing) {
       existing.x = (existing.x * existing.count + d.x) / (existing.count + 1);
@@ -443,26 +491,100 @@ function sampleWorldGeometry(): {
     walls.push({ x: div.x + 2, top: div.top, bottom: div.bottom, nx: 1, isDivider: true });
   }
 
-  // 2. PIXEL-EXACT rendered text lines using Range.getClientRects() (NO phantom trailing whitespace!)
+  const horizontalDividers: HorizontalDividerSpan[] = [];
+  for (const h of rawDividerYs) {
+    const existing = horizontalDividers.find(
+      (m) => Math.abs(m.y - h.y) <= 14 && Math.min(m.right, h.right) - Math.max(m.left, h.left) > 40
+    );
+    if (existing) {
+      existing.y = (existing.y + h.y) * 0.5;
+      existing.left = Math.min(existing.left, h.left);
+      existing.right = Math.max(existing.right, h.right);
+    } else {
+      horizontalDividers.push({ y: h.y, left: h.left, right: h.right });
+    }
+  }
+
+  // Bridge tiny horizontal gaps between same-height panel ledges
+  const ledgePlats = structuralPlatforms.filter((p) => p.kind === 'ledge');
+  for (let i = 0; i < ledgePlats.length; i++) {
+    for (let j = i + 1; j < ledgePlats.length; j++) {
+      const a = ledgePlats[i];
+      const b = ledgePlats[j];
+      if (Math.abs(a.top - b.top) <= 10) {
+        const gap = Math.max(b.left - a.right, a.left - b.right);
+        if (gap >= -4 && gap <= 24) {
+          const left = Math.min(a.right, b.right) - 4;
+          const right = Math.max(a.left, b.left) + 4;
+          const top = (a.top + b.top) * 0.5;
+          structuralPlatforms.push({
+            left,
+            top,
+            right,
+            bottom: top + 8,
+            width: Math.max(8, right - left),
+            height: 8,
+            kind: 'ledge',
+          });
+        }
+      }
+    }
+  }
+
+  // Solid bottom window floor
+  structuralPlatforms.push({
+    left: 0,
+    top: vh - 4,
+    right: vw,
+    bottom: vh + 24,
+    width: vw,
+    height: 28,
+    kind: 'ledge',
+  });
+
+  if (panels.length === 0) {
+    panels.push({
+      left: 4,
+      top: CEILING_Y,
+      right: vw - 4,
+      bottom: vh - 4,
+      width: vw - 8,
+      height: vh - CEILING_Y - 4,
+      kind: 'panel',
+    });
+  }
+
+  return { panels, structuralPlatforms, walls, horizontalDividers, streamingBox };
+}
+
+/**
+ * Tier 2: Pixel-exact rendered text lines & interactive UI widgets (buttons/inputs).
+ * Enforces a strict time budget (`TEXT_SAMPLE_BUDGET_MS`) so long chats or code files never jank frames.
+ */
+function sampleTextAndUiPlatforms(): RectBox[] {
+  const out: RectBox[] = [];
+  const rawTextRects: RectBox[] = [];
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const tStart = performance.now();
+
   const range = document.createRange();
   const textContainers = document.querySelectorAll<HTMLElement>(
-    '.md-body p, .md-body li, .md-body pre, .md-body h1, .md-body h2, .md-body h3, .cm-line, pre, code, [data-panel-wall] p, [data-panel-wall] span'
+    '.md-body p, .md-body li, .md-body pre, .md-body h1, .md-body h2, .md-body h3, .cm-line, pre, code, [data-panel-wall] p'
   );
   let textCount = 0;
-  // Nested matches (`pre > code`, `p > span`) would walk the same text nodes twice; style lookups are
-  // shared by sibling text nodes. Both caches only live for this one sample.
   const seenTextNodes = new Set<Node>();
   const styleCache = new Map<Element, { textColor: string; font: string; bgColor: string }>();
-  for (let i = 0; i < textContainers.length && textCount < 110; i++) {
+  for (let i = 0; i < textContainers.length && textCount < 100; i++) {
+    if ((i & 7) === 7 && performance.now() - tStart > TEXT_SAMPLE_BUDGET_MS) break;
     const el = textContainers[i];
     if (el.closest('[data-spider-ui="true"]')) continue;
     const containerRect = el.getBoundingClientRect();
     if (containerRect.bottom < CEILING_Y + 4 || containerRect.top > vh - 8 || containerRect.width < 16) continue;
 
-    // Walk actual visible text nodes inside this block to get exact glyph line boxes + real font/color!
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let node: Node | null;
-    while ((node = walker.nextNode()) && textCount < 140) {
+    while ((node = walker.nextNode()) && textCount < 115) {
       if (seenTextNodes.has(node)) continue;
       seenTextNodes.add(node);
       const rawTxt = node.nodeValue || '';
@@ -486,7 +608,7 @@ function sampleWorldGeometry(): {
         range.selectNodeContents(node);
         const rects = range.getClientRects();
         const trimmedTxt = rawTxt.replace(/\s+/g, ' ').trim();
-        for (let ri = 0; ri < rects.length && textCount < 140; ri++) {
+        for (let ri = 0; ri < rects.length && textCount < 115; ri++) {
           const r = rects[ri];
           if (r.width < 12 || r.height < 7 || r.height > 44) continue;
           if (r.bottom < CEILING_Y + 6 || r.top > vh - 10) continue;
@@ -512,10 +634,9 @@ function sampleWorldGeometry(): {
   }
   range.detach?.();
 
-  // Merge inline spans on the exact same rendered line (gap <= 14px) while keeping exact last-character cutoff!
   rawTextRects.sort((a, b) => (Math.abs(a.top - b.top) <= 5 ? a.left - b.left : a.top - b.top));
   for (const r of rawTextRects) {
-    const prev = platforms.length > 0 ? platforms[platforms.length - 1] : null;
+    const prev = out.length > 0 ? out[out.length - 1] : null;
     if (
       prev &&
       prev.kind === 'text' &&
@@ -531,87 +652,62 @@ function sampleWorldGeometry(): {
       prev.height = prev.bottom - prev.top;
       if (r.text) prev.text = prev.text ? `${prev.text} ${r.text}`.slice(0, 120) : r.text;
     } else if (r.width >= 18) {
-      platforms.push({ ...r });
+      out.push({ ...r });
     }
   }
 
-  // 3. Solid interactive UI elements (buttons, inputs, textareas, tabs — with real computed border & text styling!)
-  const uiEls = document.querySelectorAll<HTMLElement>('button, textarea, input');
-  let uiCount = 0;
-  for (let i = 0; i < uiEls.length && uiCount < 45; i++) {
-    const el = uiEls[i];
-    if (el.closest('[data-spider-ui="true"]')) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width < 24 || r.height < 12 || r.bottom < CEILING_Y + 6 || r.top > vh - 8) continue;
-    if (el.tagName === 'BUTTON' && (r.width > 320 || r.height > 64)) continue;
-    const cs = window.getComputedStyle(el);
-    platforms.push({
-      left: Math.max(6, r.left),
-      top: r.top,
-      right: Math.min(vw - 6, r.right),
-      bottom: r.bottom,
-      width: r.width,
-      height: r.height,
-      kind: 'text',
-      text: (el.textContent || (el as HTMLInputElement).placeholder || '').trim().slice(0, 48),
-      font: `${cs.fontWeight || '500'} ${cs.fontSize || '12px'} ${cs.fontFamily || 'Inter, sans-serif'}`,
-      textColor: cs.color || '#e4e4e7',
-      bgColor:
-        cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : '#111622',
-      borderColor: cs.borderColor || '#334155',
-    });
-    uiCount++;
-  }
-
-  // Bridge tiny horizontal divider gaps (<= 24px) between same-height panel ledges so walking across dividers stays smooth
-  const ledgePlats = platforms.filter((p) => p.kind === 'ledge');
-  for (let i = 0; i < ledgePlats.length; i++) {
-    for (let j = i + 1; j < ledgePlats.length; j++) {
-      const a = ledgePlats[i];
-      const b = ledgePlats[j];
-      if (Math.abs(a.top - b.top) <= 10) {
-        const gap = Math.max(b.left - a.right, a.left - b.right);
-        if (gap >= -4 && gap <= 24) {
-          const left = Math.min(a.right, b.right) - 4;
-          const right = Math.max(a.left, b.left) + 4;
-          const top = (a.top + b.top) * 0.5;
-          platforms.push({
-            left,
-            top,
-            right,
-            bottom: top + 8,
-            width: Math.max(8, right - left),
-            height: 8,
-            kind: 'ledge',
-          });
-        }
-      }
+  // Interactive UI controls (only if still inside our frame time budget)
+  if (performance.now() - tStart <= TEXT_SAMPLE_BUDGET_MS + 1.5) {
+    const uiEls = document.querySelectorAll<HTMLElement>('button, textarea, input');
+    let uiCount = 0;
+    for (let i = 0; i < uiEls.length && uiCount < 40; i++) {
+      const el = uiEls[i];
+      if (el.closest('[data-spider-ui="true"]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 24 || r.height < 12 || r.bottom < CEILING_Y + 6 || r.top > vh - 8) continue;
+      if (el.tagName === 'BUTTON' && (r.width > 320 || r.height > 64)) continue;
+      const cs = window.getComputedStyle(el);
+      out.push({
+        left: Math.max(6, r.left),
+        top: r.top,
+        right: Math.min(vw - 6, r.right),
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+        kind: 'text',
+        text: (el.textContent || (el as HTMLInputElement).placeholder || '').trim().slice(0, 48),
+        font: `${cs.fontWeight || '500'} ${cs.fontSize || '12px'} ${cs.fontFamily || 'Inter, sans-serif'}`,
+        textColor: cs.color || '#e4e4e7',
+        bgColor:
+          cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : '#111622',
+        borderColor: cs.borderColor || '#334155',
+      });
+      uiCount++;
     }
   }
+  return out;
+}
 
-  // Solid bottom window floor
-  platforms.push({
-    left: 0,
-    top: vh - 4,
-    right: vw,
-    bottom: vh + 24,
-    width: vw,
-    height: 28,
-    kind: 'ledge',
-  });
-
-  if (panels.length === 0) {
-    panels.push({
-      left: 4,
-      top: CEILING_Y,
-      right: vw - 4,
-      bottom: vh - 4,
-      width: vw - 8,
-      height: vh - CEILING_Y - 4,
-      kind: 'panel',
-    });
-  }
-  return { panels, platforms, walls, streamingBox };
+function sampleWorldGeometry(): {
+  panels: RectBox[];
+  platforms: RectBox[];
+  structuralPlatforms: RectBox[];
+  textPlatforms: RectBox[];
+  walls: VerticalWall[];
+  horizontalDividers: HorizontalDividerSpan[];
+  streamingBox: { left: number; top: number; right: number; bottom: number } | null;
+} {
+  const s = sampleStructuralGeometry();
+  const textPlatforms = sampleTextAndUiPlatforms();
+  return {
+    panels: s.panels,
+    structuralPlatforms: s.structuralPlatforms,
+    textPlatforms,
+    platforms: [...s.structuralPlatforms, ...textPlatforms],
+    walls: s.walls,
+    horizontalDividers: s.horizontalDividers,
+    streamingBox: s.streamingBox,
+  };
 }
 
 function findContainingPanel(x: number, y: number, panels: RectBox[]): RectBox {
@@ -640,25 +736,33 @@ function findSolidWebAnchor(params: {
   y: number;
   platforms: RectBox[];
   walls: VerticalWall[];
+  horizontalDividers?: HorizontalDividerSpan[];
   minDist?: number;
   maxDist?: number;
   preferAbove?: boolean;
   preferDirX?: number;
   isBreachedAt?: (divX: number, y: number) => boolean;
+  isHorizontalBreachedAt?: (divY: number, x: number) => boolean;
 }): { x: number; y: number } | null {
   const {
     x,
     y,
     platforms,
     walls,
+    horizontalDividers = [],
     minDist = 34,
     maxDist = 360,
     preferAbove = false,
     preferDirX = 0,
     isBreachedAt,
+    isHorizontalBreachedAt,
   } = params;
 
   const solidDividers = getUniqueDividers(walls);
+  const crossesAnyDivider = (ax: number, ay: number) =>
+    segmentCrossesSolidDivider(x, y, ax, ay, solidDividers, isBreachedAt) ||
+    (horizontalDividers.length > 0 &&
+      segmentCrossesHorizontalDivider(x, y, ax, ay, horizontalDividers, isHorizontalBreachedAt));
   const candidates: { x: number; y: number; score: number }[] = [];
 
   // 1. Rendered text lines, buttons, inputs & panel ledges (never shoot through solid dividers!)
@@ -670,7 +774,7 @@ function findSolidWebAnchor(params: {
     const d = Math.hypot(ax - x, ay - y);
     if (d < minDist || d > maxDist) continue;
     if (preferAbove && ay > y - 24) continue;
-    if (segmentCrossesSolidDivider(x, y, ax, ay, solidDividers, isBreachedAt)) continue;
+    if (crossesAnyDivider(ax, ay)) continue;
 
     let score = 100 - Math.abs(d - (preferAbove ? 185 : 115)) * 0.35;
     if (pl.kind === 'text') score += 26;
@@ -689,7 +793,7 @@ function findSolidWebAnchor(params: {
     const d = Math.hypot(w.x - x, ay - y);
     if (d < minDist || d > maxDist) continue;
     if (preferAbove && ay > y - 20) continue;
-    if (segmentCrossesSolidDivider(x, y, w.x, ay, solidDividers, isBreachedAt)) continue;
+    if (crossesAnyDivider(w.x, ay)) continue;
 
     let score = 105 - Math.abs(d - 160) * 0.32;
     if (w.isDivider) score += 30;
@@ -704,7 +808,7 @@ function findSolidWebAnchor(params: {
     ceilD >= minDist &&
     ceilD <= maxDist &&
     (!preferAbove || CEILING_Y < y - 24) &&
-    !segmentCrossesSolidDivider(x, y, ceilAx, CEILING_Y, solidDividers, isBreachedAt)
+    !crossesAnyDivider(ceilAx, CEILING_Y)
   ) {
     candidates.push({ x: ceilAx, y: CEILING_Y, score: 88 - Math.abs(ceilD - 200) * 0.25 });
   }
@@ -727,11 +831,17 @@ function findCalculatedFallAnchor(params: {
   vy: number;
   platforms: RectBox[];
   walls: VerticalWall[];
+  horizontalDividers?: HorizontalDividerSpan[];
   isBreachedAt?: (divX: number, y: number) => boolean;
+  isHorizontalBreachedAt?: (divY: number, x: number) => boolean;
 }): { x: number; y: number } | null {
-  const { x, y, vx, vy, platforms, walls, isBreachedAt } = params;
+  const { x, y, vx, vy, platforms, walls, horizontalDividers = [], isBreachedAt, isHorizontalBreachedAt } = params;
   // A fall-catch dragline may never be shot through (or reel Otto against) an unbreached divider.
   const solidDividers = getUniqueDividers(walls);
+  const crossesAnyDivider = (ax: number, ay: number) =>
+    segmentCrossesSolidDivider(x, y, ax, ay, solidDividers, isBreachedAt) ||
+    (horizontalDividers.length > 0 &&
+      segmentCrossesHorizontalDivider(x, y, ax, ay, horizontalDividers, isHorizontalBreachedAt));
   // Predict approximate landing point
   let landY = window.innerHeight - FOOT_OFFSET - 4;
   for (let i = 0; i < platforms.length; i++) {
@@ -753,7 +863,7 @@ function findCalculatedFallAnchor(params: {
     if (ay > y + 24) continue; // Anchor must be above or level with Otto to brake its fall!
     const dist = Math.hypot(ax - x, ay - y);
     if (dist < 28 || dist > 270) continue;
-    if (segmentCrossesSolidDivider(x, y, ax, ay, solidDividers, isBreachedAt)) continue;
+    if (crossesAnyDivider(ax, ay)) continue;
     const horizToLanding = Math.abs(ax - landX);
     const score = 120 - dist * 0.28 - horizToLanding * 0.3 + (pl.kind === 'text' ? 24 : 0);
     candidates.push({ x: ax, y: ay, score });
@@ -763,12 +873,23 @@ function findCalculatedFallAnchor(params: {
     const ay = Math.max(w.top + 8, Math.min(w.bottom - 18, y - 48));
     const dist = Math.hypot(w.x - x, ay - y);
     if (dist < 28 || dist > 270) continue;
-    if (segmentCrossesSolidDivider(x, y, w.x, ay, solidDividers, isBreachedAt)) continue;
+    if (crossesAnyDivider(w.x, ay)) continue;
     const score = 118 - dist * 0.26 - Math.abs(w.x - landX) * 0.28 + (w.isDivider ? 26 : 0);
     candidates.push({ x: w.x, y: ay, score });
   }
   if (candidates.length === 0) {
-    return findSolidWebAnchor({ x, y, platforms, walls, minDist: 28, maxDist: 290, preferAbove: true, isBreachedAt });
+    return findSolidWebAnchor({
+      x,
+      y,
+      platforms,
+      walls,
+      horizontalDividers,
+      minDist: 28,
+      maxDist: 290,
+      preferAbove: true,
+      isBreachedAt,
+      isHorizontalBreachedAt,
+    });
   }
   candidates.sort((a, b) => b.score - a.score);
   return { x: candidates[0].x, y: candidates[0].y };
@@ -1174,15 +1295,25 @@ export const RoamSpiderOverlay: React.FC = () => {
   const worldRef = useRef<{
     panels: RectBox[];
     platforms: RectBox[];
+    structuralPlatforms: RectBox[];
+    textPlatforms: RectBox[];
     walls: VerticalWall[];
+    horizontalDividers: HorizontalDividerSpan[];
     streamingBox: { left: number; top: number; right: number; bottom: number } | null;
     updatedAt: number;
+    wallsUpdatedAt: number;
+    streamBoxUpdatedAt: number;
   }>({
     panels: [],
     platforms: [],
+    structuralPlatforms: [],
+    textPlatforms: [],
     walls: [],
+    horizontalDividers: [],
     streamingBox: null,
     updatedAt: 0,
+    wallsUpdatedAt: 0,
+    streamBoxUpdatedAt: 0,
   });
 
   const physRef = useRef({
@@ -1465,30 +1596,33 @@ export const RoamSpiderOverlay: React.FC = () => {
     [snapSilkStrand]
   );
 
-  /** Check if a temporary laser-burned breach hole is currently open & passable at (divX, y) */
+  /** Check if a temporary laser-burned breach hole is currently open & passable at vertical divider (divX, y) */
   const isDividerBreachedAt = useCallback((divX: number, y: number, nowPerf = performance.now()): boolean => {
-    const list = breachesRef.current;
-    for (let i = 0; i < list.length; i++) {
-      const b = list[i];
-      if (Math.abs(b.x - divX) > 15) continue;
-      if (nowPerf < b.openedAt || nowPerf >= b.expiresAt) continue;
-      const closeFrac =
-        nowPerf > b.sealingAt
-          ? Math.max(0, (b.expiresAt - nowPerf) / Math.max(120, b.expiresAt - b.sealingAt))
-          : 1;
-      const curHalfH = b.maxHalfHeight * closeFrac;
-      if (curHalfH >= 9 && Math.abs(y - b.y) <= curHalfH + 3) {
-        return true;
-      }
-    }
-    return false;
+    return isBreachPassableAt({
+      breaches: breachesRef.current,
+      orientation: 'vertical',
+      wallPos: divX,
+      along: y,
+      nowPerf,
+    });
+  }, []);
+
+  /** Check if a temporary laser-burned breach hole is currently open & passable at horizontal divider (divY, x) */
+  const isHorizontalDividerBreachedAt = useCallback((divY: number, x: number, nowPerf = performance.now()): boolean => {
+    return isBreachPassableAt({
+      breaches: breachesRef.current,
+      orientation: 'horizontal',
+      wallPos: divY,
+      along: x,
+      nowPerf,
+    });
   }, []);
 
   /** Launch an acrobatic Spider-Man pendulum swing to a real solid UI/text/divider anchor (never shooting through solid dividers!) */
   const launchAcrobaticSwing = useCallback(
     (preferDirX = 0, chains = 0): boolean => {
       const p = physRef.current;
-      const { platforms, walls } = worldRef.current;
+      const { platforms, walls, horizontalDividers } = worldRef.current;
       const nowPerf = performance.now();
       const pick = () =>
         findSolidWebAnchor({
@@ -1496,11 +1630,13 @@ export const RoamSpiderOverlay: React.FC = () => {
           y: p.y,
           platforms,
           walls,
+          horizontalDividers,
           minDist: 75,
           maxDist: 380,
           preferAbove: true,
           preferDirX,
           isBreachedAt: (dx, hy) => isDividerBreachedAt(dx, hy, nowPerf),
+          isHorizontalBreachedAt: (dy, hx) => isHorizontalDividerBreachedAt(dy, hx, nowPerf),
         });
       let anchor = pick();
       // On the ground, a line to something barely overhead only drags Otto along the floor: look for a higher one.
@@ -1565,7 +1701,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       p.vy = Math.min(p.vy, -120);
       return true;
     },
-    [createSilkStrand, isDividerBreachedAt]
+    [createSilkStrand, isDividerBreachedAt, isHorizontalDividerBreachedAt]
   );
 
   /** Trigger omnidirectional sweeping (or pinpoint focused) Plasma Fire OR Chain-Lightning Tazer Laser */
@@ -1576,9 +1712,14 @@ export const RoamSpiderOverlay: React.FC = () => {
       opts?: { focused?: boolean; recordArson?: boolean; beamMode?: 'flame' | 'tazer' }
     ) => {
     const p = physRef.current;
-    const geo = sampleWorldGeometry();
-    worldRef.current = { ...geo, updatedAt: performance.now() };
     const now = performance.now();
+    // Reuse fresh world geometry (<300ms) to avoid forcing synchronous reflows mid-scroll/stream
+    let geo = worldRef.current;
+    if (!geo.updatedAt || now - geo.updatedAt > 300) {
+      const sampled = sampleWorldGeometry();
+      geo = { ...sampled, updatedAt: now, wallsUpdatedAt: now, streamBoxUpdatedAt: now };
+      worldRef.current = geo;
+    }
     const arsonMastery = brainRef.current?.getMastery('arson_laser') ?? 0.2;
 
     const fullDomain = {
@@ -2995,8 +3136,9 @@ export const RoamSpiderOverlay: React.FC = () => {
       },
       dividerCrossings: (x0, y0, cx, cy, x1, y1) => {
         const divs = getUniqueDividers(worldRef.current.walls);
+        const hDivs = worldRef.current.horizontalDividers;
         const out: { x: number; y: number }[] = [];
-        if (divs.length === 0) return out;
+        if (divs.length === 0 && hDivs.length === 0) return out;
         const tNow = performance.now();
         let px = x0;
         let py = y0;
@@ -3014,7 +3156,16 @@ export const RoamSpiderOverlay: React.FC = () => {
             const hy = py + (ny - py) * f;
             if (hy < d.top - 4 || hy > d.bottom + 4) continue;
             if (isDividerBreachedAt(d.x, hy, tNow)) continue;
-            if (!out.some((h) => Math.abs(h.x - d.x) < 6)) out.push({ x: d.x, y: hy });
+            if (!out.some((h) => Math.abs(h.x - d.x) < 8 && Math.abs(h.y - hy) < 16)) out.push({ x: d.x, y: hy });
+          }
+          for (let i = 0; i < hDivs.length; i++) {
+            const d = hDivs[i];
+            if ((py - d.y) * (ny - d.y) > 0 || py === ny) continue;
+            const f = (d.y - py) / (ny - py);
+            const hx = px + (nx - px) * f;
+            if (hx < d.left - 4 || hx > d.right + 4) continue;
+            if (isHorizontalDividerBreachedAt(d.y, hx, tNow)) continue;
+            if (!out.some((h) => Math.abs(h.y - d.y) < 8 && Math.abs(h.x - hx) < 16)) out.push({ x: hx, y: d.y });
           }
           px = nx;
           py = ny;
@@ -3030,19 +3181,26 @@ export const RoamSpiderOverlay: React.FC = () => {
       },
       burnHole: (x, y, burnMs) => {
         const tNow = performance.now();
-        const openWindowMs = Math.max(2400, healSecondsRef.current * 1000 + 1100);
+        // Tight passable window so holes seal right after zipping through instead of lingering open
+        const openWindowMs = 2200;
         const openedAt = tNow + burnMs * 0.72;
+        const isHoriz = worldRef.current.horizontalDividers.some(
+          (d) => Math.abs(d.y - y) <= 10 && x >= d.left - 8 && x <= d.right + 8
+        ) && !getUniqueDividers(worldRef.current.walls).some(
+          (d) => Math.abs(d.x - x) <= 10 && y >= d.top - 8 && y <= d.bottom + 8
+        );
         breachesRef.current.push({
           id: nextBreachIdRef.current++,
           x,
           y,
-          maxHalfHeight: 22,
+          maxHalfHeight: 20,
           startedAt: tNow,
           openedAt,
-          sealingAt: openedAt + openWindowMs * 0.56,
+          sealingAt: openedAt + openWindowMs * 0.52,
           expiresAt: openedAt + openWindowMs,
           method: 'burn',
           bgColor: '#070b13',
+          orientation: isHoriz ? 'horizontal' : 'vertical',
         });
         triggerFireBreath(burnMs, { x, y }, { focused: true, recordArson: false, beamMode: 'flame' });
       },
@@ -3050,31 +3208,89 @@ export const RoamSpiderOverlay: React.FC = () => {
     anticsHostRef.current = anticsHost;
     const detachPointerTracker = attachPointerTracker(ants);
 
-    // Hitbox re-sampling is change-driven: resize/scroll/font changes are "urgent" (geometry moved under
-    // Otto's feet), DOM mutations are ordinary. Scroll used to force a full DOM re-sample on EVERY frame.
-    let worldDirty = true;
-    let worldUrgent = true;
-    let worldSettleAt = 0;
-    const markWorldDirty = () => {
-      worldDirty = true;
-      worldUrgent = true;
+    // Two-tier dirty tracking:
+    // - `wallsDirty`: structural panel splits / resizes / mode changes (<0.2ms pass, updates immediately!)
+    // - `platformsDirty`: text lines & buttons (NEVER runs during active scrolling; throttled during streaming!)
+    let wallsDirty = true;
+    let platformsDirty = true;
+    let scrollQuietUntil = 0;
+
+    const markStructureDirty = () => {
+      wallsDirty = true;
+      platformsDirty = true;
     };
-    window.addEventListener('resize', markWorldDirty);
-    window.addEventListener('otto:typography-changed', markWorldDirty);
-    document.addEventListener('scroll', markWorldDirty, { capture: true, passive: true });
+    const onScrollPassive = () => {
+      // Scrolling inside Chat / Code view NEVER moves structural dividers, and must NEVER stall on
+      // Range.getClientRects() mid-scroll: pause text remeshing until 240ms after scrolling settles.
+      scrollQuietUntil = performance.now() + SCROLL_QUIET_MS;
+      platformsDirty = true;
+    };
+
+    window.addEventListener('resize', markStructureDirty);
+    window.addEventListener('otto:typography-changed', markStructureDirty);
+    window.addEventListener('pointerup', markStructureDirty, { passive: true });
+    document.addEventListener('scroll', onScrollPassive, { capture: true, passive: true });
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            wallsDirty = true;
+            platformsDirty = true;
+          })
+        : null;
+    if (resizeObserver && document.body) {
+      resizeObserver.observe(document.body);
+    }
 
     const overlayRoot = spiderElRef.current?.parentElement ?? null;
+    const isStructuralEl = (el: Element | null): boolean => {
+      if (!el) return false;
+      if (
+        el.hasAttribute('data-panel-wall') ||
+        el.hasAttribute('data-dock-panel') ||
+        el.hasAttribute('data-dock-edge') ||
+        el.getAttribute('role') === 'separator' ||
+        el.tagName === 'ASIDE' ||
+        el.tagName === 'MAIN'
+      ) {
+        return true;
+      }
+      return Boolean(el.querySelector?.('[role="separator"], [data-panel-wall], [data-dock-panel]'));
+    };
     const mutationObserver =
       typeof MutationObserver !== 'undefined'
         ? new MutationObserver((records) => {
-            if (worldDirty) return;
+            if (wallsDirty && platformsDirty) return;
             for (let i = 0; i < records.length; i++) {
-              const t = records[i].target;
+              const rec = records[i];
+              const t = rec.target;
               const el = t.nodeType === 1 ? (t as Element) : t.parentElement;
               // Otto's own per-frame DOM writes must not count as "the app changed".
               if (el && overlayRoot && overlayRoot.contains(el)) continue;
-              worldDirty = true;
-              return;
+              platformsDirty = true;
+              if (!wallsDirty && rec.type !== 'characterData') {
+                if (isStructuralEl(el)) {
+                  wallsDirty = true;
+                } else if (rec.type === 'childList') {
+                  for (let k = 0; k < rec.addedNodes.length; k++) {
+                    const n = rec.addedNodes[k];
+                    if (n.nodeType === 1 && isStructuralEl(n as Element)) {
+                      wallsDirty = true;
+                      break;
+                    }
+                  }
+                  if (!wallsDirty) {
+                    for (let k = 0; k < rec.removedNodes.length; k++) {
+                      const n = rec.removedNodes[k];
+                      if (n.nodeType === 1 && isStructuralEl(n as Element)) {
+                        wallsDirty = true;
+                        break;
+                      }
+                    }
+                  }
+                }
+              }
+              if (wallsDirty && platformsDirty) return;
             }
           })
         : null;
@@ -3083,7 +3299,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['class', 'style', 'hidden', 'open', 'data-state'],
+      attributeFilter: ['style', 'hidden', 'open', 'data-state', 'data-panel-wall', 'data-dock-panel'],
     });
 
     let cachedDividerWalls: VerticalWall[] | null = null;
@@ -3415,27 +3631,96 @@ export const RoamSpiderOverlay: React.FC = () => {
       const brace = braceRef.current;
       const calm = reducedMotionRef.current;
 
-      // Refresh exact Range text-line rects, ledges, walls & live streaming bubble — only when the app
-      // actually changed (mutation/scroll/resize/font), throttled, plus a slow safety re-sample.
-      const sinceSample = now - worldRef.current.updatedAt;
-      const minGap = worldUrgent
-        ? WORLD_SAMPLE_URGENT_GAP_MS
-        : streamingRef.current.active
-          ? WORLD_SAMPLE_STREAMING_GAP_MS
-          : WORLD_SAMPLE_MIN_GAP_MS;
-      if (
-        sinceSample > WORLD_SAMPLE_FALLBACK_MS ||
-        (worldDirty && sinceSample > minGap) ||
-        (worldSettleAt > 0 && now >= worldSettleAt)
-      ) {
-        // One follow-up sample after an urgent burst catches the final resting layout.
-        worldSettleAt = worldUrgent ? now + WORLD_SAMPLE_SETTLE_MS : 0;
-        worldDirty = false;
-        worldUrgent = false;
-        const geo = sampleWorldGeometry();
-        worldRef.current = { ...geo, updatedAt: now };
+      // Tier 1: Fast (<0.2ms) structural wall/divider refresh whenever the UI layout/panes change
+      const sinceWalls = now - worldRef.current.wallsUpdatedAt;
+      if (wallsDirty && sinceWalls > WORLD_SAMPLE_WALLS_GAP_MS) {
+        wallsDirty = false;
+        const s = sampleStructuralGeometry();
+        const prevText = worldRef.current.textPlatforms;
+        worldRef.current = {
+          panels: s.panels,
+          structuralPlatforms: s.structuralPlatforms,
+          textPlatforms: prevText,
+          platforms: [...s.structuralPlatforms, ...prevText],
+          walls: s.walls,
+          horizontalDividers: s.horizontalDividers,
+          streamingBox: s.streamingBox,
+          updatedAt: worldRef.current.updatedAt,
+          wallsUpdatedAt: now,
+          streamBoxUpdatedAt: now,
+        };
+        cachedDividerWalls = s.walls;
+        cachedDividers = getUniqueDividers(s.walls);
+        // Immediately drop any old breach holes whose divider moved or disappeared on UI change
+        if (breachesRef.current.length > 0) {
+          breachesRef.current = pruneOrphanedBreaches(
+            breachesRef.current,
+            cachedDividers,
+            s.horizontalDividers
+          );
+        }
       }
-      const { panels, platforms, walls, streamingBox } = worldRef.current;
+
+      // Tier 2: Text/UI platform remeshing — PAUSED during active scrolling so chat/code scroll
+      // stays at full native FPS, and heavily throttled during token streaming!
+      const isActivelyScrolling = now < scrollQuietUntil;
+      const sinceText = now - worldRef.current.updatedAt;
+      const textMinGap = streamingRef.current.active
+        ? WORLD_SAMPLE_STREAMING_GAP_MS
+        : WORLD_SAMPLE_MIN_GAP_MS;
+      if (
+        !isActivelyScrolling &&
+        (sinceText > WORLD_SAMPLE_FALLBACK_MS || (platformsDirty && sinceText > textMinGap))
+      ) {
+        platformsDirty = false;
+        // Also refresh structural geometry if it's older than 800ms
+        if (now - worldRef.current.wallsUpdatedAt > 800) {
+          const s = sampleStructuralGeometry();
+          const textPlatforms = sampleTextAndUiPlatforms();
+          worldRef.current = {
+            panels: s.panels,
+            structuralPlatforms: s.structuralPlatforms,
+            textPlatforms,
+            platforms: [...s.structuralPlatforms, ...textPlatforms],
+            walls: s.walls,
+            horizontalDividers: s.horizontalDividers,
+            streamingBox: s.streamingBox,
+            updatedAt: now,
+            wallsUpdatedAt: now,
+            streamBoxUpdatedAt: now,
+          };
+          cachedDividerWalls = s.walls;
+          cachedDividers = getUniqueDividers(s.walls);
+          if (breachesRef.current.length > 0) {
+            breachesRef.current = pruneOrphanedBreaches(
+              breachesRef.current,
+              cachedDividers,
+              s.horizontalDividers
+            );
+          }
+        } else {
+          const textPlatforms = sampleTextAndUiPlatforms();
+          const cur = worldRef.current;
+          worldRef.current = {
+            ...cur,
+            textPlatforms,
+            platforms: [...cur.structuralPlatforms, ...textPlatforms],
+            streamingBox: sampleStreamingBoxOnly(),
+            updatedAt: now,
+            streamBoxUpdatedAt: now,
+          };
+        }
+      } else if (
+        streamingRef.current.active &&
+        !isActivelyScrolling &&
+        now - worldRef.current.streamBoxUpdatedAt > WORLD_SAMPLE_STREAM_BOX_GAP_MS
+      ) {
+        // Ultra-cheap 1-element streaming bubble check during streaming (no full text scan!)
+        worldRef.current.streamingBox = sampleStreamingBoxOnly();
+        worldRef.current.streamBoxUpdatedAt = now;
+      }
+
+      const { panels, platforms, walls, horizontalDividers, streamingBox } = worldRef.current;
       if (walls !== cachedDividerWalls) {
         cachedDividerWalls = walls;
         cachedDividers = getUniqueDividers(walls);
@@ -3849,6 +4134,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       const nowDate = Date.now();
       const solidDividers = cachedDividers;
       const isOpenNow = (divX: number, hy: number) => isDividerBreachedAt(divX, hy, now);
+      const isHorizOpenNow = (divY: number, hx: number) => isHorizontalDividerBreachedAt(divY, hx, now);
 
       // Step web-rip chunks (straining ones are driven by the pull below; torn ones fly / drag / crumble).
       const ripList = fireEmitterRef.current.rips;
@@ -4779,8 +5065,40 @@ export const RoamSpiderOverlay: React.FC = () => {
           p.y = silk.anchorY + (postDy / postDist) * maxAllowed;
         }
 
-        // SOLID COLLISIONS WHILE SWINGING: NEVER phase through panel dividers, outer walls, or solid UI blocks!
-        resolveSolidDividers(swingPrevX, 0.58);
+        // SOLID COLLISIONS WHILE SWINGING OR REELING: NEVER phase through vertical OR horizontal panel dividers!
+        const webDivHit = resolveSolidDividers(swingPrevX, 0.58);
+        const webHorizHit =
+          horizontalDividers.length > 0
+            ? resolveHorizontalDividerPenetration({
+                x: p.x,
+                prevX: swingPrevX,
+                y: p.y,
+                prevY: swingPrevY,
+                radius: FOOT_OFFSET + 2,
+                dividers: horizontalDividers,
+                isOpenAt: isHorizOpenNow,
+              })
+            : { y: p.y, blocked: false, side: -1 as const, div: null };
+        if (webHorizHit.blocked) {
+          p.y = webHorizHit.y;
+          p.vy = webHorizHit.side * Math.max(36, Math.abs(p.vy) * 0.45);
+        }
+
+        // If the silk cable itself now cuts across an unbreached vertical/horizontal divider (e.g. swung
+        // around a corner or a panel split moved), or Otto slammed into a divider while reeling/swinging,
+        // detach cleanly so the web can NEVER pull Otto through a wall without burning a hole!
+        const cableCrossesWall =
+          segmentCrossesSolidDivider(p.x, p.y, silk.anchorX, silk.anchorY, solidDividers, isOpenNow) ||
+          (horizontalDividers.length > 0 &&
+            segmentCrossesHorizontalDivider(p.x, p.y, silk.anchorX, silk.anchorY, horizontalDividers, isHorizOpenNow));
+        if (cableCrossesWall || (reel && (webDivHit.blocked || webHorizHit.blocked))) {
+          snapActiveSilk(false);
+          p.surface = 'air';
+          p.fallStartY = p.y;
+          p.fallCatchAttempted = true;
+          p.vx *= 0.45;
+          p.vy = Math.max(0, p.vy * 0.35);
+        }
 
         const swingMinX = FOOT_OFFSET + 2;
         const swingMaxX = window.innerWidth - FOOT_OFFSET - 2;
@@ -4874,34 +5192,52 @@ export const RoamSpiderOverlay: React.FC = () => {
             p.vy = Math.min(p.vy, 95);
             brainRef.current?.recordSkillOutcome('spiderman_swing', 0.9);
           }
-        } else if (reel) {
+        } else if (reel && st.active) {
           const mounted = reel.phase === 'in' && reel.mount !== 'none' && distA < 30;
           const lowered = reel.phase === 'out' && (p.y >= reel.startY - 4 || p.y >= window.innerHeight - FOOT_OFFSET - 6);
           if (mounted) {
-            // Up and over: climb onto the ledge (or the ceiling) the line was fixed to.
+            // Up and over: climb onto the ledge (or ceiling) ONLY if no solid divider blocks the mount.
+            const targetMountX =
+              reel.mount === 'ceiling'
+                ? p.x
+                : Math.max(reel.platform!.left + 6, Math.min(reel.platform!.right - 6, silk.anchorX));
+            const targetMountY =
+              reel.mount === 'ceiling' ? CEILING_Y + FOOT_OFFSET : reel.platform!.top - FOOT_OFFSET;
+            const mountBlocked =
+              segmentCrossesSolidDivider(p.x, p.y, targetMountX, targetMountY, solidDividers, isOpenNow) ||
+              (horizontalDividers.length > 0 &&
+                segmentCrossesHorizontalDivider(p.x, p.y, targetMountX, targetMountY, horizontalDividers, isHorizOpenNow));
             st.active = null;
-            p.vx = 0;
-            p.vy = 0;
-            p.angVel = 0;
-            if (reel.mount === 'ceiling') {
-              p.surface = 'ceiling';
-              p.y = CEILING_Y + FOOT_OFFSET;
-              p.targetX = Math.max(60, Math.min(window.innerWidth - 60, p.x + (Math.random() < 0.5 ? -1 : 1) * (140 + Math.random() * 200)));
-              p.wallDetachUntil = now + 850;
+            if (mountBlocked) {
+              p.surface = 'air';
+              p.vx *= 0.3;
+              p.vy = 20;
+              p.fallStartY = p.y;
+              p.fallCatchAttempted = true;
             } else {
-              const pl =
-                platforms.find((q) => q.left === reel.platform!.left && q.top === reel.platform!.top) ?? reel.platform!;
-              p.surface = 'floor';
-              p.currentPlatform = pl;
-              p.angle = 0;
-              p.y = pl.top - FOOT_OFFSET;
-              p.x = Math.max(pl.left + 6, Math.min(pl.right - 6, silk.anchorX));
-              p.targetX = p.x;
+              p.vx = 0;
+              p.vy = 0;
+              p.angVel = 0;
+              if (reel.mount === 'ceiling') {
+                p.surface = 'ceiling';
+                p.y = CEILING_Y + FOOT_OFFSET;
+                p.targetX = Math.max(60, Math.min(window.innerWidth - 60, p.x + (Math.random() < 0.5 ? -1 : 1) * (140 + Math.random() * 200)));
+                p.wallDetachUntil = now + 850;
+              } else {
+                const pl =
+                  platforms.find((q) => q.left === reel.platform!.left && q.top === reel.platform!.top) ?? reel.platform!;
+                p.surface = 'floor';
+                p.currentPlatform = pl;
+                p.angle = 0;
+                p.y = pl.top - FOOT_OFFSET;
+                p.x = targetMountX;
+                p.targetX = p.x;
+              }
+              applyImpactShock(0.22, 0, -1);
+              startCuriousPause(1600);
+              p.nextDecisionAt = Date.now() + 2600 + Math.random() * 2000;
+              brainRef.current?.recordSkillOutcome('spiderman_swing', 0.95);
             }
-            applyImpactShock(0.22, 0, -1);
-            startCuriousPause(1600);
-            p.nextDecisionAt = Date.now() + 2600 + Math.random() * 2000;
-            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.95);
           } else if (lowered || elapsedMs > silk.maxDurationMs) {
             // Back down (or out of time): let go of the line and drop the last bit.
             st.active = null;
@@ -4991,7 +5327,9 @@ export const RoamSpiderOverlay: React.FC = () => {
             vy: p.vy,
             platforms,
             walls,
+            horizontalDividers,
             isBreachedAt: isOpenNow,
+            isHorizontalBreachedAt: isHorizOpenNow,
           });
           if (catchAnchor) {
             const dC = Math.hypot(catchAnchor.x - p.x, catchAnchor.y - p.y);
@@ -5377,6 +5715,12 @@ export const RoamSpiderOverlay: React.FC = () => {
                 (activeTask.approachSide === -1 && p.x > activeTask.wallX + BODY_COLLIDE_R + 10) ||
                 (activeTask.approachSide === 1 && p.x < activeTask.wallX - BODY_COLLIDE_R - 10);
               if (clearedOtherSide) {
+                // Begin sealing the hole promptly once Otto is through so it doesn't stay passable later!
+                const passedBreach = breachesRef.current.find((item) => item.id === activeTask.breachId);
+                if (passedBreach) {
+                  passedBreach.sealingAt = Math.min(passedBreach.sealingAt, now + 180);
+                  passedBreach.expiresAt = Math.min(passedBreach.expiresAt, now + 1050);
+                }
                 brainRef.current?.recordSkillOutcome('breach_divider', 0.95);
                 setTemporaryEmotion('happy', 1800);
                 p.targetX = activeTask.destX;
@@ -6259,7 +6603,9 @@ export const RoamSpiderOverlay: React.FC = () => {
                   vy: p.vy,
                   platforms,
                   walls,
+                  horizontalDividers,
                   isBreachedAt: isOpenNow,
+                  isHorizontalBreachedAt: isHorizOpenNow,
                 });
                 if (catchAnchor) {
                   const dC = Math.hypot(catchAnchor.x - p.x, catchAnchor.y - p.y);
@@ -6366,30 +6712,45 @@ export const RoamSpiderOverlay: React.FC = () => {
       p.x = Math.max(FOOT_OFFSET + 2, Math.min(window.innerWidth - FOOT_OFFSET - 2, p.x));
       p.y = Math.max(CEILING_Y + FOOT_OFFSET, Math.min(window.innerHeight - FOOT_OFFSET - 2, p.y));
 
-      // ---- SOLID DIVIDERS: last line of defense for EVERY movement mode ----
-      // Walk/ceiling/air/swing/ragdoll each resolve dividers inline, but desk, sleep, curious pauses,
-      // wall easing, swing deflections, breach-sprint failure, a divider sliding under a stationary
-      // Otto (panel resize) and being dragged did not. Otto may only be inside a divider where a laser
-      // breach is open; only the underground tunnel phases (the tunnel IS the hole) are exempt.
+      // ---- SOLID DIVIDERS (VERTICAL & HORIZONTAL): last line of defense for EVERY movement mode ----
+      // Otto may ONLY pass through a divider where a burned breach hole is visibly open right now;
+      // only the underground tunnel phases (the tunnel IS the hole) are exempt.
       {
         const task = breachTaskRef.current;
         const underground =
           task?.kind === 'tunnel' && (task.phase === 'diving' || task.phase === 'tunneling');
         const legal = lastLegalPosRef.current;
-        if (!underground && !anticsPassingHoles(ants) && solidDividers.length > 0) {
-          const pen = resolveDividerPenetration({
-            x: p.x,
-            // While dragged, Otto belongs on the pointer's side (he hops the slab, never sits in it).
-            prevX: p.grabbed ? st.pointerTargetX : legal ? legal.x : p.x,
-            prevY: p.grabbed || !legal ? undefined : legal.y,
-            y: p.y,
-            radius: BODY_COLLIDE_R,
-            dividers: solidDividers,
-            isOpenAt: isOpenNow,
-          });
-          if (pen.blocked) {
-            p.x = pen.x;
-            if (p.vx * pen.side < 0) p.vx = 0;
+        if (!underground) {
+          if (solidDividers.length > 0) {
+            const pen = resolveDividerPenetration({
+              x: p.x,
+              // While dragged, Otto belongs on the pointer's side (he hops the slab, never sits in it).
+              prevX: p.grabbed ? st.pointerTargetX : legal ? legal.x : p.x,
+              prevY: p.grabbed || !legal ? undefined : legal.y,
+              y: p.y,
+              radius: BODY_COLLIDE_R,
+              dividers: solidDividers,
+              isOpenAt: isOpenNow,
+            });
+            if (pen.blocked) {
+              p.x = pen.x;
+              if (p.vx * pen.side < 0) p.vx = 0;
+            }
+          }
+          if (horizontalDividers.length > 0) {
+            const hPen = resolveHorizontalDividerPenetration({
+              x: p.x,
+              prevX: p.grabbed || !legal ? undefined : legal.x,
+              y: p.y,
+              prevY: p.grabbed ? st.pointerTargetY : legal ? legal.y : p.y,
+              radius: FOOT_OFFSET,
+              dividers: horizontalDividers,
+              isOpenAt: isHorizOpenNow,
+            });
+            if (hPen.blocked) {
+              p.y = hPen.y;
+              if (p.vy * hPen.side < 0) p.vy = 0;
+            }
           }
         }
         if (legal) {
@@ -6719,9 +7080,11 @@ export const RoamSpiderOverlay: React.FC = () => {
       anticsHostRef.current = null;
       (window as unknown as { __ottoMaintenanceBox?: Element | null }).__ottoMaintenanceBox = null;
       mutationObserver?.disconnect();
-      window.removeEventListener('resize', markWorldDirty);
-      window.removeEventListener('otto:typography-changed', markWorldDirty);
-      document.removeEventListener('scroll', markWorldDirty, true);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', markStructureDirty);
+      window.removeEventListener('otto:typography-changed', markStructureDirty);
+      window.removeEventListener('pointerup', markStructureDirty);
+      document.removeEventListener('scroll', onScrollPassive, true);
     };
   }, [
     enabled,
@@ -6738,6 +7101,7 @@ export const RoamSpiderOverlay: React.FC = () => {
     applyImpactShock,
     startCuriousPause,
     isDividerBreachedAt,
+    isHorizontalDividerBreachedAt,
     setTemporaryEmotion,
     scheduleTimer,
     blastTerrain,
@@ -6774,8 +7138,9 @@ export const RoamSpiderOverlay: React.FC = () => {
       }
 
       const samples = p.pointerSamples;
+      const nowGrab = performance.now();
       const geo = sampleWorldGeometry();
-      worldRef.current = { ...geo, updatedAt: performance.now() };
+      worldRef.current = { ...geo, updatedAt: nowGrab, wallsUpdatedAt: nowGrab, streamBoxUpdatedAt: nowGrab };
       p.throwWall = findContainingPanel(p.x, p.y, geo.panels);
 
       let releaseSpeed = 0;

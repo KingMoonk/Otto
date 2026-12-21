@@ -262,4 +262,27 @@ describe('GraphifyEngine', () => {
     const ids = new Set(graph.nodes.map((n) => n.id));
     expect(graph.edges.every((e) => ids.has(e.source) && ids.has(e.target))).toBe(true);
   });
+
+  it('never leaks unrelated files or another workspace graph into a fresh task prompt', () => {
+    const gameWs = makeWorkspace('graph-game-ws', {
+      'ea-store-page-draft.md': '# Early Access store page and roadmap: draft\n## Store page text\nGame blurb.\n',
+      'nvidia-dlss-release-checklist.md': '# NVIDIA DLSS Release Checklist\n## Open the Host / Join menu\nVerify frames.\n',
+      'README.md': '# Game Project\nLine 10 grade notes.\n',
+    });
+    const todoWs = makeWorkspace('graph-todo-ws', {});
+    const store = new AppStore(path.join(tmpDir, 'graph-scope-store'));
+    const g = new GraphifyEngine(store);
+    g.indexWorkspace(gameWs);
+
+    const todoPrompt =
+      'Make a small to-do list web page in this folder: index.html, style.css and app.js. Tasks can be added, ticked off and deleted, and they are saved in localStorage. Open it in the browser when it works.';
+
+    // Different workspace must receive zero file/symbol nodes from gameWs
+    expect(g.retrieveContext(todoPrompt, 6, todoWs).nodes).toEqual([]);
+    // Even inside the same workspace, generic words ("page", "list", "open") must not match store-page / checklist
+    expect(g.retrieveContext(todoPrompt, 6, gameWs).nodes).toEqual([]);
+    // A genuinely relevant query in gameWs still finds the right file
+    const relevant = g.retrieveContext('update nvidia dlss release checklist', 6, gameWs);
+    expect(relevant.nodes.some((n) => n.label === 'nvidia-dlss-release-checklist.md')).toBe(true);
+  });
 });
