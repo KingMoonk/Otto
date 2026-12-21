@@ -425,6 +425,8 @@ interface CollabCallbacks {
   onYReset?: (fileRel: string, state: Uint8Array) => void;
   /** A shared doc was saved to the host's disk; `hash` = hashText of the saved text. */
   onYSaved?: (fileRel: string, hash: string) => void;
+  /** Optional abort hook called when host leaves/stops a room while an Otto prompt is running. */
+  abortOttoPrompt?: () => void;
 }
 
 interface WireMessage {
@@ -508,6 +510,7 @@ export class CollabEngine {
     { resolve: (res: { ok: boolean; content: string; revision: number; error?: string }) => void }
   >();
   private drainingQueue = false;
+  private roomGeneration = 0;
   private colorIndex = 1;
 
   constructor(private cb: CollabCallbacks) {}
@@ -657,8 +660,18 @@ export class CollabEngine {
     const hash = hashText(text);
     const wire = JSON.stringify({ type: 'ydoc_saved', fileRel: rel, hash });
     for (const sub of entry.subscribers) {
-      if (sub === HOST_RENDERER) this.cb.onYSaved?.(rel, hash);
-      else this.hostClients.get(sub)?.ws.send(wire);
+      if (sub === HOST_RENDERER) {
+        this.cb.onYSaved?.(rel, hash);
+      } else {
+        const ws = this.hostClients.get(sub)?.ws;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(wire);
+          } catch {
+            // closing socket
+          }
+        }
+      }
     }
   }
 
@@ -692,13 +705,17 @@ export class CollabEngine {
     const current = text.toString();
     const base = entry.lastSaved ?? '';
     entry.lastSaved = content;
-    if (current === content) return true;
+    if (current === content) {
+      this.notifyYSaved(rel, content);
+      return true;
+    }
     const d = computeTextDelta(base, content);
     const rebased = rebaseDelta(base, current, d) ?? computeTextDelta(current, content);
     entry.doc.transact(() => {
       if (rebased.to > rebased.from) text.delete(rebased.from, rebased.to - rebased.from);
       if (rebased.insert) text.insert(rebased.from, rebased.insert);
     }, 'disk');
+    this.notifyYSaved(rel, content);
     return true;
   }
 
@@ -762,14 +779,33 @@ export class CollabEngine {
           resetGuest(may.reason);
           return true;
         }
+        const curLen = entry.doc.getText('content').length;
+        if (curLen + update.byteLength > MAX_COLLAB_FILE_BYTES) {
+          resetGuest('File exceeds the live-share size limit.');
+          return true;
+        }
+        // Validate against a scratch clone if update is sizable so an oversized compressed update cannot bloat the live doc
+        if (update.byteLength > 64 * 1024) {
+          const probe = new Y.Doc();
+          try {
+            Y.applyUpdate(probe, Y.encodeStateAsUpdate(entry.doc));
+            Y.applyUpdate(probe, update);
+            if (probe.getText('content').length > MAX_COLLAB_FILE_BYTES) {
+              resetGuest('File exceeds the live-share size limit.');
+              return true;
+            }
+          } catch {
+            resetGuest('Your change could not be applied; your copy was refreshed.');
+            return true;
+          } finally {
+            probe.destroy();
+          }
+        }
         try {
           Y.applyUpdate(entry.doc, update, peer.id);
         } catch {
           resetGuest('Your change could not be applied; your copy was refreshed.');
           return true;
-        }
-        if (entry.doc.getText('content').length > MAX_COLLAB_FILE_BYTES) {
-          ws.send(JSON.stringify({ type: 'error', message: 'File is now larger than the live-share limit.' }));
         }
         return true;
       }
@@ -1599,8 +1635,9 @@ export class CollabEngine {
   private async drainPromptQueue(): Promise<void> {
     if (this.drainingQueue || this.state.mode !== 'hosting') return;
     this.drainingQueue = true;
+    const gen = this.roomGeneration;
     try {
-      while (this.state.promptQueue.length > 0 && this.state.mode === 'hosting') {
+      while (this.state.promptQueue.length > 0 && this.state.mode === 'hosting' && gen === this.roomGeneration) {
         const next = this.state.promptQueue.shift()!;
         this.state.activePrompt = next;
         this.state.streamContent = '';
@@ -1616,25 +1653,31 @@ export class CollabEngine {
             copilotMode: next.copilotMode,
             activeFileRel: next.activeFileRel,
             onToken: (tok) => {
+              if (gen !== this.roomGeneration) return;
               this.state.streamContent += tok;
               this.broadcastToGuests({ type: 'stream_token', token: tok });
               this.emitState();
             },
             onThinking: (chunk) => {
+              if (gen !== this.roomGeneration) return;
               this.state.streamThinking += chunk;
               this.broadcastToGuests({ type: 'stream_thinking', chunk });
               this.emitState();
             },
             onStatus: (st) => {
+              if (gen !== this.roomGeneration) return;
               this.state.streamStatus = st;
               this.broadcastToGuests({ type: 'stream_status', status: st });
               this.emitState();
             },
             onAwareness: (ev) => {
+              if (gen !== this.roomGeneration) return;
               this.broadcastToGuests({ type: 'awareness', event: ev });
               this.cb.onAwareness(ev);
             },
           });
+
+          if (gen !== this.roomGeneration) break;
 
           const replyEntry: CollabChatEntry = {
             id: `rep-${Date.now().toString(36)}`,
@@ -1649,16 +1692,19 @@ export class CollabEngine {
           };
           this.state.messages = [...this.state.messages, replyEntry].slice(-120);
         } catch (err) {
+          if (gen !== this.roomGeneration) break;
           this.appendSystemMessage(
             `Otto prompt error: ${err instanceof Error ? err.message : String(err)}`
           );
         } finally {
-          this.state.activePrompt = null;
-          this.state.streamContent = '';
-          this.state.streamThinking = '';
-          this.state.streamStatus = '';
-          this.syncSnapshotToGuests();
-          this.emitState();
+          if (gen === this.roomGeneration) {
+            this.state.activePrompt = null;
+            this.state.streamContent = '';
+            this.state.streamThinking = '';
+            this.state.streamStatus = '';
+            this.syncSnapshotToGuests();
+            this.emitState();
+          }
         }
       }
     } finally {
@@ -1691,12 +1737,22 @@ export class CollabEngine {
     if (this.state.mode !== 'hosting') return this.getState();
     const client = this.hostClients.get(peerId);
     if (client) {
-      if (client.ws.readyState === WebSocket.OPEN) {
-        client.ws.send(JSON.stringify({ type: 'kicked', message: 'You were removed by the host.' }));
-        client.ws.close(4003, 'Kicked by host');
+      try {
+        if (client.ws.readyState === WebSocket.OPEN) {
+          client.ws.send(JSON.stringify({ type: 'kicked', message: 'You were removed by the host.' }));
+          client.ws.close(4003, 'Kicked by host');
+        } else {
+          client.ws.terminate();
+        }
+      } catch {
+        // ignore closing errors
       }
       this.hostClients.delete(peerId);
     }
+    for (const entry of this.yDocs.values()) {
+      entry.subscribers.delete(peerId);
+    }
+    this.evictIdleYDocs();
     this.state.peers = this.state.peers.filter((p) => p.id !== peerId);
     this.syncSnapshotToGuests();
     this.emitState();
@@ -1997,10 +2053,12 @@ export class CollabEngine {
 
       ws.once('close', (code, reasonBuf) => {
         const reason = reasonBuf?.toString('utf8') || '';
+        const errText = reason || 'Disconnected from host';
+        this.clearGuestPending(errText);
         if (!settled) {
           finish(false, reason || `Connection closed (${code})`);
         } else if (this.state.mode === 'joined') {
-          this.state = { ...createOffState(), error: reason || 'Disconnected from host' };
+          this.state = { ...createOffState(), error: errText };
           this.emitState();
         }
         if (this.guestWs === ws) this.guestWs = null;
@@ -2180,7 +2238,28 @@ export class CollabEngine {
     }
   }
 
+  private clearGuestPending(reason: string): void {
+    this.guestDocs.clear();
+    for (const done of this.pendingYOpens.values()) done({ ok: false, error: reason });
+    this.pendingYOpens.clear();
+    for (const done of this.pendingRemoteTools.values()) done(reason);
+    this.pendingRemoteTools.clear();
+    this.pendingResyncs.clear();
+    for (const p of this.pendingFileOpens.values()) {
+      p.resolve({ ok: false, content: '', revision: 0, error: reason });
+    }
+    this.pendingFileOpens.clear();
+  }
+
   async leaveOrStop(): Promise<CollabRoomState> {
+    this.roomGeneration += 1;
+    if (this.state.activePrompt) {
+      try {
+        this.cb.abortOttoPrompt?.();
+      } catch {
+        // ignore
+      }
+    }
     if (this.guestWs) {
       try {
         this.guestWs.close(1000, 'Left room');
@@ -2203,19 +2282,9 @@ export class CollabEngine {
       await new Promise<void>((resolve) => s.close(() => resolve()));
     }
     this.openDocs.clear();
-    this.guestDocs.clear();
     for (const entry of this.yDocs.values()) entry.doc.destroy();
     this.yDocs.clear();
-    for (const done of this.pendingYOpens.values()) done({ ok: false, error: 'Left collab room' });
-    this.pendingYOpens.clear();
-    for (const done of this.pendingRemoteTools.values()) done('Left the collab room.');
-    this.pendingRemoteTools.clear();
-    this.pendingResyncs.clear();
-    // Resolve (not just drop) in-flight opens; their timeout only fires while still registered.
-    for (const p of this.pendingFileOpens.values()) {
-      p.resolve({ ok: false, content: '', revision: 0, error: 'Left collab room' });
-    }
-    this.pendingFileOpens.clear();
+    this.clearGuestPending('Left collab room');
 
     this.state = createOffState();
     this.emitState();

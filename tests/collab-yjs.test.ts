@@ -397,3 +397,71 @@ describe('review mode for Otto edits', () => {
     await host.dispose();
   }, 30000);
 });
+
+describe('collab stability & teardown guards', () => {
+  it('aborts in-flight host prompt on leaveOrStop, ignores stale callbacks, and fails pending guest opens immediately on disconnect', async () => {
+    const ws = path.join(tmpRoot, 'ws-teardown');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'hello.txt'), 'hi\n', 'utf8');
+
+    const store = new AppStore(path.join(tmpRoot, 'store-teardown'));
+    const safety = new SafetyEngine(store);
+    let aborted = 0;
+    let resolvePrompt: ((v: { content: string }) => void) | null = null;
+    let capturedOnToken: ((tok: string) => void) | null = null;
+
+    const host = new CollabEngine({
+      getConfig: () => ({ ...store.getConfig(), workspacePath: ws }),
+      safety,
+      runOttoPrompt: async (p) => {
+        capturedOnToken = p.onToken;
+        return new Promise((r) => {
+          resolvePrompt = r;
+        });
+      },
+      abortOttoPrompt: () => {
+        aborted += 1;
+      },
+      onStateChanged: () => {},
+      onFileSync: () => {},
+      onAwareness: () => {},
+      onSpiderCommand: () => {},
+    });
+    const guest = new CollabEngine({
+      getConfig: () => ({ ...store.getConfig(), workspacePath: ws }),
+      safety,
+      runOttoPrompt: async () => ({ content: '' }),
+      onStateChanged: () => {},
+      onFileSync: () => {},
+      onAwareness: () => {},
+      onSpiderCommand: () => {},
+    });
+
+    const hosted = await host.startHosting({ port: 0, defaultGuestRole: 'editor' });
+    await guest.joinRoom({ inviteOrHost: `127.0.0.1:${hosted.state.port}`, token: hosted.state.token, displayName: 'G' });
+
+    host.sendOttoPrompt({ prompt: 'long task' });
+    await waitFor(() => Boolean(capturedOnToken));
+
+    // Stopping host room aborts in-flight prompt and disconnects guest cleanly
+    const t0 = Date.now();
+    const pendingOpen = guest.openRemoteFile('hello.txt');
+    await host.leaveOrStop();
+    const openRes = await pendingOpen;
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(aborted).toBe(1);
+    expect(host.getState().mode).toBe('off');
+
+    // Late token / completion from the aborted prompt must not pollute the stopped room
+    capturedOnToken?.('stale token');
+    resolvePrompt?.({ content: 'stale reply' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.getState().streamContent).toBe('');
+    expect(host.getState().messages).toHaveLength(0);
+    // openRes either succeeded right before close or failed fast without hanging
+    expect(typeof openRes.ok).toBe('boolean');
+
+    await guest.dispose();
+    await host.dispose();
+  }, 15000);
+});

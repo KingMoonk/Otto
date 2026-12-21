@@ -157,6 +157,7 @@ function startWorkspaceWatcher(workspacePath: string): void {
             fullContent,
             timestamp: Date.now(),
           });
+          collabEngine.broadcastHostDiskEdit(rel, fullContent, 'Host');
         }
       } catch {
         // ignore unreadable
@@ -170,6 +171,7 @@ function startWorkspaceWatcher(workspacePath: string): void {
       treeTimer = setTimeout(() => {
         treeTimer = null;
         broadcast('fs:treeChanged', { workspacePath });
+        collabEngine.refreshWorkspaceTree();
       }, 400);
     };
     workspaceWatcher.on('add', (filePath) => {
@@ -377,6 +379,7 @@ const collabEngine: CollabEngine = new CollabEngine({
   onYUpdate: (fileRel, update) => broadcast('collab:yUpdate', { fileRel, update }),
   onYReset: (fileRel, state) => broadcast('collab:yReset', { fileRel, state }),
   onYSaved: (fileRel, hash) => broadcast('collab:ySaved', { fileRel, hash }),
+  abortOttoPrompt: () => agentRunner.abort(),
   onAwareness: (ev) => broadcast('agent:awareness', ev),
   onSpiderCommand: (cmd) =>
     broadcast('agent:uiAction', { type: 'spider_command', spiderCommand: cmd }),
@@ -1913,6 +1916,12 @@ function registerIpcHandlers(): void {
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       fs.writeFileSync(filePath, content, 'utf8');
+      const ws = path.resolve(store.getConfig().workspacePath);
+      const abs = path.resolve(filePath);
+      if (abs.toLowerCase() === ws.toLowerCase() || abs.toLowerCase().startsWith(`${ws.toLowerCase()}${path.sep}`)) {
+        const rel = path.relative(ws, abs).replace(/\\/g, '/');
+        collabEngine.broadcastHostDiskEdit(rel, content, 'Host');
+      }
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Write error' };
