@@ -57,8 +57,14 @@ describe('/goal', () => {
 });
 
 describe('/goal marker notes', () => {
-  it('drops Markdown bold around the evidence', () => {
+  it('drops Markdown bold, backticks, and bullets around the evidence', () => {
     const s = nextGoalStep(newGoal('x', 's', 0), reply('a', '**GOAL: DONE — prints count 5**'), 1);
-    expect(s).toMatchObject({ action: 'finish', goal: { note: 'prints count 5' } });
+    expect(s).toMatchObject({ action: 'finish', goal: { status: 'done', note: 'prints count 5' } });
+
+    const s2 = nextGoalStep(newGoal('x', 's', 0), reply('b', '`GOAL: DONE — all 9 tests pass`'), 2);
+    expect(s2).toMatchObject({ action: 'finish', goal: { status: 'done', note: 'all 9 tests pass' } });
+
+    const s3 = nextGoalStep(newGoal('x', 's', 0), reply('c', '- `GOAL: BLOCKED — need token`'), 3);
+    expect(s3).toMatchObject({ action: 'finish', goal: { status: 'blocked', note: 'need token' } });
   });
 });

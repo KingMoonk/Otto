@@ -1993,57 +1993,59 @@ function registerIpcHandlers(): void {
         toolEngine.clearSessionAllowances();
         broadcast('sync:config', updated);
       });
-      if (res.output) {
-        broadcast('shell:output', {
-          sessionId,
-          data: `\n$ ${trimmed}\n${res.output}\n`,
-          stream: 'system',
-        });
-      }
-      if (res.action === 'pull_model' && res.payload?.model) {
-        const modelTag = String(res.payload.model);
-        void ollama.pullModel(store.getConfig().ollamaBaseUrl, modelTag, (ev) => {
-          broadcast('ollama:pullProgress', ev);
-          if (ev.done) {
-            broadcast('shell:output', {
-              sessionId,
-              data: ev.error
-                ? `[Ollama] Pull failed: ${ev.error}\n`
-                : `[Ollama] Model "${modelTag}" installed successfully!\n`,
-              stream: 'system',
-            });
-          }
-        });
-      } else if (res.action === 'graph_cmd') {
-        const sub = String(res.payload?.sub || 'stats');
-        if (sub === 'rebuild') {
-          const g = graphify.indexWorkspace(store.getConfig().workspacePath);
-          broadcast('sync:graph', g);
+      if (res.handled) {
+        if (res.output) {
           broadcast('shell:output', {
             sessionId,
-            data: `[Graphify] Indexed ${g.nodes.length} nodes and ${g.edges.length} edges.\n`,
-            stream: 'system',
-          });
-        } else if (sub === 'search') {
-          const q = String(res.payload?.query || '');
-          const hit = graphify.retrieveContext(q, 5);
-          broadcast('shell:output', {
-            sessionId,
-            data: `${hit.contextBlock || 'No matches.'}\n`,
-            stream: 'system',
-          });
-        } else {
-          const g = graphify.getGraph();
-          broadcast('shell:output', {
-            sessionId,
-            data: `[Graphify] Nodes: ${g.nodes.length} | Edges: ${g.edges.length} | Workspace: ${g.workspacePath}\n`,
+            data: `\n$ ${trimmed}\n${res.output}\n`,
             stream: 'system',
           });
         }
-      } else if (res.action === 'toggle_voice_hud') {
-        toggleVoiceHudWindow(true);
+        if (res.action === 'pull_model' && res.payload?.model) {
+          const modelTag = String(res.payload.model);
+          void ollama.pullModel(store.getConfig().ollamaBaseUrl, modelTag, (ev) => {
+            broadcast('ollama:pullProgress', ev);
+            if (ev.done) {
+              broadcast('shell:output', {
+                sessionId,
+                data: ev.error
+                  ? `[Ollama] Pull failed: ${ev.error}\n`
+                  : `[Ollama] Model "${modelTag}" installed successfully!\n`,
+                stream: 'system',
+              });
+            }
+          });
+        } else if (res.action === 'graph_cmd') {
+          const sub = String(res.payload?.sub || 'stats');
+          if (sub === 'rebuild') {
+            const g = graphify.indexWorkspace(store.getConfig().workspacePath);
+            broadcast('sync:graph', g);
+            broadcast('shell:output', {
+              sessionId,
+              data: `[Graphify] Indexed ${g.nodes.length} nodes and ${g.edges.length} edges.\n`,
+              stream: 'system',
+            });
+          } else if (sub === 'search') {
+            const q = String(res.payload?.query || '');
+            const hit = graphify.retrieveContext(q, 5, store.getConfig().workspacePath);
+            broadcast('shell:output', {
+              sessionId,
+              data: `${hit.contextBlock || 'No matches.'}\n`,
+              stream: 'system',
+            });
+          } else {
+            const g = graphify.getGraph();
+            broadcast('shell:output', {
+              sessionId,
+              data: `[Graphify] Nodes: ${g.nodes.length} | Edges: ${g.edges.length} | Workspace: ${g.workspacePath}\n`,
+              stream: 'system',
+            });
+          }
+        } else if (res.action === 'toggle_voice_hud') {
+          toggleVoiceHudWindow(true);
+        }
+        return { handledSlash: true, output: res.output, action: res.action };
       }
-      return { handledSlash: true, output: res.output, action: res.action };
     }
 
     const cwd = store.getConfig().workspacePath;
@@ -2062,14 +2064,19 @@ function registerIpcHandlers(): void {
       broadcast('shell:output', out);
     });
   });
-  ipcMain.handle('safety:slash', (_ev, input: string) =>
-    handleHooksSlash(input) ??
-    handleAgentsSlash(input) ??
-    safety.handleSlashCommand(input, (updated) => {
-      toolEngine.clearSessionAllowances();
-      broadcast('sync:config', updated);
-    })
-  );
+  ipcMain.handle('safety:slash', (_ev, input: string) => {
+    const res =
+      handleHooksSlash(input) ??
+      handleAgentsSlash(input) ??
+      safety.handleSlashCommand(input, (updated) => {
+        toolEngine.clearSessionAllowances();
+        broadcast('sync:config', updated);
+      });
+    if (res.handled && res.action === 'toggle_voice_hud') {
+      toggleVoiceHudWindow(true);
+    }
+    return res;
+  });
   ipcMain.handle('safety:auditGet', () => store.getAuditLogs());
   ipcMain.handle('safety:auditClear', () => store.clearAuditLogs());
 

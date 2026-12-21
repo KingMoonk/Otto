@@ -311,8 +311,19 @@ export function resolveOllamaCli(
   return 'ollama';
 }
 
+export function isLoopbackOllamaUrl(baseUrl: string): boolean {
+  try {
+    const u = new URL((baseUrl || 'http://127.0.0.1:11434').trim());
+    const host = u.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]' || host === '0.0.0.0';
+  } catch {
+    return true;
+  }
+}
+
 export class OllamaClient {
   private pullRequests = new Map<string, http.ClientRequest>();
+  private startingServerPromises = new Map<string, Promise<{ started: boolean; message: string }>>();
   private logger?: DiagnosticLogger;
 
   setLogger(logger: DiagnosticLogger): void {
@@ -410,9 +421,29 @@ export class OllamaClient {
   }
 
   async startOllamaServer(baseUrl = 'http://127.0.0.1:11434'): Promise<{ started: boolean; message: string }> {
+    const cleanUrl = (baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    const inFlight = this.startingServerPromises.get(cleanUrl);
+    if (inFlight) return inFlight;
+
+    const task = this.startOllamaServerInternal(cleanUrl).finally(() => {
+      if (this.startingServerPromises.get(cleanUrl) === task) {
+        this.startingServerPromises.delete(cleanUrl);
+      }
+    });
+    this.startingServerPromises.set(cleanUrl, task);
+    return task;
+  }
+
+  private async startOllamaServerInternal(baseUrl: string): Promise<{ started: boolean; message: string }> {
     const cur = await this.getStatus(baseUrl);
     if (cur.online) {
       return { started: true, message: `Ollama v${cur.version || ''} is already running.` };
+    }
+
+    if (!isLoopbackOllamaUrl(baseUrl)) {
+      const message = `Remote Ollama server at ${baseUrl} is unreachable. Start Ollama on that host or switch Ollama URL back to http://127.0.0.1:11434.`;
+      this.logger?.warn('ollama', message);
+      return { started: false, message };
     }
 
     this.logger?.info('ollama', 'Starting `ollama serve` in background...');
@@ -572,6 +603,13 @@ export class OllamaClient {
 
       if (streamError) {
         return { ok: false, error: streamError };
+      }
+
+      if (!sawSuccess) {
+        const msg = `Pull stream for "${cleanModel}" ended before completion.`;
+        this.logger?.error('ollama:pull', msg);
+        onProgress({ model: cleanModel, status: 'error', error: msg, done: true });
+        return { ok: false, error: msg };
       }
 
       this.logger?.info(

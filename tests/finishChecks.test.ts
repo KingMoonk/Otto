@@ -60,6 +60,19 @@ describe('page check before finishing', () => {
     expect(checkWebPages(dir, ['app.js'])).toEqual([]);
   });
 
+  it('resolves root-relative asset paths against project root and ignores directory targets without EISDIR', () => {
+    const dir = project({
+      'pages/index.html': '<link rel="stylesheet" href="/css/app.css"><script src="/js/app.js"></script><script src="js"></script>',
+      'css/app.css': 'body { color: white; }',
+      'js/app.js': 'console.log("ok");',
+    });
+    fs.mkdirSync(path.join(dir, 'pages', 'js'), { recursive: true });
+    const issues = checkWebPages(dir, ['pages/index.html']);
+    expect(issues.some((i) => i.includes('/css/app.css'))).toBe(false);
+    expect(issues.some((i) => i.includes('/js/app.js'))).toBe(false);
+    expect(issues.some((i) => i.includes('"js"'))).toBe(true);
+  });
+
   it('does not flag ids the code creates itself, or projects with no web files changed', () => {
     const dir = project({
       'index.html': '<script src="a.js"></script>',

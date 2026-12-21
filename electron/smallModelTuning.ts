@@ -16,10 +16,16 @@ export function detectModelParamBillions(modelTag: string): number | null {
     if (Number.isFinite(n) && n > 0 && n < 1000) return n;
   }
 
+  // Sub-1B models expressed in millions, e.g. :270m, -360m, :600m, granite4:350m
+  const millionMatch = tag.match(/(?:^|[:/_\-.])(\d+(?:\.\d+)?)m(?=$|[:/_\-.])/);
+  if (millionMatch) {
+    const n = Number(millionMatch[1]);
+    if (Number.isFinite(n) && n >= 50 && n <= 999) return Number((n / 1000).toFixed(3));
+  }
+
   // Known named compact models without an explicit `:Nb` suffix
   if (/phi4-mini/.test(tag)) return 3.8;
   if (/granite4:micro/.test(tag)) return 3.0;
-  if (/granite4:350m|350m/.test(tag)) return 0.35;
   if (/mythos-nano/.test(tag)) return 3.0;
 
   return null;
@@ -67,7 +73,7 @@ export function compactToolSchemasForSmallModel(
       for (const [k, prop] of Object.entries(rawParams.properties)) {
         const copy: Record<string, unknown> = { ...prop };
         if (typeof copy.description === 'string') {
-          copy.description = trimSentence(copy.description, 68);
+          copy.description = trimSentence(copy.description, 44);
         }
         nextProps[k] = copy;
       }
@@ -76,7 +82,7 @@ export function compactToolSchemasForSmallModel(
       type: 'function',
       function: {
         name: schema.function.name,
-        description: trimSentence(schema.function.description, 108),
+        description: trimSentence(schema.function.description, 72),
         parameters: {
           ...rawParams,
           ...(rawParams?.properties ? { properties: nextProps } : {}),
@@ -86,10 +92,11 @@ export function compactToolSchemasForSmallModel(
   });
 
   const afterLen = JSON.stringify(tools).length;
+  const savedChars = Math.max(0, beforeLen - afterLen);
   return {
-    tools,
-    compacted: true,
-    savedChars: Math.max(0, beforeLen - afterLen),
+    tools: savedChars > 0 ? tools : schemas,
+    compacted: savedChars > 0,
+    savedChars,
   };
 }
 

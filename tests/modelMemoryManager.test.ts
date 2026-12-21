@@ -113,6 +113,33 @@ describe('ModelMemoryManager (idle unload + typing pre-warm)', () => {
     expect(h.running.has('qwen3.5:9b')).toBe(true);
   });
 
+  it('stops unloading remaining models mid-tick if work starts between unloads', async () => {
+    const h = makeHarness({ idleUnloadMinutes: 1, runningModels: ['qwen3.5:9b', 'qwen3.5:4b'] });
+    let calls = 0;
+    let clock = 1_000_000;
+    const origRunning = ['qwen3.5:9b', 'qwen3.5:4b'];
+    const mgr2 = new ModelMemoryManager({
+      getConfig: () => h.cfg,
+      getOllamaStatus: async () => ({
+        online: true,
+        baseUrl: h.cfg.ollamaBaseUrl,
+        installedModels: [],
+        runningModels: origRunning.map((name) => ({ name, size: 1e9, size_vram: 1e9 })),
+      }),
+      unloadModel: async (_u, name) => {
+        calls += 1;
+        return { ok: Boolean(name) };
+      },
+      warmModel: async () => ({ ok: true }),
+      isBusy: () => calls > 0,
+      now: () => clock,
+    });
+    clock += 5 * 60_000;
+    const res = await mgr2.tick();
+    expect(res.unloaded).toEqual(['qwen3.5:9b']);
+    expect(calls).toBe(1);
+  });
+
   it('pre-warms an unloaded active model when the user starts typing, and skips if already loaded', async () => {
     const h = makeHarness({ idleUnloadMinutes: 2, runningModels: [] });
     const first = await h.mgr.warmActiveModel('typing');

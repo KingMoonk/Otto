@@ -190,6 +190,10 @@ export class ModelMemoryManager {
 
       const unloaded: string[] = [];
       for (const rm of status.runningModels) {
+        if (this.deps.isBusy() || this.warmingModel) {
+          this.lastActivityAt = this.now();
+          break;
+        }
         const res = await this.deps.unloadModel(cfg.ollamaBaseUrl, rm.name);
         if (res.ok) unloaded.push(rm.name);
       }
@@ -250,7 +254,11 @@ export class ModelMemoryManager {
       return { action: 'busy', model: this.warmingModel || cfg.activeModel };
     }
 
-    const target = (cfg.activeModel || '').trim();
+    const target = (
+      cfg.intelligence.dualModelRouting && cfg.intelligence.fastModel
+        ? cfg.intelligence.fastModel
+        : cfg.activeModel || ''
+    ).trim();
     if (!target) return { action: 'unavailable' };
 
     const now = this.now();

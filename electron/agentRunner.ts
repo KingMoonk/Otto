@@ -1026,7 +1026,6 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     let autoHydrations = 0;
     /** An Ottobot asked the lead something and the lead has not answered it yet. */
     let openBotQuestion = '';
-    let questionNudged = false;
     let lastLaunchCommand: string | null = null;
     // Each steer buys a couple of extra steps (capped) so a late steer still gets acted on.
     let steerBonus = 0;
@@ -1183,15 +1182,22 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         const bigger = await this.pickStuckEscalationModel(config, chosenModel, curTaskClass);
         if (bigger) {
           escalatedOnce = true;
-          stepModel = bigger;
+          if (bigger !== stepModel) {
+            stepModel = bigger;
+            thinkUnsupported = false;
+            nativeToolsUnsupported = false;
+            await this.ollama.ensureVramHeadroomFor(config.ollamaBaseUrl, bigger);
+          }
           stepKeepAlive = '1m';
           emitRsiEvent({ kind: 'stuck_escalation', detail: `Escalated to ${bigger} at step ${step + 1}` });
           this.logger?.info('agent', `Stuck-step auto-escalation: switching step ${step + 1} to "${bigger}"`);
           callbacks.onStatus(`Stuck after ${stuckFailures} retries — escalating step to ${bigger}...`);
         }
-      } else if (escalatedOnce && stuckFailures === 0) {
+      } else if (escalatedOnce && stuckFailures === 0 && stepModel !== chosenModel) {
         // Return cleanly to the fast GPU model once unstuck!
         stepModel = chosenModel;
+        thinkUnsupported = false;
+        nativeToolsUnsupported = false;
       }
 
       // KV-Cache–Friendly Context Management + Pinned Horizon Working-Memory Ledger:
@@ -1917,19 +1923,22 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
               : {};
           // Waiting on Ottobots can take minutes: keep the status saying what each one is doing.
           const botTicker =
-            call.name === 'wait_for_ottobots' && this.rabbitManager
+            !pre.block && call.name === 'wait_for_ottobots' && this.rabbitManager
               ? setInterval(() => {
                   const now = this.rabbitManager?.activitySummary();
                   if (now) callbacks.onStatus(`Waiting for Ottobots: ${now}`);
                 }, 1500)
               : null;
-          const execRes = pre.block
-            ? { status: 'error' as const, result: `Blocked by a PreToolUse hook: ${pre.block}`, durationMs: 0 }
-            : preExecuted.has(callIdx)
-              ? await preExecuted.get(callIdx)!
-              : await this.tools.executeTool(config, def, callArgs, false, controller.signal).finally(() => {
-                  if (botTicker) clearInterval(botTicker);
-                });
+          let execRes: { status: ToolCallRecord['status']; result: string; durationMs: number };
+          try {
+            execRes = pre.block
+              ? { status: 'error' as const, result: `Blocked by a PreToolUse hook: ${pre.block}`, durationMs: 0 }
+              : preExecuted.has(callIdx)
+                ? await preExecuted.get(callIdx)!
+                : await this.tools.executeTool(config, def, callArgs, false, controller.signal);
+          } finally {
+            if (botTicker) clearInterval(botTicker);
+          }
           if (
             execRes.status === 'completed' &&
             FILE_MUTATING_TOOLS.has(call.name) &&
@@ -2293,7 +2302,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         // Screenshots from a tool: a vision model sees them as images, anything else gets told it can't.
         const toolImgs = this.tools.takeToolImages();
         if (toolImgs.length > 0) {
-          if (await this.modelSeesImages(config.ollamaBaseUrl, chosenModel)) {
+          if (await this.modelSeesImages(config.ollamaBaseUrl, stepModel)) {
             ollamaMessages.push({ role: 'user', content: `[Image from ${call.name}: look at it to verify the result]`, images: toolImgs.slice(0, 2).map((i) => i.base64) });
           } else {
             const last = ollamaMessages[ollamaMessages.length - 1];
@@ -2369,6 +2378,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             },
           ],
           think: false,
+          keepAlive: resolveOllamaKeepAlive(config.intelligence.idleUnloadMinutes),
           options: {
             ...resolveSampling(config, stepModel, false),
             num_ctx: stepNumCtx,
@@ -2462,6 +2472,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             },
             numCtx: Math.min(totalCtx, 8192),
             numGpu: config.numGpu,
+            keepAlive: resolveOllamaKeepAlive(config.intelligence.idleUnloadMinutes),
             signal: controller.signal,
           });
           if (critique) {
@@ -2742,6 +2753,7 @@ ${existingTool ? `\nCURRENT TOOL IN CANVAS TO EDIT:\n${JSON.stringify({ name: ex
       model: config.activeModel,
       think: false,
       format: toolJsonSchema,
+      keepAlive: resolveOllamaKeepAlive(config.intelligence.idleUnloadMinutes),
       messages,
       options: {
         temperature: 0.2,

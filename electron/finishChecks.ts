@@ -92,14 +92,26 @@ export function checkWebPages(root: string, changed: string[]): string[] {
     const ids = new Set([...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]));
     const scripts: { code: string; name: string; baseDir: string; module: boolean }[] = [];
 
+    const resolveAsset = (ref: string): string => {
+      const clean = ref.split(/[?#]/)[0];
+      return clean.startsWith('/') ? path.resolve(root, clean.replace(/^\/+/, '')) : path.resolve(dir, clean);
+    };
+    const isRegularFile = (p: string): boolean => {
+      try {
+        return fs.statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    };
+
     for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {
       const tag = m[1];
       const isModule = /\btype\s*=\s*["']module["']/i.test(tag);
       const src = ATTR(`<${tag}>`, 'src');
       if (src) {
         if (!isLocal(src)) continue;
-        const file = path.resolve(dir, src.split(/[?#]/)[0]);
-        if (!fs.existsSync(file)) {
+        const file = resolveAsset(src);
+        if (!isRegularFile(file)) {
           issues.push(`${page} loads "${src}", which does not exist.`);
           continue;
         }
@@ -116,7 +128,7 @@ export function checkWebPages(root: string, changed: string[]): string[] {
     for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
       if (!/\brel\s*=\s*["']stylesheet["']/i.test(m[0])) continue;
       const href = ATTR(m[0], 'href');
-      if (href && isLocal(href) && !fs.existsSync(path.resolve(dir, href.split(/[?#]/)[0]))) {
+      if (href && isLocal(href) && !isRegularFile(resolveAsset(href))) {
         issues.push(`${page} links the stylesheet "${href}", which does not exist.`);
       }
     }
