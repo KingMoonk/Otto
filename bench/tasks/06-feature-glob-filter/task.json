@@ -8,6 +8,7 @@
   "testCommand": [
     "node",
     "--test",
+    "test/glob.test.mjs",
     "test/hidden_glob.test.mjs"
   ],
   "initGit": true,

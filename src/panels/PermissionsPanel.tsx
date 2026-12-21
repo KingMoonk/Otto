@@ -396,7 +396,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 <label key={item.key} className="flex items-center gap-2 cursor-pointer text-slate-200">
                   <input
                     type="checkbox"
-                    checked={Boolean(config.safety[item.key as keyof typeof config.safety])}
+                    checked={Boolean(config.safety[item.key as keyof typeof config.safety] ?? item.key === 'allowInlineCode')}
                     onChange={(e) =>
                       void updateConfig((c) => ({
                         ...c,

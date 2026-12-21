@@ -8,7 +8,8 @@
   "testCommand": [
     "node",
     "--test",
-    "test/hidden_limiter.test.mjs"
+    "test/hidden_limiter.test.mjs",
+    "test/limiter.test.mjs"
   ],
   "initGit": true,
   "activeFile": "src/limiter.mjs"

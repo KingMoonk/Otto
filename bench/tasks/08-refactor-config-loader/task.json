@@ -8,7 +8,8 @@
   "testCommand": [
     "node",
     "--test",
-    "test/hidden_config.test.mjs"
+    "test/hidden_config.test.mjs",
+    "test/options.test.mjs"
   ],
   "initGit": true,
   "activeFile": "src/config.mjs"

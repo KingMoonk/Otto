@@ -8,6 +8,7 @@
   "testCommand": [
     "node",
     "--test",
+    "test/csv.test.mjs",
     "test/hidden_csv.test.mjs"
   ],
   "initGit": true,

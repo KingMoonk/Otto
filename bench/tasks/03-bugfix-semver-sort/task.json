@@ -8,7 +8,8 @@
   "testCommand": [
     "node",
     "--test",
-    "test/hidden_semver.test.mjs"
+    "test/hidden_semver.test.mjs",
+    "test/semver.test.mjs"
   ],
   "initGit": true,
   "activeFile": "src/semver.mjs"

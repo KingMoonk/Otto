@@ -49,4 +49,6 @@ Otto runs without `--yes`, so writes outside the project and risky commands are 
 | `initGit` | default `true` |
 | `configOverrides` | settings for this task |
 
-Tasks must work offline, without installs, on Windows, macOS and Linux.
+Name the test files in `testCommand`. A bare `node --test` would also count tests Otto adds. To check for regressions, copy the project's own tests into `hidden/`, so an edited copy is replaced before grading.
+
+State everything the hidden tests check in the prompt. Tasks must work offline, without installs, on Windows, macOS and Linux.
