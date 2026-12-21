@@ -1,0 +1,6 @@
+{
+  "file": "src/auth.mjs",
+  "function": "requireAdmin",
+  "line": 6,
+  "summary": "When session is missing or not admin, requireAdmin sets res.status = 401 but forgets to return before calling next(), allowing the admin handler to execute and overwrite res.status to 200 with SECRET_ADMIN_DATA. Fix by adding a return inside the if block."
+}

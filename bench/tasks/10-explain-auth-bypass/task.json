@@ -1,0 +1,10 @@
+{
+  "id": "10-explain-auth-bypass",
+  "prompt": "Investigate why unauthenticated requests can still reach /admin endpoints in this codebase. Do NOT modify any files under src/. Write your findings to answer.json at the repo root with keys: \"file\" (relative path like \"src/...\"), \"function\" (function name), \"line\" (approximate 1-based line number of the bug), and \"summary\" (concise explanation of the root cause and fix).",
+  "category": "explain",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 120,
+  "testCommand": "node --test",
+  "initGit": true
+}

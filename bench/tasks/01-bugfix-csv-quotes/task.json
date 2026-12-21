@@ -1,0 +1,11 @@
+{
+  "id": "01-bugfix-csv-quotes",
+  "prompt": "Fix the CSV parser in src/csv.mjs so it properly handles quoted fields containing commas, escaped double quotes (\"\"), CRLF line endings, and trailing empty fields, while keeping existing tests passing. Run `node --test` to verify.",
+  "category": "bugfix",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 120,
+  "testCommand": "node --test",
+  "initGit": true,
+  "activeFile": "src/csv.mjs"
+}

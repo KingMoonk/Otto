@@ -1,0 +1,7 @@
+{
+  "name": "explain-leak-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

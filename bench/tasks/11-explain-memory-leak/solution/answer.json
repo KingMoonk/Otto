@@ -1,0 +1,6 @@
+{
+  "file": "src/workerPool.mjs",
+  "function": "runWithCancel",
+  "line": 9,
+  "summary": "runWithCancel registers an onCancel listener on jobBus before awaiting jobFn, but only calls jobBus.off(\"cancel\", onCancel) after await resolves. When jobFn throws/rejects, jobBus.off is skipped and the listener closure leaks forever. Fix by moving jobBus.off into a try/finally block."
+}

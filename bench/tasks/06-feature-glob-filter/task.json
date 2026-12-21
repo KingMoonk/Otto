@@ -1,0 +1,11 @@
+{
+  "id": "06-feature-glob-filter",
+  "prompt": "Implement matchGlob(filePath, pattern) and filterPaths(paths, patterns) in src/glob.mjs. Support `*` (any chars except `/`), `**` (any chars across segments including zero segments), `?` (single non-`/` char), normalized slashes, and ordered `!pattern` negation rules in filterPaths (a path is included if its last matching rule is positive, and excluded if its last matching rule is negated or no positive rule matched). Verify with `node --test`.",
+  "category": "feature",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 150,
+  "testCommand": "node --test",
+  "initGit": true,
+  "activeFile": "src/glob.mjs"
+}
