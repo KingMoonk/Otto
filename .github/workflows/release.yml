@@ -45,6 +45,10 @@ jobs:
       - name: Build web and Electron
         run: npm run build
 
+      - name: Build native Rust helper (Windows)
+        if: runner.os == 'Windows'
+        run: npm run build:native
+
       - name: Package & publish installer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

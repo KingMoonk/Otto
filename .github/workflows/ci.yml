@@ -20,6 +20,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build native Rust helper
+        run: npm run build:native
+
       - name: Typecheck
         run: npm run typecheck
 

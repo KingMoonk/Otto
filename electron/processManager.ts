@@ -4,6 +4,7 @@ import path from 'node:path';
 import { buildPowerShellArgs, childEnv, killProcessTree, translateForPowerShell } from './shellManager';
 import { psHost } from './psHost';
 import { PROC_TYPES } from './winTypes';
+import { runNativeCapture, runNativeWindows } from './nativeHelper';
 
 const CAPTURE_TYPES = `Add-Type -AssemblyName System.Drawing
 if (-not ('OttoWin' -as [type])) { Add-Type @"
@@ -121,6 +122,8 @@ export class ProcessManager {
 
   /** Quick check of specific pids (no process-tree walk). */
   private async windowsOfPids(pids: number[]): Promise<ProcessWindow[]> {
+    const nativeOut = await runNativeWindows(pids);
+    if (nativeOut !== null) return parseWindowLines(nativeOut);
     const hosted = await psHost.run(
       `foreach ($p in @(${pids.map((n) => Math.floor(n)).join(',')})) { [OttoProc]::Windows($p) }`,
       15_000,
@@ -134,6 +137,8 @@ export class ProcessManager {
   }
 
   private async queryWindows(rootPid: number): Promise<ProcessWindow[]> {
+    const nativeOut = await runNativeWindows([rootPid]);
+    if (nativeOut !== null) return parseWindowLines(nativeOut);
     const hosted = await psHost.run(`[OttoProc]::Windows(${Math.floor(rootPid)})`, 15_000, [PROC_TYPES]);
     if (hosted !== null && !hosted.startsWith('OTTOERR')) return parseWindowLines(hosted);
     const rec = { pid: rootPid };
@@ -158,6 +163,8 @@ export class ProcessManager {
 
   async captureWindowPng(pid: number): Promise<{ b64: string; uniform: number; sig: string }> {
     if (os.platform() !== 'win32') return { b64: '', uniform: 0, sig: '' };
+    const native = await runNativeCapture(pid);
+    if (native !== null) return native;
     const body = `$h = [OttoProc]::MainWin(${Math.floor(pid)})
 if ($h -eq [IntPtr]::Zero) { return }
 $r = New-Object OttoWin+RECT

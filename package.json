@@ -10,6 +10,7 @@
     "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && tsc -p tsconfig.electron.json && node -e \\\"process.env.VITE_DEV_SERVER_URL='http://127.0.0.1:5173'; require('child_process').spawn(require('electron'), ['.'], {stdio:'inherit', env:process.env}).on('exit', c=>process.exit(c||0))\\\"\"",
     "dev:web": "vite",
     "build:electron": "tsc -p tsconfig.electron.json && node scripts/write-build-info.cjs",
+    "build:native": "cargo build --release --manifest-path native/otto-helper/Cargo.toml && node -e \"const fs=require('fs'),ext=process.platform==='win32'?'.exe':''; fs.copyFileSync('native/otto-helper/target/release/otto-helper'+ext, 'build/otto-helper'+ext);\"",
     "build:web": "vite build",
     "build": "npm run build:web && npm run build:electron",
     "start": "electron .",

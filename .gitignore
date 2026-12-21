@@ -10,3 +10,6 @@ scripts/finetune-jack/.venv/
 scripts/finetune-jack/out-jack-lora/
 __pycache__/
 *.pyc
+native/otto-helper/target/
+build/otto-helper.exe
+build/otto-helper

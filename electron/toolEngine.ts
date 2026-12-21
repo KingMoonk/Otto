@@ -107,6 +107,7 @@ import type { AgentComms } from './agentComms';
 import { describeProcess, looksLikeGuiLaunch, ProcessManager, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
 import { parseInputActions, sendWindowInput, warmWindowTools } from './windowInput';
 import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
+import { runFastSearch } from './nativeHelper';
 import { checkLeadingCd, mapForeignRootedPath, stripRepeatedWorkspacePrefix } from './pathMapping';
 import { LEAD_AGENT_ID } from './agentBoards';
 import type { RsiJournal } from './rsiJournal';
@@ -1309,6 +1310,17 @@ export class ToolEngine {
         const query = String(args.query || '').trim();
         const glob = String(args.glob || '').trim();
         if (!query) return 'Missing search query.';
+        const fastHits = await runFastSearch({
+          root: config.workspacePath,
+          query,
+          glob: glob || undefined,
+          maxHits: 60,
+          maxBytes: 200_000,
+          signal,
+        });
+        if (fastHits !== null) {
+          return fastHits.length > 0 ? fastHits.join('\n') : `No matches found for "${query}".`;
+        }
         const globOk = makeGlobMatcher(glob);
         const hits: string[] = [];
         const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');

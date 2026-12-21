@@ -3,6 +3,7 @@ import os from 'node:os';
 import { buildPowerShellArgs } from './shellManager';
 import { psHost } from './psHost';
 import { PROC_TYPES } from './winTypes';
+import { findNativeHelper, runNativeInput } from './nativeHelper';
 
 /**
  * Sends mouse and keyboard input to one program's window (Windows only). Real input: the window is
@@ -266,6 +267,8 @@ Write-Output "OK $done $mode $note"`;
 /** Compile the window helpers in the background so the first check/interact call is fast. */
 export function warmWindowTools(extraTypes: string[] = []): void {
   if (os.platform() !== 'win32') return;
+  // When the compiled Rust Win32 helper is present, we don't need to spin up the PowerShell host.
+  if (findNativeHelper()) return;
   void psHost.run('1', 60_000, [PROC_TYPES, IN_TYPES, ...extraTypes]);
 }
 
@@ -279,6 +282,8 @@ export async function sendWindowInput(pid: number, actions: InputAction[]): Prom
       : /OK \d+/.test(out)
         ? { ok: true, detail: out.trim() }
         : { ok: false, detail: (err || out).slice(0, 300) || 'input failed' };
+  const nativeOut = await runNativeInput(pid, b64);
+  if (nativeOut !== null) return judge(nativeOut);
   const hosted = await psHost.run(
     `$env:OTTO_INPUT_B64='${b64}'; $env:OTTO_INPUT_PID='${Math.floor(pid)}'; $env:OTTO_INPUT_MODE='';\n${IN_BODY}`,
     60_000,
