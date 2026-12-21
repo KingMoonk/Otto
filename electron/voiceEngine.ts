@@ -21,6 +21,7 @@ export class VoiceEngine {
   private whisperStdoutBuf = '';
   /** In-flight worker startup, shared so concurrent transcriptions don't kill each other's worker. */
   private whisperStarting: { model: string; promise: Promise<void> } | null = null;
+  private lastWhisperUsedAt = 0;
 
   private ttsProc: ChildProcessWithoutNullStreams | null = null;
   private tempDir: string;
@@ -346,6 +347,7 @@ for line in sys.stdin:
     try {
       // Try warm Faster-Whisper worker first if selected or auto
       if (voiceCfg.sttEngine === 'faster-whisper' || voiceCfg.sttEngine === 'auto') {
+        this.lastWhisperUsedAt = Date.now();
         try {
           await this.ensureWhisperWorker(voiceCfg.whisperModel, voiceCfg.whisperDevice);
           const text = await new Promise<string>((resolve, reject) => {
@@ -377,6 +379,7 @@ for line in sys.stdin:
               reject(err instanceof Error ? err : new Error(String(err)));
             }
           });
+          this.lastWhisperUsedAt = Date.now();
           return {
             text: text.trim(),
             engine: `faster-whisper (${voiceCfg.whisperModel})`,
@@ -637,6 +640,14 @@ $s.Dispose()
       p.reject(new Error('Whisper worker stopped'));
     }
     this.whisperPending.clear();
+  }
+
+  /** Stops the persistent Faster-Whisper Python daemon if unused for `maxIdleMs`. */
+  unloadWhisperIfIdle(maxIdleMs: number, now = Date.now()): boolean {
+    if (!this.whisperProc || this.whisperStarting || this.whisperPending.size > 0) return false;
+    if (this.lastWhisperUsedAt <= 0 || now - this.lastWhisperUsedAt < maxIdleMs) return false;
+    this.stopWhisperWorker();
+    return true;
   }
 
   dispose(): void {

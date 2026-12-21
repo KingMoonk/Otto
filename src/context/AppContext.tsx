@@ -26,6 +26,7 @@ import type {
   LayoutNode,
   LayoutPresetName,
   MemoryState,
+  ModelMemoryState,
   OllamaStatus,
   PanelId,
   PendingApproval,
@@ -152,6 +153,9 @@ interface AppContextValue {
 
   ollamaStatus: OllamaStatus;
   refreshOllama: () => Promise<void>;
+  modelMemoryState: ModelMemoryState;
+  /** Called as the user types in a chat composer so an idle-unloaded model quietly pre-warms. */
+  notifyUserTyping: (draftText?: string) => void;
   metrics: SystemMetrics | null;
   pullProgress: Record<string, PullProgressEvent>;
   startModelPull: (model: string) => Promise<{ ok: boolean; error?: string }>;
@@ -436,6 +440,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     installedModels: [],
     runningModels: [],
   });
+  const [modelMemoryState, setModelMemoryState] = useState<ModelMemoryState>({
+    warming: false,
+    warmingModel: null,
+    lastUnloadedAt: 0,
+    lastUnloadedModels: [],
+    idleUnloadMinutes: 2,
+  });
+  const typingWarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTypingWarmCallRef = useRef(0);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [pullProgress, setPullProgress] = useState<Record<string, PullProgressEvent>>({});
   const [logs, setLogs] = useState<DiagnosticLogEntry[]>([]);
@@ -1148,6 +1161,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void api.ollamaStatus().then(setOllamaStatus);
         }
       }),
+      api.onModelMemoryState((st) => {
+        setModelMemoryState(st);
+        if (!st.warming) {
+          void api.ollamaStatus().then(setOllamaStatus).catch(() => {});
+        }
+      }),
       api.onApprovalRequest((req) =>
         setApprovalQueue((prev) => (prev.some((a) => a.id === req.id) ? prev : [...prev, req]))
       ),
@@ -1411,6 +1430,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // ignore
     }
+  }, [api]);
+
+  const notifyUserTyping = useCallback(
+    (draftText?: string) => {
+      const text = (draftText ?? '').trim();
+      // Only pre-warm for real prompts (skip empty text or slash commands like /help)
+      if (text.length < 2 || text.startsWith('/')) return;
+      if (streamingRef.current.active) return;
+      if (configRef.current?.intelligence.prewarmOnType === false) return;
+      const now = Date.now();
+      if (now - lastTypingWarmCallRef.current < 8_000) return;
+      if (typingWarmTimerRef.current) clearTimeout(typingWarmTimerRef.current);
+      typingWarmTimerRef.current = setTimeout(() => {
+        typingWarmTimerRef.current = null;
+        if (streamingRef.current.active) return;
+        lastTypingWarmCallRef.current = Date.now();
+        void api.ollamaWarmActive('typing').catch(() => {});
+      }, 350);
+    },
+    [api]
+  );
+
+  useEffect(() => {
+    void api.getModelMemoryState().then(setModelMemoryState).catch(() => {});
+    return () => {
+      if (typingWarmTimerRef.current) clearTimeout(typingWarmTimerRef.current);
+    };
   }, [api]);
 
   useEffect(() => {
@@ -2269,6 +2315,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         detachPanel,
         ollamaStatus,
         refreshOllama,
+        modelMemoryState,
+        notifyUserTyping,
         metrics,
         pullProgress,
         startModelPull,

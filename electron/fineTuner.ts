@@ -20,6 +20,7 @@ import {
   type ResolvedBase,
 } from '../shared/fineTune';
 import type { OllamaClient } from './ollama';
+import { resolveOllamaKeepAlive } from './modelMemoryManager';
 import type { TraceRecorder } from './traceRecorder';
 
 /**
@@ -947,10 +948,11 @@ export class FineTuner {
       const tag = this.warmPending;
       this.warmPending = null;
       const base = this.deps.getConfig().ollamaBaseUrl.replace(/\/+$/, '');
+      const keepAlive = resolveOllamaKeepAlive(this.deps.getConfig().intelligence.idleUnloadMinutes);
       fetch(`${base}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: tag, prompt: '', keep_alive: '10m' }),
+        body: JSON.stringify({ model: tag, prompt: '', keep_alive: keepAlive }),
       }).catch(() => undefined);
       this.emit(true);
     }

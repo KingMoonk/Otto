@@ -44,6 +44,7 @@ import { buildSafetyPreset } from '../shared/defaults';
 import { createChatWorktreeDir, listRecentWorkAreas, resolveOttoWorktreesRoot } from './chatWorktrees';
 import { AppStore } from './store';
 import { modelsMatch, OllamaClient } from './ollama';
+import { ModelMemoryManager } from './modelMemoryManager';
 import { SafetyEngine } from './safety';
 import { GraphifyEngine } from './graphify';
 import { ShellManager } from './shellManager';
@@ -360,6 +361,20 @@ const collabEngine: CollabEngine = new CollabEngine({
 });
 let lastAgentActivityAt = Date.now();
 let idleConsolidationTimer: ReturnType<typeof setInterval> | null = null;
+const modelMemory = new ModelMemoryManager({
+  getConfig: () => store.getConfig(),
+  getOllamaStatus: (baseUrl) => ollama.getStatus(baseUrl),
+  unloadModel: (baseUrl, model) => ollama.unloadModel(baseUrl, model),
+  warmModel: (baseUrl, model, opts) => ollama.warmModel(baseUrl, model, opts),
+  ensureVramHeadroomFor: (baseUrl, target) => ollama.ensureVramHeadroomFor(baseUrl, target),
+  isBusy: () =>
+    agentRunner.isBusy() ||
+    fineTuner.isBusy() ||
+    rabbitManager.list().some((r) => r.status === 'working'),
+  unloadIdleVoice: (maxIdleMs) => voiceEngine.unloadWhisperIfIdle(maxIdleMs),
+  onStateChange: (st) => broadcast('ollama:memoryState', st),
+  logger,
+});
 toolEngine.setRabbitManager(rabbitManager);
 // Agent IDs, direct agent-to-agent messages and shared message boards (~/.simpleagent/boards.json).
 const agentComms = new AgentComms(store.dataDir, rabbitManager, (boards) => broadcast('sync:boards', boards));
@@ -615,6 +630,11 @@ function createMainWindow(): void {
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
+
+  mainWindow.on('focus', () => modelMemory.setWindowState({ focused: true, minimized: false }));
+  mainWindow.on('blur', () => modelMemory.setWindowState({ focused: false }));
+  mainWindow.on('minimize', () => modelMemory.setWindowState({ focused: false, minimized: true }));
+  mainWindow.on('restore', () => modelMemory.setWindowState({ focused: true, minimized: false }));
 
   mainWindow.on('close', (e) => {
     if (!unsavedQuitConfirmed && allUnsavedFileNames().length > 0) {
@@ -1057,6 +1077,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('ollama:unload', (_ev, model: string) =>
     ollama.unloadModel(store.getConfig().ollamaBaseUrl, model)
   );
+  ipcMain.handle('ollama:unloadAll', () => modelMemory.unloadAllNow());
+  ipcMain.handle('ollama:warm', (_ev, reason?: 'typing' | 'focus' | 'manual') =>
+    modelMemory.warmActiveModel(reason === 'focus' || reason === 'manual' ? reason : 'typing')
+  );
+  ipcMain.handle('ollama:memoryState', () => modelMemory.getState());
   let fimAbort: AbortController | null = null;
   ipcMain.handle(
     'ollama:fimComplete',
@@ -1169,6 +1194,7 @@ function registerIpcHandlers(): void {
         ? `[Collab: you are working on the host's project "${workspaceName}" over a live link. Use paths relative to its root (for example src/app.ts). read_file, list_directory, search_files, file_outline, write_file and edit_file act on the host's files; your edits appear live for everyone. Shell, tests and git are not available.]\n\n${payload.userPrompt}`
         : payload.userPrompt;
       lastAgentActivityAt = Date.now();
+      modelMemory.markActivity();
       const msg = await agentRunner.runTurn({
         config: cfg,
         sessionId: payload.sessionId,
@@ -1215,6 +1241,7 @@ function registerIpcHandlers(): void {
         },
       });
       lastAgentActivityAt = Date.now();
+      modelMemory.markActivity();
       broadcast('sync:graph', graphify.getGraph());
       broadcast('sync:memory', memoryEngine.getState(cfg.workspacePath));
       return msg;
@@ -2517,6 +2544,8 @@ app.whenReady().then(() => {
   mainWindow?.webContents.once('did-finish-load', () => setTimeout(runStartupIndex, 400));
   setTimeout(runStartupIndex, 8000);
 
+  modelMemory.start();
+
   // Idle-Time RSI Consolidation ("Sleep Cycle"): runs quietly every 15 min when idle > 10 min & GPU util <= 25%
   idleConsolidationTimer = setInterval(async () => {
     const cfg = store.getConfig();
@@ -2578,6 +2607,7 @@ process.on('uncaughtException', (err) => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  modelMemory.stop();
   fineTuner.stop();
   if (idleConsolidationTimer) {
     clearInterval(idleConsolidationTimer);

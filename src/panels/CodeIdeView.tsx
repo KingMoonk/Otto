@@ -259,6 +259,7 @@ export const CodeIdeView: React.FC = () => {
     openSideChatSplit,
     dispatchSpiderCommand,
     sendChatMessage,
+    notifyUserTyping,
     collabState,
     setCollabModalOpen,
     setViewMode,
@@ -3560,7 +3561,11 @@ export const CodeIdeView: React.FC = () => {
                       value={composerText}
                       readOnly={composerReadOnly}
                       onPaste={handleBubblePaste}
-                      onChange={(e) => setComposerText(e.target.value)}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setComposerText(nextVal);
+                        if (!isCollabGuest || ownOttoMode) notifyUserTyping(nextVal);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Tab' && !e.shiftKey && codeSlashSuggestions.length > 0) {
                           e.preventDefault();

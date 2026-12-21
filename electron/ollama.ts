@@ -779,6 +779,38 @@ export class OllamaClient {
   }
 
   /**
+   * Zero-token preload: asks Ollama to load weights + KV cache into VRAM before the user hits Enter.
+   */
+  async warmModel(
+    baseUrl: string,
+    model: string,
+    opts?: { keepAlive?: string; numCtx?: number; numGpu?: number }
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanUrl = (baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    const options: Record<string, unknown> = {};
+    if (opts?.numCtx) options.num_ctx = opts.numCtx;
+    if (opts?.numGpu !== undefined) options.num_gpu = opts.numGpu;
+    try {
+      const res = await fetch(`${cleanUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(45_000),
+        body: JSON.stringify({
+          model,
+          prompt: '',
+          keep_alive: opts?.keepAlive || '3m',
+          stream: false,
+          ...(Object.keys(options).length > 0 ? { options } : {}),
+        }),
+      });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Pre-warm failed' };
+    }
+  }
+
+  /**
    * 8GB VRAM Coordinator: unloads other large chat models before loading a different one
    * so two 7B-9B models never fight for VRAM and force slow CPU offload.
    */

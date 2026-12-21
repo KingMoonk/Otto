@@ -682,6 +682,8 @@ export const ChatPanel: React.FC = () => {
     config,
     updateConfig,
     ollamaStatus,
+    modelMemoryState,
+    notifyUserTyping,
     pullProgress,
     startModelPull,
     logs,
@@ -2552,7 +2554,9 @@ export const ChatPanel: React.FC = () => {
                 style={{ minHeight: `${Math.max(40, composerHeight)}px` }}
                 onPaste={handleComposerPaste}
                 onChange={(e) => {
-                  setInput(e.target.value);
+                  const nextVal = e.target.value;
+                  setInput(nextVal);
+                  notifyUserTyping(nextVal);
                   e.target.style.height = 'auto';
                   e.target.style.height = `${Math.max(40, Math.max(composerHeight, Math.min(240, e.target.scrollHeight)))}px`;
                 }}
@@ -2582,6 +2586,15 @@ export const ChatPanel: React.FC = () => {
           {/* Row 2: Minimal Bottom Bar (Single Mode Picker + Single Attach Menu + Mic on left, Send/Stop on right) */}
           <div className="relative z-[12] px-2 pb-2 pt-1 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 min-w-0 relative">
+              {modelMemoryState.warming && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-[10px] font-mono text-cyan-300 shrink-0"
+                  title={`Pre-warming ${modelMemoryState.warmingModel || config?.activeModel || 'model'} into VRAM while you type`}
+                >
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  Warming…
+                </span>
+              )}
               {/* Compact Single Stride Mode Selector (replaces 4 pill row above!) */}
               {!activeRabbit && (() => {
                 const activeMeta = STRIDE_MODES.find((m) => m.id === strideMode) || STRIDE_MODES[0];

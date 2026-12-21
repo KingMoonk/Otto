@@ -1947,6 +1947,9 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
       rsiSelfTuningEnabled: true,
       rsiHorizonLedgerEnabled: true,
       rsiIdleConsolidationEnabled: true,
+      idleUnloadMinutes: 2,
+      unloadOnBackground: true,
+      prewarmOnType: true,
     },
     voice: {
       hotkey: 'CommandOrControl+Shift+Space',

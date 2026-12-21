@@ -28,6 +28,7 @@ import type {
   LiveFileEditEvent,
   MCPServerConfig,
   MemoryState,
+  ModelMemoryState,
   OllamaStatus,
   PanelId,
   PendingApproval,
@@ -112,6 +113,14 @@ const api = {
     ipcRenderer.invoke('ollama:delete', model),
   ollamaUnload: (model: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('ollama:unload', model),
+  ollamaUnloadAll: (): Promise<{ unloaded: string[] }> =>
+    ipcRenderer.invoke('ollama:unloadAll'),
+  ollamaWarmActive: (
+    reason?: 'typing' | 'focus' | 'manual'
+  ): Promise<{ action: string; model?: string }> =>
+    ipcRenderer.invoke('ollama:warm', reason),
+  getModelMemoryState: (): Promise<ModelMemoryState> =>
+    ipcRenderer.invoke('ollama:memoryState'),
   ollamaFimComplete: (payload: {
     prefix: string;
     suffix: string;
@@ -580,6 +589,7 @@ const api = {
   updaterRemoveLegacy: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:removeLegacy'),
   onUpdaterState: (cb: (s: UpdateState) => void) => subscribe('updater:state', cb),
   onPullProgress: (cb: (ev: PullProgressEvent) => void) => subscribe('ollama:pullProgress', cb),
+  onModelMemoryState: (cb: (st: ModelMemoryState) => void) => subscribe('ollama:memoryState', cb),
   onShellOutput: (cb: (ev: ShellOutputEvent) => void) => subscribe('shell:output', cb),
   /** Tell main which files in this window have unsaved edits (used to warn before closing Otto). */
   setUnsavedFiles: (names: string[]): Promise<void> => ipcRenderer.invoke('app:setUnsavedFiles', names),

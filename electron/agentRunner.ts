@@ -1,4 +1,5 @@
 import { resolveSampling } from '../shared/modelProfiles';
+import { resolveOllamaKeepAlive } from './modelMemoryManager';
 import { withTextToolProtocol } from './textToolProtocol';
 import { buildLostCallNudge, buildPromiseNudge, relaunchExample, endsWithUnkeptPromise, looksLikeLostToolCall, nextLaunchState, type LaunchState, repeatsEarlierStep, endsNamingOwnTool } from './promiseNudge';
 import { formatEnvBlock, probeEnv } from './envProbe';
@@ -1519,7 +1520,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           messages: opts.replayMessages ?? opts.messages ?? stepMessages,
           tools: opts.withTools && ollamaTools.length > 0 ? ollamaTools : undefined,
           think: opts.withThink ? (isVoice ? false : Boolean(config.enableThinking)) : undefined,
-          keepAlive: stepKeepAlive,
+          keepAlive: stepKeepAlive ?? resolveOllamaKeepAlive(config.intelligence.idleUnloadMinutes),
           options: {
             // Vendor-recommended sampling for this model family (unless turned off in Models)
             ...resolveSampling(config, stepModel, opts.withThink && !isVoice && Boolean(config.enableThinking)),

@@ -87,6 +87,7 @@ export const ModelsPanel: React.FC = () => {
     updateConfig,
     ollamaStatus,
     refreshOllama,
+    modelMemoryState,
     metrics,
     pullProgress,
     startModelPull,
@@ -575,12 +576,18 @@ export const ModelsPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Harness tuning: per-model sampling + compact KV cache */}
+        {/* Harness tuning: per-model sampling, compact KV cache & smart idle VRAM unload */}
         {(() => {
           const activeModel = config?.activeModel || '';
           const prof = profileForModel(activeModel);
           const profilesOn = config?.intelligence.useModelProfiles !== false;
           const kvOn = config?.intelligence.ollamaKvCacheQ8 !== false;
+          const idleMinutes =
+            typeof config?.intelligence.idleUnloadMinutes === 'number'
+              ? config.intelligence.idleUnloadMinutes
+              : 2;
+          const unloadBg = config?.intelligence.unloadOnBackground !== false;
+          const prewarmOnType = config?.intelligence.prewarmOnType !== false;
           const eff = config ? resolveSampling(config, activeModel, Boolean(config.enableThinking)) : null;
           return (
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -606,23 +613,99 @@ export const ModelsPanel: React.FC = () => {
                   ? `${prof.label}: temp ${eff?.temperature} · top_p ${eff?.top_p}${eff?.top_k ? ` · top_k ${eff.top_k}` : ''}`
                   : `Global: temp ${config?.temperature ?? '-'} · top_p ${config?.topP ?? '-'}`}
               </span>
-              <button
-                onClick={() =>
-                  void updateConfig((c) => ({
-                    ...c,
-                    intelligence: { ...c.intelligence, ollamaKvCacheQ8: c.intelligence.ollamaKvCacheQ8 === false },
-                  }))
-                }
-                aria-pressed={kvOn}
-                className={`ml-auto px-2 py-1 rounded-lg border transition ${
-                  kvOn
-                    ? 'bg-cyan-500/12 border-cyan-500/35 text-cyan-200'
-                    : 'bg-zinc-900 border-zinc-700 text-zinc-400'
-                }`}
-                title="When Otto starts Ollama: flash attention + 8-bit KV cache, about half the context memory for a tiny quality cost. Takes effect the next time Otto starts the Ollama server (your own OLLAMA_* environment settings win)."
-              >
-                Compact KV cache: {kvOn ? 'ON' : 'OFF'}
-              </button>
+
+              {/* Idle VRAM / RAM auto-unload & predictive typing pre-warm */}
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                {modelMemoryState.warming && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-500/12 border border-cyan-500/35 text-cyan-200 font-mono text-[10px]">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Warming {modelMemoryState.warmingModel || activeModel}…
+                  </span>
+                )}
+                <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-700/90 text-zinc-300">
+                  <span className="text-zinc-400">Idle unload:</span>
+                  <select
+                    aria-label="Auto-unload idle models after"
+                    value={idleMinutes}
+                    onChange={(e) =>
+                      void updateConfig((c) => ({
+                        ...c,
+                        intelligence: {
+                          ...c.intelligence,
+                          idleUnloadMinutes: Number(e.target.value),
+                        },
+                      }))
+                    }
+                    className="bg-transparent text-emerald-300 font-mono focus:outline-none cursor-pointer"
+                    title="Automatically unload Ollama models from VRAM/RAM after being idle so Otto uses zero passive GPU memory"
+                  >
+                    <option value={0} className="bg-[#0b0f18]">Off</option>
+                    <option value={1} className="bg-[#0b0f18]">1m</option>
+                    <option value={2} className="bg-[#0b0f18]">2m</option>
+                    <option value={5} className="bg-[#0b0f18]">5m</option>
+                    <option value={10} className="bg-[#0b0f18]">10m</option>
+                  </select>
+                </label>
+                {idleMinutes > 0 && (
+                  <button
+                    onClick={() =>
+                      void updateConfig((c) => ({
+                        ...c,
+                        intelligence: {
+                          ...c.intelligence,
+                          unloadOnBackground: c.intelligence.unloadOnBackground === false,
+                        },
+                      }))
+                    }
+                    aria-pressed={unloadBg}
+                    className={`px-2 py-1 rounded-lg border transition ${
+                      unloadBg
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-200'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                    }`}
+                    title="Free VRAM faster (~45s) when Otto is minimized or you switch to another app (never interrupts running turns)"
+                  >
+                    Bg unload: {unloadBg ? 'ON' : 'OFF'}
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    void updateConfig((c) => ({
+                      ...c,
+                      intelligence: {
+                        ...c.intelligence,
+                        prewarmOnType: c.intelligence.prewarmOnType === false,
+                      },
+                    }))
+                  }
+                  aria-pressed={prewarmOnType}
+                  className={`px-2 py-1 rounded-lg border transition ${
+                    prewarmOnType
+                      ? 'bg-cyan-500/12 border-cyan-500/35 text-cyan-200'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                  }`}
+                  title="Quietly load your active model back into VRAM as soon as you start typing a prompt after idle"
+                >
+                  Pre-warm on type: {prewarmOnType ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    void updateConfig((c) => ({
+                      ...c,
+                      intelligence: { ...c.intelligence, ollamaKvCacheQ8: c.intelligence.ollamaKvCacheQ8 === false },
+                    }))
+                  }
+                  aria-pressed={kvOn}
+                  className={`px-2 py-1 rounded-lg border transition ${
+                    kvOn
+                      ? 'bg-cyan-500/12 border-cyan-500/35 text-cyan-200'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                  }`}
+                  title="When Otto starts Ollama: flash attention + 8-bit KV cache, about half the context memory for a tiny quality cost. Takes effect the next time Otto starts the Ollama server (your own OLLAMA_* environment settings win)."
+                >
+                  Compact KV cache: {kvOn ? 'ON' : 'OFF'}
+                </button>
+              </div>
             </div>
           );
         })()}

@@ -1308,6 +1308,20 @@ export interface IntelligenceConfig {
   rsiSelfTuningEnabled?: boolean;
   rsiHorizonLedgerEnabled?: boolean;
   rsiIdleConsolidationEnabled?: boolean;
+  /** Minutes of idle time before auto-unloading Ollama models from VRAM/RAM (0 = off, default 2). */
+  idleUnloadMinutes?: number;
+  /** Unload sooner (~45s) when Otto is minimized or unfocused and no agent is running (default true). */
+  unloadOnBackground?: boolean;
+  /** Quietly pre-warm an unloaded active model as soon as you start typing a prompt (default true). */
+  prewarmOnType?: boolean;
+}
+
+export interface ModelMemoryState {
+  warming: boolean;
+  warmingModel: string | null;
+  lastUnloadedAt: number;
+  lastUnloadedModels: string[];
+  idleUnloadMinutes: number;
 }
 
 // ---- Voice Pipeline ----
