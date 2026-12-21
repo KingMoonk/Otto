@@ -1,3 +1,4 @@
+import { psSingleQuoteEscape } from './psQuote';
 import { app, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -401,9 +402,9 @@ export function setupUpdater(
         const psScript = [
           `Wait-Process -Id ${process.pid} -Timeout 20 -ErrorAction SilentlyContinue`,
           `Start-Sleep -Seconds 2`,
-          `Start-Process -FilePath '${installerPath.replace(/'/g, "''")}' -ArgumentList '/currentuser','/S' -Wait`,
+          `Start-Process -FilePath '${psSingleQuoteEscape(installerPath)}' -ArgumentList '/currentuser','/S' -Wait`,
           `Start-Sleep -Seconds 1`,
-          `if (Test-Path '${installedExe.replace(/'/g, "''")}') { & explorer.exe '${installedExe.replace(/'/g, "''")}' }`,
+          `if (Test-Path '${psSingleQuoteEscape(installedExe)}') { & explorer.exe '${psSingleQuoteEscape(installedExe)}' }`,
         ].join('; ');
         const helper = spawn(
           'powershell.exe',
@@ -543,7 +544,7 @@ export function setupUpdater(
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          `try { Start-Process -FilePath '${uninstaller.replace(/'/g, "''")}' -ArgumentList '/S','/allusers' -Verb RunAs -Wait; exit 0 } catch { exit 1 }`,
+          `try { Start-Process -FilePath '${psSingleQuoteEscape(uninstaller)}' -ArgumentList '/S','/allusers' -Verb RunAs -Wait; exit 0 } catch { exit 1 }`,
         ],
         { windowsHide: true, stdio: 'ignore' }
       );

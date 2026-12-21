@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import WebSocket, { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import {
@@ -33,6 +34,8 @@ import { isPathWithinRoot, resolveRealPath } from './safety';
 
 /** Largest file a guest can open. Only the first open sends the whole file; edits travel as deltas. */
 export const MAX_COLLAB_FILE_BYTES = 8 * 1024 * 1024;
+/** Total time a guest's search may spend matching its regex on the host's main thread. */
+const GUEST_SEARCH_REGEX_BUDGET_MS = 1500;
 /** Largest accepted WebSocket frame: one full file plus JSON escaping headroom. */
 const MAX_WIRE_BYTES = 24 * 1024 * 1024;
 /** Memory budget for cached open documents (host and guest each), evicted least-recently-used. */
@@ -926,27 +929,41 @@ export class CollabEngine {
     if (!query) return 'Provide a `query` to search for.';
     const ws = this.cb.getConfig().workspacePath;
     if (!ws) return 'Host has no workspace open.';
-    // Guard host main thread against catastrophic ReDoS from untrusted/malformed regex queries,
-    // while still supporting simple regex queries such as `answer|TOKEN`.
-    const hasNestedQuantifier = /\([^)]*[+*?][^)]*\)\s*[+*?{]|\\[1-9]/.test(query);
-    let matcher: (line: string) => boolean;
-    if (query.length > 160 || hasNestedQuantifier) {
-      const q = query.toLowerCase();
-      matcher = (line) => line.toLowerCase().includes(q);
-    } else {
-      try {
-        const re = new RegExp(query, 'i');
-        matcher = (line) => re.test(line);
-      } catch {
-        const q = query.toLowerCase();
-        matcher = (line) => line.toLowerCase().includes(q);
-      }
+    // A guest's regex runs on the host's main thread. Spotting slow patterns by their shape misses many
+    // (`((a+))+$`, `(a|a)+$`), so regexes run in a vm context under a time budget for the whole search.
+    let regexOk = query.length <= 160;
+    try {
+      new RegExp(query, 'i');
+    } catch {
+      regexOk = false;
     }
+    const needle = query.toLowerCase();
+    const sandbox = vm.createContext(Object.assign(Object.create(null), { query, lines: '[]' }));
+    const script = new vm.Script(
+      `(() => { const re = new RegExp(query, 'i'); const out = []; JSON.parse(lines).forEach((l, i) => { if (out.length < 80 && re.test(l)) out.push(i); }); return out.join(','); })()`
+    );
+    let budgetMs = GUEST_SEARCH_REGEX_BUDGET_MS;
+    let timedOut = false;
+    const matchLines = (lines: string[]): number[] => {
+      if (!regexOk) return lines.flatMap((l, i) => (l.toLowerCase().includes(needle) ? [i] : []));
+      const started = performance.now();
+      try {
+        sandbox.lines = JSON.stringify(lines);
+        const found = String(script.runInContext(sandbox, { timeout: Math.max(1, Math.ceil(budgetMs)) }));
+        return found ? found.split(',').map(Number) : [];
+      } catch {
+        timedOut = true;
+        return [];
+      } finally {
+        budgetMs -= performance.now() - started;
+        if (budgetMs <= 0) timedOut = true;
+      }
+    };
     const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'release', 'out', '.next', 'coverage', '__pycache__', '.venv']);
     const hits: string[] = [];
     let scanned = 0;
     const walk = (dir: string, depth: number) => {
-      if (depth > 12 || hits.length >= 80 || scanned > 4000) return;
+      if (depth > 12 || hits.length >= 80 || scanned > 4000 || timedOut) return;
       let entries: fs.Dirent[];
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -954,7 +971,7 @@ export class CollabEngine {
         return;
       }
       for (const e of entries) {
-        if (hits.length >= 80) return;
+        if (hits.length >= 80 || timedOut) return;
         const abs = path.join(dir, e.name);
         if (e.isDirectory()) {
           if (!SKIP.has(e.name) && !e.name.startsWith('.')) walk(abs, depth + 1);
@@ -968,8 +985,8 @@ export class CollabEngine {
           scanned++;
           const lines = text.split(/\r?\n/);
           const rel = path.relative(ws, abs).replace(/\\/g, '/');
-          for (let i = 0; i < lines.length && hits.length < 80; i++) {
-            if (matcher(lines[i])) hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+          for (const i of matchLines(lines)) {
+            if (hits.length < 80) hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
           }
         } catch {
           // unreadable file
@@ -977,6 +994,7 @@ export class CollabEngine {
       }
     };
     walk(ws, 0);
+    if (timedOut) hits.push('[Search stopped early: this regex is too slow. Use a simpler pattern or plain text.]');
     return hits.length ? hits.join('\n') : `No matches for "${query}".`;
   }
 
