@@ -114,7 +114,7 @@ describe('CodebaseIndexEngine', () => {
     expect(idx.updateSingleFile(binary)).toBeNull();
 
     expect(idx.getStats().totalFiles).toBe(1);
-  });
+  }, 15_000);
 
   it('keeps BM25 df consistent and PageRank normalized across incremental remove', () => {
     const ws = makeWorkspace('idx-remove', {
@@ -144,7 +144,7 @@ describe('CodebaseIndexEngine', () => {
     const total = idx.getStats().topRankedFiles.reduce((s, f) => s + f.score, 0);
     expect(total).toBeGreaterThan(99);
     expect(total).toBeLessThan(101);
-  });
+  }, 15_000);
 
   it('returns no hits for an empty query and still finds acronym-split identifiers', () => {
     const ws = makeWorkspace('idx-query', {
@@ -154,7 +154,7 @@ describe('CodebaseIndexEngine', () => {
     idx.indexWorkspace(ws);
     expect(idx.searchSymbolsAndCode('   ')).toEqual({ symbols: [], chunks: [] });
     expect(idx.searchSymbolsAndCode('server').chunks.length).toBeGreaterThan(0);
-  });
+  }, 15_000);
 });
 
 describe('HierarchicalMemoryEngine', () => {

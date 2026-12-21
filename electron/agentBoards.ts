@@ -66,10 +66,18 @@ export function formatPostLine(post: AgentBoardPost): string {
 export class BoardStore {
   private boards: AgentBoard[] = [];
   private filePath: string;
+  private lastTs = 0;
 
   constructor(dataDir: string, private onChange?: (boards: AgentBoard[]) => void) {
     this.filePath = path.join(dataDir, 'boards.json');
     this.load();
+  }
+
+  /** Strictly monotonic timestamp so rapid same-ms join/post events never tie and drop unread posts. */
+  private nextTimestamp(): number {
+    const now = Date.now();
+    this.lastTs = now > this.lastTs ? now : this.lastTs + 1;
+    return this.lastTs;
   }
 
   private load(): void {
@@ -77,6 +85,10 @@ export class BoardStore {
       if (!fs.existsSync(this.filePath)) return;
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as { boards?: AgentBoard[] };
       this.boards = Array.isArray(parsed.boards) ? parsed.boards : [];
+      for (const b of this.boards) {
+        for (const p of b.posts) if (p.timestamp > this.lastTs) this.lastTs = p.timestamp;
+        for (const m of b.members) if (m.lastReadAt > this.lastTs) this.lastTs = m.lastReadAt;
+      }
     } catch {
       this.boards = [];
     }
@@ -146,7 +158,8 @@ export class BoardStore {
     const b = this.get(idOrName);
     if (!b) return { error: `No board "${idOrName}".` };
     if (this.isMember(b, agentId)) return { board: b, already: true };
-    b.members.push({ agentId, name, joinedAt: Date.now(), lastReadAt: Date.now() });
+    const now = this.nextTimestamp();
+    b.members.push({ agentId, name, joinedAt: now, lastReadAt: now });
     this.save();
     return { board: b };
   }
@@ -184,7 +197,7 @@ export class BoardStore {
     if (!b) return { error: `No board "${params.board}".` };
     const text = String(params.text || '').trim().slice(0, 4000);
     if (!text && !params.images?.length && !params.files?.length) return { error: 'Nothing to post.' };
-    const now = Date.now();
+    const now = this.nextTimestamp();
     const post: AgentBoardPost = {
       id: `post-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       boardId: b.id,

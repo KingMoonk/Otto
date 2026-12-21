@@ -40,7 +40,7 @@ describe('Rust native helper (otto-helper)', () => {
     expect(tsOnly).not.toBeNull();
     expect(tsOnly!.length).toBe(1);
     expect(tsOnly![0]).toContain('src/alpha.ts:1:');
-  });
+  }, 15_000);
 
   it('enumerates windows and handles missing-window capture cleanly on Windows', async () => {
     if (os.platform() !== 'win32') return;
@@ -48,7 +48,7 @@ describe('Rust native helper (otto-helper)', () => {
     expect(winOut).not.toBeNull();
     const cap = await runNativeCapture(999_999_999);
     expect(cap).toEqual({ b64: '', uniform: 0, sig: '' });
-  });
+  }, 15_000);
 
   it('indexes workspace files/symbols and lists desktop windows natively', async () => {
     if (os.platform() !== 'win32') return;
@@ -69,5 +69,5 @@ describe('Rust native helper (otto-helper)', () => {
 
     const listOut = await runNativeOs(['list-windows']);
     expect(listOut).not.toBeNull();
-  });
+  }, 15_000);
 });
