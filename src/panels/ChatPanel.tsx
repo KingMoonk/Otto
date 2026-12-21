@@ -2299,7 +2299,7 @@ export const ChatPanel: React.FC = () => {
               </div>
             )}
           </>
-        ) : (!activeSession || activeSession.messages.length === 0) && !streaming.active ? (
+        ) : (!activeSession || activeSession.messages.length === 0) && !isThisSessionStreaming ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 py-6">
             <div className="mb-2.5 flex items-center justify-center rounded-3xl p-2 bg-[var(--sa-surface)]/80 border border-[var(--sa-border)] shadow-[0_0_32px_-8px_var(--sa-glow)]">
               <OmniMechMascot state={pendingQuestion ? 'asking' : 'idle'} size={76} animate />

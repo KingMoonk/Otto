@@ -1726,9 +1726,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // unless a specific repo/folder was chosen; sub-sessions inherit their parent's workspace.
       let workspacePath = opts?.workspacePath;
       let workspaceKind: 'scratch' | 'folder' | 'git-worktree' | undefined = opts?.workspaceKind;
+      let gitWorktreeBranch: string | undefined;
+      let gitSourceRepo: string | undefined;
       if (parent) {
         workspacePath = workspacePath || parent.workspacePath || configRef.current?.workspacePath;
         workspaceKind = workspaceKind || parent.workspaceKind;
+        if (workspaceKind === 'git-worktree') {
+          gitWorktreeBranch = parent.gitWorktreeBranch;
+          gitSourceRepo = parent.gitSourceRepo;
+        }
+        if (
+          workspacePath &&
+          (!configRef.current?.workspacePath ||
+            workspacePath.toLowerCase() !== configRef.current.workspacePath.toLowerCase())
+        ) {
+          try {
+            await api.switchWorkspace(workspacePath);
+          } catch {
+            // ignore if unavailable
+          }
+        }
       } else if (workspacePath) {
         workspaceKind = workspaceKind || 'folder';
         try {
@@ -1757,6 +1774,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         messages: [],
         ...(workspacePath ? { workspacePath } : {}),
         ...(workspaceKind ? { workspaceKind } : {}),
+        ...(gitWorktreeBranch ? { gitWorktreeBranch } : {}),
+        ...(gitSourceRepo ? { gitSourceRepo } : {}),
         ...(parent ? { parentId: parent.id } : {}),
         ...(brief ? { brief } : {}),
       };

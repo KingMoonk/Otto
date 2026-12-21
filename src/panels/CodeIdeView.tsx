@@ -1985,6 +1985,17 @@ export const CodeIdeView: React.FC = () => {
     // Slash commands from the shared list (/btw and /spider keep their own handling below).
     const slashHit = findSlash(trimmed, 'code');
     if (slashHit && slashHit.def.name !== 'btw' && slashHit.def.name !== 'spider') {
+      const sendsPrompt =
+        slashHit.def.name === 'init' ||
+        (['plan', 'ask', 'sprint', 'instinct'].includes(slashHit.def.name) && Boolean(slashHit.args.trim()));
+      if (sendsPrompt && (streamingActiveRef.current || isCodeTurnBusy)) {
+        setBubbleBusyNotice(
+          streamingActiveRef.current
+            ? 'Chat is currently running — wait for it to finish or click Stop before running this command.'
+            : 'Otto is currently busy — wait for the active turn to finish or click Stop before running this command.'
+        );
+        return;
+      }
       setBubbleInput('');
       const note = (output?: string) => {
         const now = Date.now();
@@ -2008,7 +2019,13 @@ export const CodeIdeView: React.FC = () => {
         newChat: () => setBubbleMessages([]),
         clearChat: () => setBubbleMessages([]),
         stop: abortChat,
-        send: (prompt, stride) => void sendBubblePrompt(prompt, modeOverride, stride),
+        send: (prompt, stride) => {
+          if (streamingActiveRef.current || isCodeTurnBusy) {
+            setBubbleBusyNotice('Otto is currently busy — wait for the active turn to finish or click Stop first.');
+            return;
+          }
+          void sendBubblePrompt(prompt, modeOverride, stride);
+        },
         setViewMode,
         openSettings: () => openSettings(),
         restoreCheckpoint,
@@ -2087,19 +2104,7 @@ export const CodeIdeView: React.FC = () => {
     if (streamingActiveRef.current) {
       // Do not silently clobber an active Chat turn on the shared main-process agentRunner.
       if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
-      const now = Date.now();
-      const notice = 'Chat is currently running — wait for it to finish or click Stop before prompting in Code.';
-      setBubbleStreamStatus(notice);
-      setBubbleMessages((prev) => [
-        ...prev,
-        {
-          id: `cb-chat-busy-${now}`,
-          role: 'assistant',
-          content: notice,
-          timestamp: now,
-          model: 'Otto',
-        },
-      ]);
+      setBubbleBusyNotice('Chat is currently running — wait for it to finish or click Stop before prompting in Code.');
       return;
     }
 
@@ -2195,7 +2200,17 @@ export const CodeIdeView: React.FC = () => {
       } else {
         persistDetachedReply(reply, nextHistory);
       }
-      {
+      // Late steers that arrived after the final step go out as the next Code turn (matching ChatPanel).
+      if (reply.unconsumedSteers?.length && mountedRef.current && activeWsNormRef.current === turnWsNorm) {
+        const steerText = reply.unconsumedSteers.join('\n\n');
+        if (autoContinueTimerRef.current) clearTimeout(autoContinueTimerRef.current);
+        autoContinueTimerRef.current = setTimeout(() => {
+          autoContinueTimerRef.current = null;
+          if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
+            sendBubblePromptRef.current?.(steerText, false);
+          }
+        }, 0);
+      } else {
         const n = autoContinueCountRef.current;
         const curGoal = goalRef.current;
         if (
