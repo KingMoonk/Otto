@@ -12,7 +12,32 @@ export function makeTempDir(label) {
   return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `otto-bench-${label}-`));
 }
 
-/** Deletes a folder made by makeTempDir, and nothing else. */
+/**
+ * The run folder's path ends up in the model's prompt, so it is the same every time; a random name would
+ * make a repeated run differ from the first. Only one benchmark can use it at once.
+ */
+export function claimRunDir(dir = path.join(fs.realpathSync(os.tmpdir()), 'otto-bench-run')) {
+  const owner = path.join(dir, 'pid');
+  if (fs.existsSync(dir)) {
+    const pid = fs.existsSync(owner) ? Number(fs.readFileSync(owner, 'utf8')) : 0;
+    if (pid && isAlive(pid)) throw new Error(`Another benchmark is running (process ${pid}). If not, delete ${dir}`);
+    if (!removeTempDir(dir)) throw new Error(`Could not clear ${dir}; a program from an earlier run may still be using it.`);
+  }
+  fs.mkdirSync(dir);
+  fs.writeFileSync(owner, String(process.pid));
+  return dir;
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+/** Deletes a benchmark temp folder, and nothing else. */
 export function removeTempDir(dir) {
   if (!path.basename(dir).startsWith('otto-bench-')) throw new Error(`Not a benchmark folder: ${dir}`);
   try {

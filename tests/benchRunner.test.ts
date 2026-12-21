@@ -15,7 +15,9 @@ import { comparePaired, report, signFlipP, summarizeArm, wilson } from '../bench
 // @ts-expect-error plain JS module
 import { loadTasks } from '../bench/lib/tasks.mjs';
 // @ts-expect-error plain JS module
-import { armsFor, planRuns } from '../bench/run.mjs';
+import { armsFor, main, planRuns } from '../bench/run.mjs';
+// @ts-expect-error plain JS module
+import { claimRunDir } from '../bench/lib/workspace.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-benchtest-'));
 const tasksDir = path.join(root, 'tasks');
@@ -43,6 +45,7 @@ beforeAll(async () => {
     req.on('data', (d) => (raw += d));
     req.on('end', () => {
       seen.push({ url: req.url!, body: raw ? JSON.parse(raw) : null });
+      if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'm', digest: 'abc' }] }));
       // Split mid-line, as a real stream can be.
       res.write('{"message":{"content":"hi"},"done":false}\n{"done":true,"done_re');
       setTimeout(() => res.end('ason":"stop","prompt_eval_count":100,"eval_count":7}\n'), 20);
@@ -129,6 +132,31 @@ describe('one attempt', () => {
     expect(b.inputHash).toBe(a.inputHash);
     expect(c.inputHash).not.toBe(a.inputHash);
   }, 60_000);
+});
+
+it('continues an interrupted benchmark instead of repeating finished runs', async () => {
+  const agent = { ...fakeAgent('resume', FIX, 'RESULT: DONE'), defaults: { flag: true } };
+  const out = path.join(root, 'resume.jsonl');
+  const args = ['--model', 'm', '--task', 'add', '--off', 'flag', '--url', upstream, '--tasks-dir', tasksDir, '--out', out];
+  const rows = () => fs.readFileSync(out, 'utf8').trim().split('\n').length;
+  expect(await main([...args, '--seeds', '1'], { agent, build: 'b1' })).toBe(0);
+  expect(rows()).toBe(2);
+  fs.appendFileSync(out, '{"cut short');
+  fs.appendFileSync(out, '\n');
+  await main([...args, '--seeds', '1'], { agent, build: 'b1' });
+  expect(rows()).toBe(3); // only the broken line was added
+  await main([...args, '--seeds', '1'], { agent, build: 'b2' });
+  expect(rows()).toBe(5); // new code, new results
+}, 60_000);
+
+it('lets only one benchmark use the run folder, and clears one left by a crash', () => {
+  const dir = path.join(root, 'otto-bench-run');
+  claimRunDir(dir);
+  expect(() => claimRunDir(dir)).toThrow('Another benchmark is running');
+  fs.writeFileSync(path.join(dir, 'pid'), '999999999');
+  fs.writeFileSync(path.join(dir, 'old.txt'), 'x');
+  claimRunDir(dir);
+  expect(fs.existsSync(path.join(dir, 'old.txt'))).toBe(false);
 });
 
 it('refuses requests that change installed models', async () => {

@@ -9,7 +9,7 @@ import { ottoCommand, removeTempDir, runAttempt } from './lib/agent.mjs';
 import { checkTask } from './lib/grade.mjs';
 import { report } from './lib/stats.mjs';
 import { loadTasks } from './lib/tasks.mjs';
-import { makeTempDir } from './lib/workspace.mjs';
+import { claimRunDir } from './lib/workspace.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -111,7 +111,7 @@ async function checkAll(tasks) {
   return { failed, expected };
 }
 
-export async function main(argv, { agent: agentOverride } = {}) {
+export async function main(argv, { agent: agentOverride, build = buildId() } = {}) {
   const o = parseArgs(argv);
   if (o.mode === 'report') {
     console.log(report(readResults(o.out || path.join(HERE, 'results', 'latest.jsonl'))));
@@ -145,10 +145,9 @@ export async function main(argv, { agent: agentOverride } = {}) {
 
   const out = path.resolve(o.out || path.join(HERE, 'results', 'latest.jsonl'));
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  const build = buildId();
   const done = new Set(readResults(out).filter((r) => r.status !== 'infra' && !r.build.endsWith('-modified')).map(resultKey));
   const plan = planRuns(o.models, o.seeds, tasks, arms);
-  const root = makeTempDir('runs');
+  const root = claimRunDir();
   const rows = [];
   let infraInARow = 0;
   try {
