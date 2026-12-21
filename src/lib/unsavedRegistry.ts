@@ -68,3 +68,17 @@ export function getUnsavedNamesForTest(): string[] {
   for (const s of sources.values()) names.push(...s.names);
   return names;
 }
+
+/**
+ * Prompts the user before discarding unsaved edits when switching workspaces outside CodeIdeView
+ * (e.g. Command Palette, Settings, or switching sessions). Returns true if clean or confirmed.
+ */
+export function confirmDiscardUnsavedChanges(actionLabel = 'switch workspaces'): boolean {
+  const names = getUnsavedNamesForTest();
+  if (names.length === 0) return true;
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
+  const preview = names.slice(0, 5).join(', ') + (names.length > 5 ? ` (+${names.length - 5} more)` : '');
+  return window.confirm(
+    `You have ${names.length} unsaved file${names.length === 1 ? '' : 's'} (${preview}). Discard unsaved changes and ${actionLabel}?`
+  );
+}

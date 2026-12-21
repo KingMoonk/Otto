@@ -54,9 +54,15 @@ export const GitSidebarView: React.FC<Props> = ({
             <button
               onClick={async () => {
                 setGitBusy(true);
-                await api.gitStage([]);
-                setGitStatus(await api.getGitStatus());
-                setGitBusy(false);
+                setGitNotice('');
+                try {
+                  await api.gitStage([]);
+                  setGitStatus(await api.getGitStatus());
+                } catch (err) {
+                  setGitNotice(err instanceof Error ? err.message : 'Unable to stage files.');
+                } finally {
+                  setGitBusy(false);
+                }
               }}
               disabled={gitBusy || gitStatus.changedCount === 0}
               className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[10px]"
@@ -79,10 +85,15 @@ export const GitSidebarView: React.FC<Props> = ({
                 onClick={async () => {
                   setGitBusy(true);
                   setGitNotice('');
-                  const res = await api.gitGenerateCommitMsg();
-                  if (res.ok && res.message) setCommitMessage(res.message);
-                  else setGitNotice(res.error || 'Unable to draft commit message.');
-                  setGitBusy(false);
+                  try {
+                    const res = await api.gitGenerateCommitMsg();
+                    if (res.ok && res.message) setCommitMessage(res.message);
+                    else setGitNotice(res.error || 'Unable to draft commit message.');
+                  } catch (err) {
+                    setGitNotice(err instanceof Error ? err.message : 'Unable to draft commit message.');
+                  } finally {
+                    setGitBusy(false);
+                  }
                 }}
                 disabled={gitBusy || gitStatus.changedCount === 0}
                 className="flex-1 py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] flex items-center justify-center gap-1"
@@ -96,14 +107,19 @@ export const GitSidebarView: React.FC<Props> = ({
                   if (!commitMessage.trim()) return;
                   setGitBusy(true);
                   setGitNotice('');
-                  if (!gitStatus.stagedFiles || gitStatus.stagedFiles.length === 0) {
-                    await api.gitStage([]);
+                  try {
+                    if (!gitStatus.stagedFiles || gitStatus.stagedFiles.length === 0) {
+                      await api.gitStage([]);
+                    }
+                    const res = await api.gitCommit(commitMessage);
+                    setGitNotice(res.ok ? 'Committed cleanly.' : res.output);
+                    if (res.ok) setCommitMessage('');
+                    setGitStatus(await api.getGitStatus());
+                  } catch (err) {
+                    setGitNotice(err instanceof Error ? err.message : 'Commit failed.');
+                  } finally {
+                    setGitBusy(false);
                   }
-                  const res = await api.gitCommit(commitMessage);
-                  setGitNotice(res.ok ? 'Committed cleanly.' : res.output);
-                  if (res.ok) setCommitMessage('');
-                  setGitStatus(await api.getGitStatus());
-                  setGitBusy(false);
                 }}
                 disabled={gitBusy || !commitMessage.trim() || gitStatus.changedCount === 0}
                 className="flex-1 py-1 px-2 rounded bg-zinc-200 hover:bg-white disabled:opacity-40 text-zinc-950 text-[11px] font-medium"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
@@ -22,6 +22,13 @@ export default function ErrorFixBar({
   const { config, updateConfig, focusPanel, setViewMode, createNewSession, refreshOllama } = useApp();
   const [busy, setBusy] = useState<ErrorFix | null>(null);
   const [note, setNote] = useState('');
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const help = explainError(raw);
   const api = getApi();
   const openModelsPanel = () => {
@@ -36,20 +43,23 @@ export default function ErrorFixBar({
       if (fix === 'retry') onRetry?.();
       else if (fix === 'free_and_retry') {
         if (config?.activeModel) await api.ollamaUnload(config.activeModel).catch(() => null);
-        onRetry?.();
+        if (mountedRef.current) onRetry?.();
       } else if (fix === 'start_ollama') {
         const r = await api.ollamaStart();
         await refreshOllama().catch(() => {});
+        if (!mountedRef.current) return;
         if (r.started) onRetry?.();
         else setNote(r.message || 'Ollama could not be started. Is it installed? Get it from ollama.com.');
       } else if (fix === 'smaller_model') {
         const status = await api.ollamaStatus();
+        if (!mountedRef.current) return;
         const next = pickSmallerModel(config?.activeModel || '', status.installedModels);
         if (!next) {
           setNote('No smaller model is installed. Open Models to download one.');
           openModelsPanel();
         } else {
           await updateConfig((prev) => ({ ...prev, activeModel: next }));
+          if (!mountedRef.current) return;
           setNote(`Switched to ${next}.`);
           onRetry?.();
         }
@@ -57,6 +67,8 @@ export default function ErrorFixBar({
         setNote(`Downloading ${help.model}… (progress is in Models)`);
         openModelsPanel();
         const r = await api.ollamaPull(help.model);
+        // Only update state / auto-retry if this ErrorFixBar is still mounted (e.g. not unmounted by switching Code -> Chat).
+        if (!mountedRef.current) return;
         setNote(r.ok ? `${help.model} is ready.` : `Download failed: ${r.error || 'unknown error'}`);
         if (r.ok) onRetry?.();
       } else if (fix === 'pick_model') openModelsPanel();
@@ -65,7 +77,7 @@ export default function ErrorFixBar({
         else await createNewSession();
       }
     } finally {
-      setBusy(null);
+      if (mountedRef.current) setBusy(null);
     }
   };
 

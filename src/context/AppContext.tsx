@@ -53,6 +53,7 @@ import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shar
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
+import { confirmDiscardUnsavedChanges } from '../lib/unsavedRegistry';
 import { pulseAura } from '../lib/auraPulse';
 import { CODE_BUBBLE_SESSION, goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
 import {
@@ -506,9 +507,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const activeThreadRef = useRef<'lead' | string>(activeThreadId);
   activeThreadRef.current = activeThreadId;
 
-  const [streaming, setStreaming] = useState<StreamingTurnState>(IDLE_STREAMING);
+  const [streaming, setStreamingState] = useState<StreamingTurnState>(IDLE_STREAMING);
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
+  const setStreaming = useCallback(
+    (next: StreamingTurnState | ((prev: StreamingTurnState) => StreamingTurnState)) => {
+      if (typeof next === 'function') {
+        setStreamingState((prev) => {
+          const resolved = next(prev);
+          streamingRef.current = resolved;
+          return resolved;
+        });
+      } else {
+        streamingRef.current = next;
+        setStreamingState(next);
+      }
+    },
+    []
+  );
   const [externalTurnActive, setExternalTurnActiveState] = useState(false);
   const externalTurnActiveRef = useRef(false);
   const setExternalTurnActive = useCallback((active: boolean) => {
@@ -1153,7 +1169,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       api.onRabbitLeadReport((rep) => {
         setRabbitReports((prev) => [rep, ...prev.slice(0, 39)]);
         // An Ottobot wrote to Otto directly (a question, an answer, a finished job): wake an idle lead.
-        if (rep.kind === 'message') wakeLeadRef.current(rep);
+        // Gate to the main app window so hidden Voice HUD / detached panel windows never duplicate turns.
+        const isMainWindow =
+          typeof window === 'undefined' ||
+          (!window.location.search.includes('voiceHud=1') && !window.location.search.includes('detached='));
+        if (rep.kind === 'message' && isMainWindow) wakeLeadRef.current(rep);
       }),
       api.onRabbitStream((ev) => {
         if (ev.type === 'token') {
@@ -1524,11 +1544,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setActiveSessionId = useCallback(
     (id: string) => {
-      activeSessionRef.current = id;
-      setActiveSessionIdState(id);
       const target = sessionsRef.current.find((s) => s.id === id);
       const curWs = (configRef.current?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
       const targetWs = (target?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
+      if (target?.workspacePath && targetWs !== curWs) {
+        if (!confirmDiscardUnsavedChanges('switch to that chat session’s workspace')) return;
+      }
+      activeSessionRef.current = id;
+      setActiveSessionIdState(id);
       if (target?.workspacePath && targetWs !== curWs) {
         void api.switchWorkspace(target.workspacePath).catch(() => {});
       }
@@ -1538,6 +1561,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setSessionWorkspace = useCallback(
     async (folderPath: string, kind: 'scratch' | 'folder' = 'folder') => {
+      const curWs = (configRef.current?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
+      const nextWs = (folderPath || '').replace(/\\/g, '/').toLowerCase();
+      if (nextWs && nextWs !== curWs && !confirmDiscardUnsavedChanges('switch workspaces')) {
+        return;
+      }
       await api.switchWorkspace(folderPath);
       const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
       if (curId) {
@@ -1563,6 +1591,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const startScratchWorkspaceForActiveSession = useCallback(async () => {
+    if (!confirmDiscardUnsavedChanges('start a fresh scratch workspace')) return;
     const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
     const cur = sessionsRef.current.find((s) => s.id === curId);
     const prevScratch = cur?.workspaceKind === 'scratch' ? cur.workspacePath : undefined;
@@ -1591,6 +1620,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [api, refreshRecentWorkAreas]);
 
   const pickWorkspaceForActiveSession = useCallback(async (): Promise<string | null> => {
+    if (!confirmDiscardUnsavedChanges('switch workspaces')) return null;
     const chosen = await api.pickWorkspaceFolder();
     if (!chosen) return null;
     const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
@@ -1617,6 +1647,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const createGitWorktreeForActiveSession = useCallback(
     async (repoPath: string): Promise<{ ok: boolean; error?: string; branch?: string }> => {
+      if (!confirmDiscardUnsavedChanges('switch to a new Git worktree')) {
+        return { ok: false, error: 'Cancelled to preserve unsaved changes.' };
+      }
       const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
       const cur = sessionsRef.current.find((s) => s.id === curId);
       const res = await api.createGitWorktree(repoPath, cur?.title);
@@ -1682,7 +1715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, message: 'Active chat is not on an isolated Git worktree.' };
     }
     const res = await api.discardGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
-    if (curId) {
+    if (res.ok && curId) {
       const removedNorm = cur.workspacePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
       const updated = sessionsRef.current.map((s) => {
         const sNorm = (s.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
