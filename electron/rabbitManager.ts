@@ -1,5 +1,6 @@
 import { errorLine } from '../shared/errorHelp';
 import { describeToolStatus } from '../shared/liveStatus';
+import { resolveSampling } from '../shared/modelProfiles';
 import fs from 'node:fs';
 import { canonicalToolName } from '../shared/defaults';
 import { looksLikeQuestion } from './questionDetect';
@@ -7,6 +8,10 @@ import { endsWithUnkeptPromise, isHeadingOnly, repeatsEarlierStep } from './prom
 import { formatEnvBlock, probeEnv } from './envProbe';
 import { buildRootGuide } from './projectGuide';
 import { createRabbitWorktree, finishRabbitWorktree } from './rabbitWorktree';
+import { buildCompressedToolBundle } from './toolSchemaRouter';
+import { compressToolOutput } from './toolOutputCompressor';
+import { ageOldToolResultsInMessages, foldOldToolCallArgs } from './horizonLedger';
+import type { DiagnosticsEngine } from './diagnosticsEngine';
 import path from 'node:path';
 import type {
   AgentConfig,
@@ -136,8 +141,14 @@ export class RabbitManager {
     this.load();
   }
 
+  private diagnostics?: DiagnosticsEngine;
+
   setComms(comms: AgentComms): void {
     this.comms = comms;
+  }
+
+  setDiagnostics(diagnostics: DiagnosticsEngine): void {
+    this.diagnostics = diagnostics;
   }
 
   getComms(): AgentComms | undefined {
@@ -744,25 +755,52 @@ export class RabbitManager {
       }
 
       const toolMap = new Map<string, AgentToolDef>(activeTools.map((t) => [t.name, t]));
-      const ollamaTools: OllamaToolSchema[] = activeTools.map((t) => ({
-        type: 'function',
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters as unknown as Record<string, unknown>,
-        },
-      }));
+      // Route & compress tool schemas just like the lead agent so Ottobots don't waste 3-5K tokens
+      // on irrelevant tools (Windows control, geocode, etc.) on every step.
+      let ollamaTools: OllamaToolSchema[];
+      if (activeTools.length > 14 && !rabbit.agent?.tools.length) {
+        const mustKeep = new Set<string>(['report_to_lead', ...(this.comms ? COMMS_TOOLS : [])]);
+        const bundle = buildCompressedToolBundle({
+          allTools: activeTools,
+          userPrompt: `${rabbit.role}: ${rabbit.task}`,
+          copilotMode: rabbit.copilotMode === 'guide' ? 'guide' : 'agent',
+          numCtx: totalCtx,
+          hydratedNames: mustKeep,
+          windowsControlEnabled: config.windowsControlEnabled !== false,
+        });
+        ollamaTools = bundle.ollamaSchemas;
+      } else {
+        ollamaTools = activeTools.map((t) => ({
+          type: 'function',
+          function: {
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters as unknown as Record<string, unknown>,
+          },
+        }));
+      }
 
       const toolRecords: ToolCallRecord[] = [];
       let finalContent = '';
       let finalThinking = '';
-      const maxSteps = rabbit.agent?.maxSteps ?? Math.min(6, Math.max(2, config.safety.maxToolStepsPerTurn || 6));
+      const maxSteps = rabbit.agent?.maxSteps ?? Math.min(10, Math.max(4, config.safety.maxToolStepsPerTurn || 8));
       let nativeToolsUnsupported = false;
       let thinkUnsupported = false;
       const seenSignatures = new Set<string>();
       let promiseNudges = 0;
       const stepTexts: string[] = [];
       let repeats = 0;
+
+      const estimateMsgTokens = (msgs: OllamaChatMessage[]) =>
+        msgs.reduce(
+          (sum, m) =>
+            sum +
+            Math.ceil(((m.content?.length || 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0)) / 3.6) +
+            (m.images?.length ? m.images.length * 1000 : 0),
+          0
+        );
+      const stableSig = (name: string, args: Record<string, unknown>) =>
+        `${name}:${JSON.stringify(args, Object.keys(args || {}).sort())}`;
 
       for (let step = 0; step < maxSteps; step++) {
         if (controller.signal.aborted) break;
@@ -772,6 +810,20 @@ export class RabbitManager {
           status: step === 0 ? `${rabbit.name} working (${model})...` : `${rabbit.name} step ${step + 1}/${maxSteps}...`,
         });
         this.activity.set(rabbit.id, 'thinking');
+
+        // Mid-turn context folding so multi-step Ottobots never overflow num_ctx on 8GB GPUs.
+        let stepMessages: OllamaChatMessage[] = ollamaMessages;
+        if (step >= 3) {
+          stepMessages = ageOldToolResultsInMessages(stepMessages, { keepRecentTail: 6, minCharsToFold: 460 }).messages;
+        }
+        if (step >= 1 && estimateMsgTokens(stepMessages) > totalCtx * 0.7) {
+          stepMessages = ageOldToolResultsInMessages(stepMessages, { keepRecentTail: 2, minCharsToFold: 240 }).messages;
+          if (estimateMsgTokens(stepMessages) > totalCtx * 0.6) {
+            stepMessages = foldOldToolCallArgs(stepMessages).messages;
+          }
+        }
+
+        const sampling = resolveSampling(config, model, !thinkUnsupported && Boolean(config.enableThinking));
 
         let res: {
           content: string;
@@ -783,15 +835,13 @@ export class RabbitManager {
           res = await this.ollama.streamChat({
             baseUrl: config.ollamaBaseUrl,
             model,
-            messages: ollamaMessages,
+            messages: stepMessages,
             tools: ollamaTools.length > 0 && !nativeToolsUnsupported ? ollamaTools : undefined,
             think: thinkUnsupported ? undefined : Boolean(config.enableThinking),
             options: {
-              temperature: config.temperature,
-              top_p: config.topP,
+              ...sampling,
               num_ctx: totalCtx,
               num_gpu: config.numGpu,
-              repeat_penalty: config.repeatPenalty,
             },
             signal: controller.signal,
             onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
@@ -810,13 +860,11 @@ export class RabbitManager {
             res = await this.ollama.streamChat({
               baseUrl: config.ollamaBaseUrl,
               model,
-              messages: ollamaMessages,
+              messages: stepMessages,
               options: {
-                temperature: config.temperature,
-                top_p: config.topP,
+                ...resolveSampling(config, model, false),
                 num_ctx: Math.min(totalCtx, 8192),
                 num_gpu: config.numGpu,
-                repeat_penalty: config.repeatPenalty,
               },
               signal: controller.signal,
               onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
@@ -830,18 +878,17 @@ export class RabbitManager {
             this.logger?.warn('rabbit', `Ottobot "${rabbit.name}": Ollama stalled — retrying the step once at num_ctx=${retryCtx}`, msg);
             this.onStreamEvent({ rabbitId: rabbit.id, type: 'status', status: `${rabbit.name}: Ollama stopped responding, retrying...` });
             await this.ollama.unloadModel(config.ollamaBaseUrl, model);
+            const retryMessages = ageOldToolResultsInMessages(stepMessages, { keepRecentTail: 2, minCharsToFold: 240 }).messages;
             res = await this.ollama.streamChat({
               baseUrl: config.ollamaBaseUrl,
               model,
-              messages: ollamaMessages,
+              messages: retryMessages,
               tools: ollamaTools.length > 0 && !nativeToolsUnsupported ? ollamaTools : undefined,
               think: thinkUnsupported ? undefined : Boolean(config.enableThinking),
               options: {
-                temperature: config.temperature,
-                top_p: config.topP,
+                ...sampling,
                 num_ctx: retryCtx,
                 num_gpu: config.numGpu,
-                repeat_penalty: config.repeatPenalty,
               },
               signal: controller.signal,
               onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
@@ -900,7 +947,7 @@ export class RabbitManager {
             continue;
           }
           // Minimal anti-loop guard: identical call twice in one Ottobot turn is never useful
-          const sig = `${call.name}:${JSON.stringify(call.arguments)}`;
+          const sig = stableSig(call.name, call.arguments);
           if (seenSignatures.has(sig) && call.name !== 'report_to_lead') {
             ollamaMessages.push({
               role: 'tool',
@@ -968,10 +1015,11 @@ export class RabbitManager {
                 false,
                 controller.signal
               );
-              rec.status = execRes.status;
+              const editFailed = execRes.status === 'completed' && execRes.result.startsWith('Edit failed:');
+              rec.status = editFailed ? 'error' : execRes.status;
               rec.result = execRes.result;
               rec.durationMs = execRes.durationMs;
-              if (execRes.status !== 'error' && !rabbit.worktree) {
+              if (rec.status !== 'error' && !rabbit.worktree) {
                 const key = fileKey(toolConfig.workspacePath, call.name, call.arguments);
                 if (key) {
                   this.fileOwners.set(key, rabbit.id);
@@ -988,6 +1036,32 @@ export class RabbitManager {
                   }
                 }
               }
+              if (
+                rec.status === 'completed' &&
+                this.diagnostics &&
+                (call.name === 'edit_file' || call.name === 'write_file' || call.name === 'replace_symbol') &&
+                typeof call.arguments.path === 'string'
+              ) {
+                try {
+                  const editedAbs = call.arguments.path;
+                  const diags = await this.diagnostics.runWorkspaceCheck(toolConfig.workspacePath, editedAbs);
+                  const relevant = diags.filter(
+                    (d) =>
+                      d.severity === 'error' &&
+                      (d.filePath.toLowerCase().endsWith(editedAbs.replace(/\//g, '\\').toLowerCase()) ||
+                        d.relativePath.toLowerCase().endsWith(editedAbs.replace(/\\/g, '/').toLowerCase()))
+                  );
+                  if (relevant.length > 0) {
+                    const summary = relevant
+                      .slice(0, 6)
+                      .map((d) => `- ${d.relativePath}:${d.line}:${d.col} [${d.code || d.source}] ${d.message}`)
+                      .join('\n');
+                    rec.result += `\n\n[AUTO-DIAGNOSTICS — ${relevant.length} error(s) detected after your edit. Fix them before finishing:]\n${summary}`;
+                  }
+                } catch {
+                  // best-effort diagnostics
+                }
+              }
             }
           }
 
@@ -995,7 +1069,7 @@ export class RabbitManager {
           ollamaMessages.push({
             role: 'tool',
             tool_name: call.name,
-            content: (rec.result || '').slice(0, 4200),
+            content: compressToolOutput(call.name, rec.result || '', 4200),
           });
           // Something changed (a file, an install, a process), so running the same command again
           // is a real retry, not a loop.

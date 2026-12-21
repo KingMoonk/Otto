@@ -271,6 +271,7 @@ const rabbitManager = new RabbitManager(
   (report) => broadcast('rabbit:leadReport', report),
   logger
 );
+rabbitManager.setDiagnostics(diagnosticsEngine);
 const reflexionEngine = new ReflexionEngine(store.dataDir);
 const traceRecorder = new TraceRecorder(store.dataDir);
 const fineTuner = new FineTuner({

@@ -11,7 +11,7 @@ import type { CodeDiagnostic } from '../shared/types';
  */
 export class DiagnosticsEngine {
   private latest: CodeDiagnostic[] = [];
-  private running = false;
+  private inFlight: Promise<CodeDiagnostic[]> | null = null;
 
   /** Workspace and time of the last check, so old or other-project errors aren't reported as live. */
   private latestWorkspace = '';
@@ -30,76 +30,104 @@ export class DiagnosticsEngine {
     workspacePath: string,
     activeFilePath?: string
   ): Promise<CodeDiagnostic[]> {
-    if (!workspacePath || !fs.existsSync(workspacePath) || this.running) {
+    if (!workspacePath || !fs.existsSync(workspacePath)) {
       return this.latest;
     }
+    if (this.inFlight) {
+      await this.inFlight.catch(() => {});
+    }
 
-    this.running = true;
+    const run = this.executeWorkspaceCheck(workspacePath, activeFilePath);
+    this.inFlight = run;
     try {
-      const diagnostics: CodeDiagnostic[] = [];
-      // Tool calls pass workspace-relative paths; resolve them so the per-file checks below run.
-      if (activeFilePath && !path.isAbsolute(activeFilePath)) activeFilePath = path.resolve(workspacePath, activeFilePath);
-      const activeExt = activeFilePath ? path.extname(activeFilePath).toLowerCase() : '';
-      const activeExists = Boolean(activeFilePath && fs.existsSync(activeFilePath));
-
-      // 0. Plain JavaScript syntax (`node --check`) and JSON parse for the edited file.
-      if (activeExists && ['.js', '.mjs', '.cjs'].includes(activeExt)) {
-        const nodeOut = await this.execQuiet(process.execPath, ['--check', activeFilePath!], workspacePath, 8000, {
-          ELECTRON_RUN_AS_NODE: '1',
-        });
-        diagnostics.push(...this.parseNodeCheckOutput(nodeOut, workspacePath, activeFilePath!));
-      }
-      if (activeExists && activeExt === '.json' && fs.statSync(activeFilePath!).size < 5_000_000) {
-        const jsonDiag = this.checkJson(activeFilePath!, workspacePath);
-        if (jsonDiag) diagnostics.push(jsonDiag);
-      }
-
-      // 1. TypeScript project check (`tsc --noEmit --pretty false`)
-      if (fs.existsSync(path.join(workspacePath, 'tsconfig.json'))) {
-        const tscOut = await this.execQuiet(
-          process.platform === 'win32' ? 'npx.cmd' : 'npx',
-          ['tsc', '--noEmit', '--pretty', 'false'],
-          workspacePath,
-          25000
-        );
-        diagnostics.push(...this.parseTypeScriptOutput(tscOut, workspacePath));
-      }
-
-      // 2. Python syntax check for active .py file
-      if (activeFilePath && activeExt === '.py' && activeExists) {
-        // compile() instead of py_compile: same SyntaxError output without writing __pycache__ into the
-        // user's project. The path travels as argv, never through a shell.
-        const pyOut = await this.execQuiet(
-          'python',
-          [
-            '-c',
-            "import sys\nsrc=open(sys.argv[1],'rb').read()\ncompile(src, sys.argv[1], 'exec')",
-            activeFilePath,
-          ],
-          workspacePath,
-          8000
-        );
-        diagnostics.push(...this.parsePythonOutput(pyOut, workspacePath, activeFilePath));
-      }
-
-      // 3. Rust check if Cargo.toml exists
-      if (fs.existsSync(path.join(workspacePath, 'Cargo.toml'))) {
-        const cargoOut = await this.execQuiet(
-          'cargo',
-          ['check', '--message-format=short'],
-          workspacePath,
-          25000
-        );
-        diagnostics.push(...this.parseColonLineOutput(cargoOut, workspacePath, 'cargo'));
-      }
-
-      this.latest = diagnostics.slice(0, 120);
-      this.latestWorkspace = path.resolve(workspacePath).toLowerCase();
-      this.latestAt = Date.now();
-      return this.latest;
+      return await run;
     } finally {
-      this.running = false;
+      if (this.inFlight === run) this.inFlight = null;
     }
+  }
+
+  private async executeWorkspaceCheck(
+    workspacePath: string,
+    activeFilePath?: string
+  ): Promise<CodeDiagnostic[]> {
+    const diagnostics: CodeDiagnostic[] = [];
+    // Tool calls pass workspace-relative paths; resolve them so the per-file checks below run.
+    if (activeFilePath && !path.isAbsolute(activeFilePath)) activeFilePath = path.resolve(workspacePath, activeFilePath);
+    const activeExt = activeFilePath ? path.extname(activeFilePath).toLowerCase() : '';
+    const activeBase = activeFilePath ? path.basename(activeFilePath).toLowerCase() : '';
+    const activeExists = Boolean(activeFilePath && fs.existsSync(activeFilePath));
+
+    // 0. Plain JavaScript syntax (`node --check`) and JSON parse for the edited file.
+    if (activeExists && ['.js', '.mjs', '.cjs'].includes(activeExt)) {
+      const nodeOut = await this.execQuiet(process.execPath, ['--check', activeFilePath!], workspacePath, 8000, {
+        ELECTRON_RUN_AS_NODE: '1',
+      });
+      diagnostics.push(...this.parseNodeCheckOutput(nodeOut, workspacePath, activeFilePath!));
+    }
+    if (activeExists && activeExt === '.json' && fs.statSync(activeFilePath!).size < 5_000_000) {
+      const jsonDiag = this.checkJson(activeFilePath!, workspacePath);
+      if (jsonDiag) diagnostics.push(jsonDiag);
+    }
+
+    // 1. TypeScript project check (`tsc --noEmit --pretty false`) — only when relevant to the edited file.
+    const wantsTsc =
+      !activeFilePath ||
+      ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].includes(activeExt) ||
+      activeBase === 'tsconfig.json' ||
+      activeBase === 'package.json';
+    if (wantsTsc && fs.existsSync(path.join(workspacePath, 'tsconfig.json'))) {
+      const localTsc = path.join(workspacePath, 'node_modules', 'typescript', 'bin', 'tsc');
+      const tscOut = fs.existsSync(localTsc)
+        ? await this.execQuiet(process.execPath, [localTsc, '--noEmit', '--pretty', 'false'], workspacePath, 25000, {
+            ELECTRON_RUN_AS_NODE: '1',
+          })
+        : await this.execQuiet(
+            process.platform === 'win32' ? 'npx.cmd' : 'npx',
+            ['tsc', '--noEmit', '--pretty', 'false'],
+            workspacePath,
+            25000
+          );
+      diagnostics.push(...this.parseTypeScriptOutput(tscOut, workspacePath));
+    }
+
+    // 2. Python syntax check for active .py file (prefer workspace .venv python when present).
+    if (activeFilePath && activeExt === '.py' && activeExists) {
+      const venvPy =
+        process.platform === 'win32'
+          ? path.join(workspacePath, '.venv', 'Scripts', 'python.exe')
+          : path.join(workspacePath, '.venv', 'bin', 'python');
+      const pyBin = fs.existsSync(venvPy) ? venvPy : 'python';
+      // compile() instead of py_compile: same SyntaxError output without writing __pycache__ into the
+      // user's project. The path travels as argv, never through a shell.
+      const pyOut = await this.execQuiet(
+        pyBin,
+        [
+          '-c',
+          "import sys\nsrc=open(sys.argv[1],'rb').read()\ncompile(src, sys.argv[1], 'exec')",
+          activeFilePath,
+        ],
+        workspacePath,
+        8000
+      );
+      diagnostics.push(...this.parsePythonOutput(pyOut, workspacePath, activeFilePath));
+    }
+
+    // 3. Rust check if Cargo.toml exists and editing Rust (or whole-workspace check).
+    const wantsCargo = !activeFilePath || activeExt === '.rs' || activeBase === 'cargo.toml';
+    if (wantsCargo && fs.existsSync(path.join(workspacePath, 'Cargo.toml'))) {
+      const cargoOut = await this.execQuiet(
+        'cargo',
+        ['check', '--message-format=short'],
+        workspacePath,
+        25000
+      );
+      diagnostics.push(...this.parseColonLineOutput(cargoOut, workspacePath, 'cargo'));
+    }
+
+    this.latest = diagnostics.slice(0, 120);
+    this.latestWorkspace = path.resolve(workspacePath).toLowerCase();
+    this.latestAt = Date.now();
+    return this.latest;
   }
 
   parseTypeScriptOutput(output: string, workspacePath: string): CodeDiagnostic[] {

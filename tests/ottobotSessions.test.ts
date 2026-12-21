@@ -147,4 +147,55 @@ describe('parallel Ottobots do not overwrite each other', () => {
     const refused = page.rabbit.messages.flatMap((m) => m.toolCalls || []).find((t) => t.status === 'error');
     expect(refused?.result).toMatch(/belongs to Ottobot "Logic"/);
   });
+
+  it('runs post-edit diagnostics and compresses oversized tool output tails for Ottobots', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-bots-'));
+    const seenToolMsgs: string[] = [];
+    let step = 0;
+    const ollama = {
+      getStatus: async () => ({ online: false, installedModels: [] }),
+      streamChat: async (req: { messages: { role: string; content: string }[] }) => {
+        for (const m of req.messages) {
+          if (m.role === 'tool' && !seenToolMsgs.includes(m.content)) seenToolMsgs.push(m.content);
+        }
+        step += 1;
+        if (step === 1) {
+          return { content: '', thinking: '', toolCalls: [{ name: 'write_file', arguments: { path: 'app.js', content: 'const x = ;' } }] };
+        }
+        if (step === 2) {
+          return { content: '', thinking: '', toolCalls: [{ name: 'run_tests', arguments: {} }] };
+        }
+        return { content: 'Fixed and verified.', thinking: '', toolCalls: [] };
+      },
+    };
+    const tools = {
+      getActiveTools: () => [
+        { name: 'write_file', description: 'w', parameters: { type: 'object', properties: {} } },
+        { name: 'run_tests', description: 't', parameters: { type: 'object', properties: {} } },
+      ],
+      executeTool: async (_c: unknown, def: { name: string }) => {
+        if (def.name === 'write_file') return { status: 'completed', result: 'Wrote app.js', durationMs: 1 };
+        const noisy = Array.from({ length: 500 }, (_, i) => `ok line ${i} padding text here`).join('\n');
+        return { status: 'completed', result: `${noisy}\nTests: 1 failed, 5 passed\nTAIL-VERDICT`, durationMs: 2 };
+      },
+    };
+    const none = { buildRepoMap: () => ({ text: '' }), retrieveContext: () => ({ contextBlock: '' }) };
+    const rm = new RabbitManager(dir, ollama as never, tools as never, none as never, none as never, () => {}, () => {});
+    rm.setDiagnostics({
+      runWorkspaceCheck: async () => [
+        { id: '1', filePath: path.join(dir, 'app.js'), relativePath: 'app.js', line: 1, col: 11, severity: 'error', code: 'SyntaxError', message: 'Unexpected token', source: 'node' },
+      ],
+    } as never);
+    const config = {
+      workspacePath: dir,
+      activeModel: 'm',
+      numCtx: 8192,
+      ollamaBaseUrl: 'http://127.0.0.1:1',
+      intelligence: { graphRagEnabled: false },
+      safety: { maxToolStepsPerTurn: 6 },
+    };
+    await rm.spawnRabbit({ config: config as never, name: 'Checker', role: 'Dev', task: 'write app.js', createdBy: 'lead', waitForResult: true });
+    expect(seenToolMsgs.some((m) => m.includes('[AUTO-DIAGNOSTICS') && m.includes('Unexpected token'))).toBe(true);
+    expect(seenToolMsgs.some((m) => m.includes('TAIL-VERDICT'))).toBe(true);
+  });
 });

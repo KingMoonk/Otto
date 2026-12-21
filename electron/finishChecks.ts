@@ -90,7 +90,7 @@ export function checkWebPages(root: string, changed: string[]): string[] {
     }
     const dir = path.dirname(pagePath);
     const ids = new Set([...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]));
-    const scripts: { code: string; name: string; module: boolean }[] = [];
+    const scripts: { code: string; name: string; baseDir: string; module: boolean }[] = [];
 
     for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
       const tag = m[1];
@@ -103,9 +103,14 @@ export function checkWebPages(root: string, changed: string[]): string[] {
           issues.push(`${page} loads "${src}", which does not exist.`);
           continue;
         }
-        scripts.push({ code: fs.readFileSync(file, 'utf8'), name: path.relative(root, file).split(path.sep).join('/'), module: isModule });
+        scripts.push({
+          code: fs.readFileSync(file, 'utf8'),
+          name: path.relative(root, file).split(path.sep).join('/'),
+          baseDir: path.dirname(file),
+          module: isModule,
+        });
       } else if (m[2].trim()) {
-        scripts.push({ code: m[2], name: `${page} (inline script)`, module: isModule });
+        scripts.push({ code: m[2], name: `${page} (inline script)`, baseDir: dir, module: isModule });
       }
     }
     for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
@@ -124,7 +129,23 @@ export function checkWebPages(root: string, changed: string[]): string[] {
         );
         continue;
       }
-      if (!s.module) {
+      if (s.module) {
+        // Verify relative ES module imports resolve to real files (browsers require explicit extensions).
+        const importRe = /(?:^|[\s;])(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["'](\.\.?\/[^"'?#]+)["']|\bimport\(\s*["'](\.\.?\/[^"'?#]+)["']\s*\)/gm;
+        for (const im of code.matchAll(importRe)) {
+          const spec = im[1] || im[2];
+          if (!spec) continue;
+          const target = path.resolve(s.baseDir, spec);
+          if (fs.existsSync(target) && fs.statSync(target).isFile()) continue;
+          if (fs.existsSync(`${target}.js`)) {
+            issues.push(`${s.name} imports "${spec}", which browsers reject without the file extension — change it to "${spec}.js".`);
+          } else if (fs.existsSync(`${target}.mjs`)) {
+            issues.push(`${s.name} imports "${spec}", which browsers reject without the file extension — change it to "${spec}.mjs".`);
+          } else {
+            issues.push(`${s.name} imports "${spec}", which does not exist.`);
+          }
+        }
+      } else {
         try {
           new vm.Script(s.code, { filename: s.name });
         } catch (err) {

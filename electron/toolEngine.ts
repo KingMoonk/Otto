@@ -132,23 +132,83 @@ export interface ApprovalDecision {
 }
 
 /**
+ * When `findFuzzySnippetMatch` falls back to `line-trimmed` mode because a small local model
+ * emitted `target` (and `replacement`) at the wrong indentation level, preserve the file's real
+ * indentation so splicing `replacement` never causes Python IndentationErrors or flattened blocks.
+ */
+export function reindentReplacementForFuzzyMatch(
+  matched: string,
+  target: string,
+  replacement: string
+): string {
+  if (!replacement) return replacement;
+  const firstNonEmpty = (s: string) => s.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
+  const lead = (l: string) => (/^[ \t]*/.exec(l)?.[0] ?? '');
+  const matchedIndent = lead(firstNonEmpty(matched));
+  const targetIndent = lead(firstNonEmpty(target));
+  if (matchedIndent === targetIndent) return replacement;
+  const replFirst = firstNonEmpty(replacement);
+  if (!replFirst) return replacement;
+  const replIndent = lead(replFirst);
+  // If the model already indented replacement to match the file, leave it alone.
+  if (replIndent === matchedIndent) return replacement;
+
+  const eol = replacement.includes('\r\n') ? '\r\n' : '\n';
+  const lines = replacement.split(/\r?\n/);
+
+  if (matchedIndent.startsWith(targetIndent)) {
+    const add = matchedIndent.slice(targetIndent.length);
+    return lines.map((l) => (l.trim().length > 0 ? add + l : l)).join(eol);
+  }
+  if (targetIndent.startsWith(matchedIndent)) {
+    const strip = targetIndent.slice(matchedIndent.length);
+    return lines
+      .map((l) => (l.trim().length > 0 && l.startsWith(strip) ? l.slice(strip.length) : l))
+      .join(eol);
+  }
+  return lines
+    .map((l) => {
+      if (l.trim().length === 0) return l;
+      if (targetIndent && l.startsWith(targetIndent)) return matchedIndent + l.slice(targetIndent.length);
+      return matchedIndent + l;
+    })
+    .join(eol);
+}
+
+/**
  * 3-tier resilient snippet matcher tailored for 4B-9B local models:
- * 1. Exact substring match
+ * 1. Exact substring match (picking the occurrence closest to `hintLine` if supplied)
  * 2. Line-trimmed (indentation & CRLF tolerant) contiguous block match
  * 3. Collapsed-whitespace token match
  */
 export function findFuzzySnippetMatch(
   source: string,
-  target: string
+  target: string,
+  hintLine?: number
 ): { start: number; end: number; matched: string; mode: 'exact' | 'line-trimmed' | 'whitespace' } | null {
   if (!target) return null;
+  const validHint = typeof hintLine === 'number' && Number.isFinite(hintLine) && hintLine >= 1 ? Math.floor(hintLine) : null;
 
-  // Tier 1: Exact match
+  // Tier 1: Exact match (disambiguated by hintLine when multiple occurrences exist)
   const exactIdx = source.indexOf(target);
   if (exactIdx >= 0) {
+    let bestIdx = exactIdx;
+    if (validHint !== null) {
+      let bestDist = Infinity;
+      let cursor = exactIdx;
+      while (cursor >= 0) {
+        const lineNum = source.slice(0, cursor).split(/\r?\n/).length;
+        const dist = Math.abs(lineNum - validHint);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = cursor;
+        }
+        cursor = source.indexOf(target, cursor + Math.max(1, target.length));
+      }
+    }
     return {
-      start: exactIdx,
-      end: exactIdx + target.length,
+      start: bestIdx,
+      end: bestIdx + target.length,
       matched: target,
       mode: 'exact',
     };
@@ -173,6 +233,8 @@ export function findFuzzySnippetMatch(
   const trimmedTarget = targetLines.map((l) => l.trim());
 
   if (trimmedTarget.length > 0 && trimmedTarget.length <= srcLineMatches.length) {
+    let bestLineIdx = -1;
+    let bestDist = Infinity;
     for (let i = 0; i <= srcLineMatches.length - trimmedTarget.length; i++) {
       let ok = true;
       for (let j = 0; j < trimmedTarget.length; j++) {
@@ -182,16 +244,27 @@ export function findFuzzySnippetMatch(
         }
       }
       if (ok) {
-        const start = srcLineMatches[i].start;
-        const last = srcLineMatches[i + trimmedTarget.length - 1];
-        const end = last.start + last.text.length;
-        return {
-          start,
-          end,
-          matched: source.slice(start, end),
-          mode: 'line-trimmed',
-        };
+        if (validHint === null) {
+          bestLineIdx = i;
+          break;
+        }
+        const dist = Math.abs(i + 1 - validHint);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestLineIdx = i;
+        }
       }
+    }
+    if (bestLineIdx >= 0) {
+      const start = srcLineMatches[bestLineIdx].start;
+      const last = srcLineMatches[bestLineIdx + trimmedTarget.length - 1];
+      const end = last.start + last.text.length;
+      return {
+        start,
+        end,
+        matched: source.slice(start, end),
+        mode: 'line-trimmed',
+      };
     }
   }
 
@@ -609,10 +682,14 @@ export function computeSnippetEdit(
   }
   let replacement = String(args.replacement ?? '');
   if (cur.includes('\r\n')) replacement = replacement.replace(/\r?\n/g, '\r\n');
-  const match = findFuzzySnippetMatch(cur, target);
+  const hintLine = args.startLine !== undefined ? Number(args.startLine) : undefined;
+  const match = findFuzzySnippetMatch(cur, target, hintLine);
   if (!match) {
     const hint = buildEditMissRecoveryHint(cur, target);
     return { error: `target snippet not found in {file}.${hint ? `\n\n${hint}` : ' Call read_file around the lines you want to edit first.'}` };
+  }
+  if (match.mode === 'line-trimmed') {
+    replacement = reindentReplacementForFuzzyMatch(match.matched, target, replacement);
   }
   const span = widenPartialLineMatch(cur, match.start, match.end, replacement);
   const startLine = cur.slice(0, span.start).split(/\r?\n/).length;
@@ -1388,13 +1465,17 @@ export class ToolEngine {
         if (cur.includes('\r\n')) {
           replacement = replacement.replace(/\r?\n/g, '\r\n');
         }
-        const match = findFuzzySnippetMatch(cur, target);
+        const hintLine = args.startLine !== undefined ? Number(args.startLine) : undefined;
+        const match = findFuzzySnippetMatch(cur, target, hintLine);
         if (!match) {
           const hint = buildEditMissRecoveryHint(cur, target);
           const lineCount = cur.split(/\r?\n/).length;
           // Small files: a full rewrite is more reliable for small models than another snippet guess.
           const small = lineCount <= 150 ? `\n\nThe file is small (${lineCount} lines): read_file it, then rewrite it in full with write_file if the snippet keeps missing.` : '';
           return `Edit failed: target snippet not found in ${full}. The file may have changed since you last read it.${hint ? `\n\n${hint}` : ' Call read_file around the lines you want to edit first.'}${small}`;
+        }
+        if (match.mode === 'line-trimmed') {
+          replacement = reindentReplacementForFuzzyMatch(match.matched, target, replacement);
         }
         const otherOccurrences =
           match.mode === 'exact' ? countOccurrences(cur, target, match.end) : 0;

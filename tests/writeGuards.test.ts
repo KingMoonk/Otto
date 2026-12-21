@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AppStore } from '../electron/store';
 import { SafetyEngine } from '../electron/safety';
-import { ToolEngine } from '../electron/toolEngine';
+import { computeSnippetEdit, reindentReplacementForFuzzyMatch, ToolEngine } from '../electron/toolEngine';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-write-guards-'));
 afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -50,5 +50,37 @@ describe('edits while the program runs', () => {
     (te as unknown as { processes: { list: () => unknown[] } }).processes.list = () => [{ id: 'p1', cwd: ws, exitCode: 0 }];
     const res2 = await te.executeTool(cfg, def, { path: 'main.js', content: 'console.log(2)\n' }, true);
     expect(res2.result).not.toContain('still running');
+  });
+});
+
+describe('indentation-preserving fuzzy edit_file', () => {
+  it('preserves real file indentation when line-trimmed match hits an unindented target', () => {
+    const py = 'class Calc:\n    def add(self, a, b):\n        return a + b\n';
+    const res = computeSnippetEdit(py, {
+      target: 'def add(self, a, b):\n    return a + b',
+      replacement: 'def add(self, a, b):\n    return a + b + 1',
+    });
+    expect('error' in res).toBe(false);
+    if (!('error' in res)) {
+      expect(res.updated).toBe('class Calc:\n    def add(self, a, b):\n        return a + b + 1\n');
+    }
+  });
+
+  it('does not double-indent if replacement already matches the file indentation', () => {
+    const out = reindentReplacementForFuzzyMatch('    return a + b', 'return a + b', '    return a * b');
+    expect(out).toBe('    return a * b');
+  });
+
+  it('uses startLine hint to disambiguate repeated snippets', () => {
+    const src = 'function a() {\n  return 0;\n}\n\nfunction b() {\n  return 0;\n}\n';
+    const res = computeSnippetEdit(src, {
+      target: '  return 0;',
+      replacement: '  return 42;',
+      startLine: 6,
+    });
+    expect('error' in res).toBe(false);
+    if (!('error' in res)) {
+      expect(res.updated).toBe('function a() {\n  return 0;\n}\n\nfunction b() {\n  return 42;\n}\n');
+    }
   });
 });

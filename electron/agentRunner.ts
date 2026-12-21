@@ -168,6 +168,27 @@ const PAIR_DIFF_TOOLS = new Set([...READ_ONLY_GUIDE_TOOLS, 'propose_edit', 'writ
  *  5. Anti-Loop / Stall Detector + JSON/XML Tool-Call Self-Healing
  *  6. Live Token Budget Telemetry emitted on every turn
  */
+/** Pure read-only tools safe to execute concurrently when a model batches multiple calls in one step. */
+const PARALLEL_SAFE_READ_TOOLS = new Set([
+  'read_file',
+  'multi_read_files',
+  'list_directory',
+  'search_files',
+  'repo_map',
+  'symbol_lookup',
+  'file_outline',
+  'find_references',
+  'file_stat_tree',
+  'git_status',
+  'git_diff',
+  'git_log',
+  'git_blame_lines',
+  'graph_query',
+  'memory_recall',
+  'web_search',
+  'web_fetch',
+]);
+
 /** Tools that change workspace files; a successful one bumps the anti-loop mutation epoch. */
 const FILE_MUTATING_TOOLS = new Set([
   'replace_symbol',
@@ -2160,8 +2181,45 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         tool_calls: calls.map((c) => ({ function: { name: c.name, arguments: c.arguments } })),
       });
 
+      // Pre-execute pure read-only batches concurrently when the model requests multiple reads in one step
+      // (cuts multi-file research wall-clock time while preserving exact result order below).
+      const preExecuted = new Map<number, ReturnType<ToolEngine['executeTool']>>();
+      if (calls.length > 1 && !hooksOn && config.safety.preset !== 'strict') {
+        const canBatchAll = calls.every((c) => {
+          if (!PARALLEL_SAFE_READ_TOOLS.has(c.name)) return false;
+          const d = fullToolMap.get(c.name);
+          if (!d) return false;
+          const pol = config.safety.toolPolicies?.[c.name];
+          return pol !== 'ask' && pol !== 'deny';
+        });
+        if (canBatchAll) {
+          const seenInBatch = new Set<string>();
+          for (let ci = 0; ci < calls.length; ci++) {
+            const c = calls[ci];
+            const d = fullToolMap.get(c.name)!;
+            const repaired = config.intelligence.jsonToolRepair !== false ? repairToolCallArguments(d, c.arguments) : { ok: true, args: c.arguments };
+            if (!repaired.ok) continue;
+            const bSig = `${c.name}@${mutationEpoch}:${stableStringify(repaired.args)}`;
+            if ((seenToolSignatures.get(bSig) || 0) >= 1 || seenInBatch.has(bSig)) continue;
+            seenInBatch.add(bSig);
+            preExecuted.set(
+              ci,
+              this.tools.executeTool(config, d, repaired.args, false, controller.signal).catch((e) => ({
+                status: 'error' as const,
+                result: e instanceof Error ? e.message : String(e),
+                durationMs: 0,
+              }))
+            );
+          }
+          if (preExecuted.size > 1) {
+            callbacks.onStatus(`Reading ${preExecuted.size} sources in parallel...`);
+          }
+        }
+      }
+
       let loopTriggered = false;
-      for (const call of calls) {
+      for (let callIdx = 0; callIdx < calls.length; callIdx++) {
+        const call = calls[callIdx];
         const def = fullToolMap.get(call.name);
         if (!def) {
           // Unknown or misspelled tool: say so with the closest real names instead of a bare failure.
@@ -2263,9 +2321,11 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
               : null;
           const execRes = pre.block
             ? { status: 'error' as const, result: `Blocked by a PreToolUse hook: ${pre.block}`, durationMs: 0 }
-            : await this.tools.executeTool(config, def, callArgs, false, controller.signal).finally(() => {
-                if (botTicker) clearInterval(botTicker);
-              });
+            : preExecuted.has(callIdx)
+              ? await preExecuted.get(callIdx)!
+              : await this.tools.executeTool(config, def, callArgs, false, controller.signal).finally(() => {
+                  if (botTicker) clearInterval(botTicker);
+                });
           if (
             execRes.status === 'completed' &&
             FILE_MUTATING_TOOLS.has(call.name) &&
@@ -2439,12 +2499,18 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
               const editedAbs = callArgs.path;
               turnFilesEdited.add(editedAbs);
               const diags = await this.diagnostics.runWorkspaceCheck(config.workspacePath, editedAbs);
-              const relevant = diags.filter(
-                (d) =>
-                  d.severity === 'error' &&
-                  (d.filePath.toLowerCase().endsWith(editedAbs.replace(/\//g, '\\').toLowerCase()) ||
-                    d.relativePath.toLowerCase().endsWith(editedAbs.replace(/\\/g, '/').toLowerCase()))
-              );
+              const matchesAnyEdited = (d: { filePath: string; relativePath: string }) => {
+                for (const ef of turnFilesEdited) {
+                  if (
+                    d.filePath.toLowerCase().endsWith(ef.replace(/\//g, '\\').toLowerCase()) ||
+                    d.relativePath.toLowerCase().endsWith(ef.replace(/\\/g, '/').toLowerCase())
+                  ) {
+                    return true;
+                  }
+                }
+                return false;
+              };
+              const relevant = diags.filter((d) => d.severity === 'error' && matchesAnyEdited(d));
               if (relevant.length > 0) {
                 hadUnresolvedDiagError = true;
                 diagErrorCount += relevant.length;

@@ -45,6 +45,21 @@ describe('page check before finishing', () => {
     expect(issues).toMatch(/bad\.html \(inline script\) has a JavaScript syntax error/);
   });
 
+  it('catches broken or extension-less relative imports in module scripts', () => {
+    const dir = project({
+      'index.html': '<script type="module" src="app.js"></script>',
+      'app.js': "import { splitTip } from './tip';\nimport { nope } from './missing.js';\n",
+      'tip.js': 'export function splitTip() {}',
+    });
+    const issues = checkWebPages(dir, ['app.js']).join('\n');
+    expect(issues).toMatch(/without the file extension.*"\.\/tip\.js"/);
+    expect(issues).toMatch(/imports "\.\/missing\.js", which does not exist/);
+
+    // Once fixed to ./tip.js with no missing import, passes cleanly
+    fs.writeFileSync(path.join(dir, 'app.js'), "import { splitTip } from './tip.js';\n");
+    expect(checkWebPages(dir, ['app.js'])).toEqual([]);
+  });
+
   it('does not flag ids the code creates itself, or projects with no web files changed', () => {
     const dir = project({
       'index.html': '<script src="a.js"></script>',
