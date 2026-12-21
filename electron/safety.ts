@@ -36,6 +36,7 @@ const PATH_READ_TOOLS = new Set([
   'git_blame_lines',
   'app_open_file',
   'multi_read_files',
+  'regex_test',
 ]);
 
 /** Tools whose `path` argument modifies disk (blocked patterns + workspace sandbox apply). */
@@ -224,7 +225,9 @@ export class SafetyEngine {
           ? (Array.isArray(args.files) ? args.files : [])
               .map((f) => (f && typeof f === 'object' ? String((f as { path?: unknown }).path || '') : ''))
               .filter(Boolean)
-          : [String(args.path || config.workspacePath || '')];
+          : toolName === 'regex_test'
+            ? (typeof args.path === 'string' && args.path.trim() ? [args.path.trim()] : [])
+            : [String(args.path || config.workspacePath || '')];
 
       for (const rawPath of rawPaths) {
         const resolved = path.isAbsolute(rawPath)

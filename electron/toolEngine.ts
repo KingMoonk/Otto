@@ -2946,8 +2946,8 @@ export class ToolEngine {
               );
             }
           }
-          // Every step still executes through full SafetyEngine + approval checks!
-          const stepRes = await this.executeTool(config, tDef, resolvedArgs);
+          // Every step still executes through full SafetyEngine + approval checks, honoring turn abort!
+          const stepRes = await this.executeTool(config, tDef, resolvedArgs, false, signal);
           outputs.push(
             `Step ${i + 1} (${st.tool}) [${stepRes.status}]: ${stepRes.result.slice(0, 600)}`
           );

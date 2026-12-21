@@ -136,6 +136,26 @@ export function killOrphanedChildrenAsync(parentPid: number, startedAtMs?: numbe
   });
 }
 
+export function killProcessTreeAsync(
+  proc: ChildProcess | null | undefined,
+  timeoutMs = 2500
+): Promise<void> {
+  if (!proc || proc.pid === undefined || proc.exitCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    proc.once('exit', finish);
+    proc.once('close', finish);
+    killProcessTree(proc);
+  });
+}
+
 export function killProcessTree(proc: ChildProcess | null | undefined, signal: NodeJS.Signals = 'SIGTERM'): void {
   if (!proc || proc.pid === undefined || proc.exitCode !== null) return;
   const pid = proc.pid;
@@ -465,21 +485,26 @@ export class ShellManager {
   }
 
   /**
-   * Relocates (restarts) any live shell session whose CWD is inside `oldDir` so Windows releases
-   * directory handles before worktree removal or workspace teardown.
+   * Relocates (restarts) any live shell session whose CWD is inside `oldDir` and waits for the
+   * old process tree to exit so Windows releases directory handles before worktree removal.
    */
-  relocateSessionsIn(oldDir: string, newDir: string): void {
+  async relocateSessionsIn(oldDir: string, newDir: string): Promise<void> {
     if (!oldDir) return;
     const oldRoot = path.resolve(oldDir).toLowerCase();
     const oldPrefix = oldRoot.endsWith(path.sep) ? oldRoot : `${oldRoot}${path.sep}`;
     const targetDir = newDir && newDir.trim() ? path.resolve(newDir) : os.homedir();
+    const toRelocate: { id: string; session: ShellSession }[] = [];
     for (const [id, session] of Array.from(this.sessions.entries())) {
       const cur = path.resolve(session.cwd || '').toLowerCase();
       if (cur === oldRoot || cur.startsWith(oldPrefix)) {
-        const { onOutput } = session;
-        this.killSession(id);
-        this.createSession(id, targetDir, onOutput);
+        this.sessions.delete(id);
+        toRelocate.push({ id, session });
       }
+    }
+    if (toRelocate.length === 0) return;
+    await Promise.all(toRelocate.map(({ session }) => killProcessTreeAsync(session.proc, 2500)));
+    for (const { id, session } of toRelocate) {
+      this.createSession(id, targetDir, session.onOutput);
     }
   }
 

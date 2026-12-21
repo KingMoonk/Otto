@@ -1709,6 +1709,9 @@ export class CollabEngine {
       }
     } finally {
       this.drainingQueue = false;
+      if (this.state.mode === 'hosting' && this.state.promptQueue.length > 0) {
+        void this.drainPromptQueue();
+      }
     }
   }
 
@@ -2253,7 +2256,7 @@ export class CollabEngine {
 
   async leaveOrStop(): Promise<CollabRoomState> {
     this.roomGeneration += 1;
-    if (this.state.activePrompt) {
+    if (this.state.mode === 'hosting' && this.state.activePrompt) {
       try {
         this.cb.abortOttoPrompt?.();
       } catch {

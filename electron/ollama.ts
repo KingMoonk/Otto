@@ -525,6 +525,7 @@ export class OllamaClient {
     let lastBytesAt = Date.now();
     let streamError: string | null = null;
     let sawSuccess = false;
+    let activeReq: http.ClientRequest | null = null;
 
     try {
       const { statusCode, errorBody } = await streamHttpJsonLines({
@@ -532,6 +533,7 @@ export class OllamaClient {
         method: 'POST',
         body: { model: cleanModel, stream: true },
         onRequestCreated: (req) => {
+          activeReq = req;
           this.pullRequests.set(cleanModel, req);
         },
         onLine: (line) => {
@@ -624,7 +626,9 @@ export class OllamaClient {
       onProgress({ model: cleanModel, status: 'error', error: message, done: true });
       return { ok: false, error: message };
     } finally {
-      this.pullRequests.delete(cleanModel);
+      if (activeReq && this.pullRequests.get(cleanModel) === activeReq) {
+        this.pullRequests.delete(cleanModel);
+      }
     }
   }
 

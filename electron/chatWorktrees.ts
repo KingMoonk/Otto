@@ -297,7 +297,6 @@ export function discardGitChatWorktree(params: {
   if (fs.existsSync(repo)) {
     const rem = runGit(repo, ['worktree', 'remove', '--force', wt]);
     if (!rem.ok && rem.stderr) lastErr = rem.stderr;
-    if (params.branch) runGit(repo, ['branch', '-D', params.branch]);
   }
   if (fs.existsSync(wt)) {
     try {
@@ -306,6 +305,9 @@ export function discardGitChatWorktree(params: {
     } catch (err) {
       lastErr = err instanceof Error ? err.message : String(err);
     }
+  }
+  if (fs.existsSync(repo) && params.branch) {
+    runGit(repo, ['branch', '-D', params.branch]);
   }
   if (fs.existsSync(wt)) {
     return {

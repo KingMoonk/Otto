@@ -34,7 +34,7 @@ const DONE_RE = /^\s*(?:[-*>]\s*)?(?:\*\*|`)?\s*GOAL\s*(?:STATUS)?\s*[:\-–—]
 const BLOCKED_RE = /^\s*(?:[-*>]\s*)?(?:\*\*|`)?\s*GOAL\s*(?:STATUS)?\s*[:\-–—]\s*(?:\*\*|`)?\s*(BLOCKED|STUCK|NEEDS? (?:INPUT|YOU|USER))\b(.*)$/im;
 /** The note the runner adds when code changed after its last test run. */
 /** The text after the marker, without the dash in front or Markdown bold/backticks around it. */
-const markerNote = (raw: string | undefined) => (raw || '').replace(/^[\s—–:*-`]+/, '').replace(/[\s*_`]+$/, '').trim();
+const markerNote = (raw: string | undefined) => (raw || '').replace(/^[\s—–:*`\-]+/, '').replace(/[\s*_`]+$/, '').trim();
 
 const UNTESTED_RE = /final version has not been run or tested|has not been run or tested/i;
 

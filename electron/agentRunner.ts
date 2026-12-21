@@ -1194,10 +1194,11 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           callbacks.onStatus(`Stuck after ${stuckFailures} retries — escalating step to ${bigger}...`);
         }
       } else if (escalatedOnce && stuckFailures === 0 && stepModel !== chosenModel) {
-        // Return cleanly to the fast GPU model once unstuck!
+        // Return cleanly to the fast GPU model once unstuck, freeing the larger escalated model first!
         stepModel = chosenModel;
         thinkUnsupported = false;
         nativeToolsUnsupported = false;
+        await this.ollama.ensureVramHeadroomFor(config.ollamaBaseUrl, chosenModel);
       }
 
       // KV-Cache–Friendly Context Management + Pinned Horizon Working-Memory Ledger:

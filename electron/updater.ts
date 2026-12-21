@@ -322,6 +322,9 @@ export function setupUpdater(
       autoUpdater.on('error', (err) => {
         // No releases published yet, offline, etc.: GitHub branch check still handles updates.
         logger?.info('updater', 'electron-updater check failed', err instanceof Error ? err.message : String(err));
+        if (state.status === 'downloading') {
+          set({ status: 'idle', percent: undefined, error: undefined });
+        }
       });
     } catch (err) {
       logger?.warn('updater', 'electron-updater unavailable', String(err));
@@ -429,8 +432,10 @@ export function setupUpdater(
     }
   };
 
+  const isDownloading = () => state.status === 'downloading';
+
   const checkAll = async (opts?: { manual?: boolean }): Promise<UpdateState> => {
-    if (applying || releaseReady || state.status === 'downloading') return state;
+    if (applying || releaseReady || isDownloading()) return state;
     const cfg = getConfig?.();
     if (!opts?.manual && cfg?.updates?.autoCheck === false) return state;
 
@@ -458,7 +463,7 @@ export function setupUpdater(
       currentCommit: freshInfo.commit,
     });
 
-    if (releaseReady) return state;
+    if (releaseReady || isDownloading()) return state;
 
     if (res.status === 'available') {
       set({

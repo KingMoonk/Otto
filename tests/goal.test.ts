@@ -66,5 +66,13 @@ describe('/goal marker notes', () => {
 
     const s3 = nextGoalStep(newGoal('x', 's', 0), reply('c', '- `GOAL: BLOCKED — need token`'), 3);
     expect(s3).toMatchObject({ action: 'finish', goal: { status: 'blocked', note: 'need token' } });
+
+    // Regression: leading uppercase letters, digits, and uppercase identifiers must NOT be stripped
+    const s4 = nextGoalStep(newGoal('x', 's', 0), reply('d', 'GOAL: DONE — All 9 tests pass'), 4);
+    expect(s4).toMatchObject({ action: 'finish', goal: { status: 'done', note: 'All 9 tests pass' } });
+    const s5 = nextGoalStep(newGoal('x', 's', 0), reply('e', 'GOAL: DONE — 12 tests passed'), 5);
+    expect(s5).toMatchObject({ action: 'finish', goal: { status: 'done', note: '12 tests passed' } });
+    const s6 = nextGoalStep(newGoal('x', 's', 0), reply('f', 'GOAL: BLOCKED — API_KEY needed'), 6);
+    expect(s6).toMatchObject({ action: 'finish', goal: { status: 'blocked', note: 'API_KEY needed' } });
   });
 });

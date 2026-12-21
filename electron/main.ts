@@ -1803,7 +1803,7 @@ function registerIpcHandlers(): void {
       const wt = String(worktreePath || '');
       // Release watcher & shell handles on the worktree before git removes the directory on Windows.
       await stopWorkspaceWatcher();
-      shellManager.relocateSessionsIn(wt, repo);
+      await shellManager.relocateSessionsIn(wt, repo);
       const res = mergeGitChatWorktree({
         sourceRepo: repo,
         worktreePath: wt,
@@ -1823,7 +1823,7 @@ function registerIpcHandlers(): void {
       const repo = String(sourceRepo || '');
       const wt = String(worktreePath || '');
       await stopWorkspaceWatcher();
-      shellManager.relocateSessionsIn(wt, repo);
+      await shellManager.relocateSessionsIn(wt, repo);
       const res = discardGitChatWorktree({
         sourceRepo: repo,
         worktreePath: wt,

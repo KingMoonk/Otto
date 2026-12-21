@@ -56,7 +56,6 @@ export const READ_ONLY_GUIDE_TOOLS = new Set([
   'wait_for_ottobots',
   'rsi_inspect',
   'rsi_propose_upgrade',
-  'rsi_run_macro',
   'horizon_update_plan',
 ]);
 

@@ -99,12 +99,20 @@ describe('always allow & forceAsk guardrails', () => {
 });
 
 describe('read-only Plan/Ask/Guide integrity', () => {
-  it('allows web search/fetch and blocks mutating Ottobot spawning in READ_ONLY_GUIDE_TOOLS', () => {
+  it('allows web search/fetch and blocks mutating Ottobot spawning and macros in READ_ONLY_GUIDE_TOOLS', () => {
     expect(READ_ONLY_GUIDE_TOOLS.has('web_search')).toBe(true);
     expect(READ_ONLY_GUIDE_TOOLS.has('web_fetch')).toBe(true);
     expect(READ_ONLY_GUIDE_TOOLS.has('spawn_ottobot')).toBe(false);
     expect(READ_ONLY_GUIDE_TOOLS.has('message_ottobot')).toBe(false);
     expect(READ_ONLY_GUIDE_TOOLS.has('stop_ottobot')).toBe(false);
+    expect(READ_ONLY_GUIDE_TOOLS.has('rsi_run_macro')).toBe(false);
+  });
+
+  it('enforces blockedPathPatterns on regex_test file reads while still allowing inline text calls', () => {
+    const engine = new SafetyEngine({} as never);
+    const c = createDefaultConfig('C:/w');
+    expect(engine.evaluateTool(c, 'regex_test', { pattern: '.+', path: '.env' }).decision).toBe('deny');
+    expect(engine.evaluateTool(c, 'regex_test', { pattern: 'abc', text: 'abcdef' }).decision).toBe('allow');
   });
 
   it('skips build/proceed nudges in evaluateFinishGate when readOnly is true', async () => {
