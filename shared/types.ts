@@ -1214,6 +1214,8 @@ export interface SafetyConfig {
   powerConfirmDefaulted?: boolean;
   requireApprovalForShell: boolean;
   requireApprovalForNetwork: boolean;
+  /** Run one-line code (`python -c`, `node -e`, ...) without asking. Default on; off asks every time. */
+  allowInlineCode?: boolean;
   maxToolStepsPerTurn: number;
   /**
    * Actions the user chose "Always allow" for: tool names, or `shell:<command start>` for commands.

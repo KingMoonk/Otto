@@ -18,6 +18,11 @@ export const SAFETY_PRESET_INFO: Record<SafetyPreset, { title: string; desc: str
 
 export const SAFETY_PRESET_ORDER: SafetyPreset[] = ['strict', 'balanced', 'autonomous'];
 
+/** Settings the user made themselves, which switching preset or installing a pack must not undo. */
+export function keepUserSafetyChoices(prev: SafetyConfig): Pick<SafetyConfig, 'alwaysAllowed' | 'allowInlineCode'> {
+  return { alwaysAllowed: prev.alwaysAllowed, allowInlineCode: prev.allowInlineCode !== false };
+}
+
 /** What Otto may do without asking, what it asks about, and what it never does, under these settings. */
 export function summarizeSafety(safety: SafetyConfig): { free: string[]; asks: string[]; never: string[] } {
   const free: string[] = ['Read and search your files'];
@@ -32,6 +37,7 @@ export function summarizeSafety(safety: SafetyConfig): { free: string[]; asks: s
     if (!strict) free.push('Run safe commands (tests, builds, git status, listing files)');
     asks.push(strict ? 'Run any command' : 'Run other commands (installs, scripts, anything that changes your PC)');
   }
+  if (safety.allowInlineCode === false) asks.push('Run one-line code (python -c, node -e)');
   (safety.requireApprovalForNetwork ? asks : free).push('Read web pages');
   asks.push('Hard-to-undo actions: deleting folders, force-pushing, sleep or shutdown');
   const never = ['Touch passwords, keys or .env files', 'Wipe drives or system folders'];
