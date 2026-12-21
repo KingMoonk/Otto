@@ -1,5 +1,6 @@
 import { markCalmProgress, markCalmWorking } from '../lib/calm';
 import ErrorFixBar from '../components/ErrorFixBar';
+import { IsolationHintBar } from '../components/IsolationHintBar';
 import { errorLine } from '../../shared/errorHelp';
 import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
@@ -3518,6 +3519,7 @@ export const CodeIdeView: React.FC = () => {
                             }}
                           />
                         )}
+                        {m.role === 'assistant' && <IsolationHintBar toolCalls={m.toolCalls} compact />}
                         {m.role === 'assistant' &&
                           m.unfinished &&
                           mi === bubbleMessages.length - 1 &&

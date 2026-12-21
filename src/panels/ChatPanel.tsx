@@ -2,6 +2,7 @@ import { TeamPlanPanel } from '../components/TeamPlanPanel';
 import { TurnChangesCard } from '../components/TurnChangesCard';
 import { summarizeTurnChanges, type TurnChanges } from '../../shared/turnChanges';
 import ErrorFixBar from '../components/ErrorFixBar';
+import { IsolationHintBar } from '../components/IsolationHintBar';
 import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -535,6 +536,7 @@ const MessageBubble = React.memo(function MessageBubble({
             <div ref={bodyRef} className="md-body" dangerouslySetInnerHTML={{ __html: html }} />
           )}
         </div>
+        {!isUser && <IsolationHintBar toolCalls={msg.toolCalls} />}
 
         {/* Clean Metadata + Hover Action Bar */}
         <div className="flex items-center gap-2 text-[10px] text-slate-500 px-1">
