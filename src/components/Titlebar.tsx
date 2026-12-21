@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -13,6 +14,7 @@ import {
   Monitor,
   Play,
   Plus,
+  RotateCcw,
   Settings,
   Sparkles,
   Square,
@@ -40,6 +42,7 @@ export const Titlebar: React.FC = () => {
     wakeWordState,
     ollamaStatus,
     focusPanel,
+    resetActiveModeLayout,
     refreshOllama,
     rabbits,
     activeThreadId,
@@ -59,7 +62,22 @@ export const Titlebar: React.FC = () => {
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [startingOllama, setStartingOllama] = useState(false);
   const [ollamaStartError, setOllamaStartError] = useState<string | null>(null);
+  const [layoutResetDone, setLayoutResetDone] = useState(false);
+  const layoutResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (layoutResetTimerRef.current) clearTimeout(layoutResetTimerRef.current);
+    };
+  }, []);
+
+  const handleResetLayout = () => {
+    resetActiveModeLayout();
+    setLayoutResetDone(true);
+    if (layoutResetTimerRef.current) clearTimeout(layoutResetTimerRef.current);
+    layoutResetTimerRef.current = setTimeout(() => setLayoutResetDone(false), 1200);
+  };
 
   useEffect(() => {
     if (activeTimers.length === 0) return;
@@ -174,6 +192,34 @@ export const Titlebar: React.FC = () => {
             Code
           </button>
         </div>
+
+        {/* Reset panels/UI layout to defaults for the active mode (Chat or Code) */}
+        <button
+          type="button"
+          onClick={handleResetLayout}
+          aria-label={
+            viewMode === 'code'
+              ? 'Reset Code layout to default'
+              : 'Reset Chat layout to default'
+          }
+          className={`no-drag flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] transition ${
+            layoutResetDone
+              ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+              : 'bg-[var(--sa-surface)] hover:bg-white/10 border-[var(--sa-border)] text-[var(--sa-text-muted)] hover:text-[var(--sa-text)]'
+          }`}
+          title={
+            layoutResetDone
+              ? `${viewMode === 'code' ? 'Code' : 'Chat'} layout reset to default`
+              : `Reset ${viewMode === 'code' ? 'Code' : 'Chat'} panels to default layout`
+          }
+        >
+          {layoutResetDone ? (
+            <Check className="w-3 h-3 text-emerald-400" />
+          ) : (
+            <RotateCcw className="w-3 h-3" />
+          )}
+          <span className="hidden 2xl:inline">Reset layout</span>
+        </button>
       </div>
 
       {/* Center: Compact Command Palette + Spider Toggle/Slider + Mic + Win + Collab */}

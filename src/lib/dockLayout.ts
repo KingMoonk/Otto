@@ -68,6 +68,26 @@ export function loadDock(): DockState {
   }
 }
 
+export function createDefaultDock(): DockState {
+  return {
+    place: { ...DEFAULT_DOCK.place },
+    size: { ...DEFAULT_DOCK.size },
+    weight: { ...DEFAULT_DOCK.weight },
+  };
+}
+
+export function resetDock(): DockState {
+  const fresh = createDefaultDock();
+  try {
+    localStorage.removeItem('sa.code.leftW');
+    localStorage.removeItem('sa.code.termH');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+  } catch {
+    /* storage unavailable or blocked */
+  }
+  return fresh;
+}
+
 export function saveDock(s: DockState): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(s));

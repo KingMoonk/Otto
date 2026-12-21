@@ -12,6 +12,7 @@ import {
   Network,
   Palette,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Shield,
@@ -87,6 +88,7 @@ export const CommandPalette: React.FC = () => {
     continueInCodeMode,
     updateConfig,
     focusPanel,
+    resetActiveModeLayout,
     rebuildGraph,
     rebuildCodeIndex,
     sessions,
@@ -171,6 +173,13 @@ export const CommandPalette: React.FC = () => {
           run: () => updateConfig((prev) => ({ ...prev, theme: t })),
         })
       ),
+      {
+        id: 'reset-mode-layout',
+        label: `Reset ${viewMode === 'code' ? 'Code' : 'Chat'} Layout to Default`,
+        subtitle: `Restore default panel positions and sizes for ${viewMode === 'code' ? 'Code IDE' : 'Chat'} mode`,
+        icon: <RotateCcw className="w-4 h-4 text-emerald-400" />,
+        run: () => resetActiveModeLayout(),
+      },
       {
         id: 'toggle-mode',
         label: viewMode === 'chat' ? 'Switch to Otto Code' : 'Switch to Otto Chat',
@@ -333,6 +342,7 @@ export const CommandPalette: React.FC = () => {
     rebuildCodeIndex,
     rebuildGraph,
     refreshMemory,
+    resetActiveModeLayout,
     runDiagnostics,
     selectThread,
     sessions,

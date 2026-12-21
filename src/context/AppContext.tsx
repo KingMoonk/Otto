@@ -47,6 +47,7 @@ import type {
 import { chainAddThinking, chainAddTool, type AgentChainStep } from '../../shared/agentChain';
 import { findSlash } from '../../shared/slashCommands';
 import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shared/defaults';
+import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
 import { pulseAura } from '../lib/auraPulse';
@@ -139,6 +140,10 @@ interface AppContextValue {
   /** Set when the initial load of config/layout/sessions from the main process failed. */
   bootError: string | null;
   applyLayoutPreset: (preset: LayoutPresetName) => void;
+  /** Incremented whenever the user requests a Code-mode dock/panel layout reset. */
+  codeLayoutResetNonce: number;
+  /** Resets the panels and layout to defaults for the active view mode (Chat or Code). */
+  resetActiveModeLayout: () => void;
   focusPanel: (panelId: PanelId) => void;
   openSideChatSplit: (side?: 'left' | 'right' | 'bottom') => Promise<void>;
   detachedPanels: PanelId[];
@@ -345,6 +350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const wakeArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [layout, setLayoutState] = useState<LayoutNode>(() => getLayoutPreset('companion'));
+  const [codeLayoutResetNonce, setCodeLayoutResetNonce] = useState(0);
   const [detachedPanels, setDetachedPanels] = useState<PanelId[]>([]);
   const [lastBudget, setLastBudget] = useState<ContextBudgetBreakdown | null>(null);
   const [awareness, setAwareness] = useState<AgentAwarenessEvent | null>(null);
@@ -1289,6 +1295,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [setLayout]
   );
 
+  const resetActiveModeLayout = useCallback(() => {
+    if (viewMode === 'code') {
+      resetDock();
+      setCodeLayoutResetNonce((n) => n + 1);
+      return;
+    }
+    applyLayoutPreset('companion');
+  }, [viewMode, applyLayoutPreset]);
+
   const focusPanel = useCallback(
     (panelId: PanelId) => {
       setLayoutState((prev) => {
@@ -2095,6 +2110,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLayout,
         bootError,
         applyLayoutPreset,
+        codeLayoutResetNonce,
+        resetActiveModeLayout,
         focusPanel,
         openSideChatSplit,
         detachedPanels,

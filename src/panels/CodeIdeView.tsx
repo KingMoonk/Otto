@@ -75,6 +75,7 @@ import {
   CAN_FLOAT,
   DOCK_LABEL,
   clampEdge,
+  createDefaultDock,
   dropTargetAt,
   loadDock,
   movePanel,
@@ -262,6 +263,7 @@ export const CodeIdeView: React.FC = () => {
     setCollabModalOpen,
     setViewMode,
     openSettings,
+    codeLayoutResetNonce,
     goal,
     goalCommand,
     registerGoalSender,
@@ -304,6 +306,22 @@ export const CodeIdeView: React.FC = () => {
   const dockRef = useRef(dock);
   dockRef.current = dock;
   const [dockDrag, setDockDrag] = useState<{ id: DockPanelId; over: DockPlace | null } | null>(null);
+  const lastLayoutResetNonceRef = useRef(codeLayoutResetNonce);
+  useEffect(() => {
+    if (codeLayoutResetNonce === lastLayoutResetNonceRef.current) return;
+    lastLayoutResetNonceRef.current = codeLayoutResetNonce;
+    const view = { width: window.innerWidth, height: window.innerHeight };
+    const fresh = createDefaultDock();
+    for (const e of ['left', 'right', 'top', 'bottom'] as DockEdge[]) {
+      fresh.size[e] = clampEdge(e, fresh.size[e], view);
+    }
+    setDock(fresh);
+    setDockDrag(null);
+    setShowTerminal(true);
+    setBottomTab('terminal');
+    setLeftTab('files');
+    setBubbleOpen(false);
+  }, [codeLayoutResetNonce]);
   // Keep every edge inside the window when it shrinks.
   useEffect(() => {
     const onResize = () => {
