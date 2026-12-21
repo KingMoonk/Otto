@@ -20,6 +20,7 @@ import { HierarchicalMemoryEngine } from '../electron/memoryEngine';
 import { GraphifyEngine } from '../electron/graphify';
 import { ProjectRunner } from '../electron/projectRunner';
 import { AgentRunner, estimateMessagesTokens } from '../electron/agentRunner';
+import { compressToolOutput, spillToolOutputToFile } from '../electron/toolOutputCompressor';
 import { compactTurnMessagesIfNeeded } from '../electron/horizonLedger';
 import { preExecuteParallelReadBatch } from '../electron/agentToolBatch';
 import { createFinishGateCounters, evaluateFinishGate } from '../electron/agentFinishGate';
@@ -202,14 +203,16 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
     const projectRunner = new ProjectRunner(store.dataDir);
     let stepNum = 0;
     const recordedPrompts: OllamaChatMessage[][] = [];
+    const recordedToolNames: string[][] = [];
     const ollama = {
       getStatus: async () => ({ online: true, installedModels: [{ name: 'test-model:8b', size: 4_000_000_000 }] }),
       ensureVramHeadroomFor: async () => ({ unloaded: [] }),
       unloadModel: async () => ({ ok: true }),
       modelSupportsVision: async () => false,
       listEmbeddingModels: async () => [],
-      streamChat: async (req: { messages: OllamaChatMessage[] }) => {
+      streamChat: async (req: { messages: OllamaChatMessage[]; tools?: { function: { name: string } }[] }) => {
         recordedPrompts.push(req.messages.map((m) => ({ ...m })));
+        recordedToolNames.push((req.tools || []).map((t) => t.function.name));
         const out = script(stepNum++, req.messages);
         return { content: out.content, thinking: out.thinking || '', toolCalls: out.toolCalls || [] };
       },
@@ -233,7 +236,7 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
     );
     te.setDiagnosticsEngine(diagnostics);
     const runner = new AgentRunner(ollama, graphify, te, codeIndex, memory, projectRunner, diagnostics);
-    return { ws, cfg, runner, recordedPrompts };
+    return { ws, cfg, runner, recordedPrompts, recordedToolNames };
   }
 
   it('catches a JS syntax error after write_file via post-edit diagnostics and lets the model self-heal', async () => {
@@ -407,4 +410,56 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
     expect(recordedPrompts[1].some((m) => m.content.includes('HORIZON LEDGER'))).toBe(false);
     expect(result.content).toContain('YouTube home page');
   }, 20_000);
+
+  it('keeps system prefix byte-identical across Stride mode shifts and strips denied tools from schemas', async () => {
+    const { cfg, runner, recordedPrompts, recordedToolNames } = makeHarness('kv-prefix-deny', () => ({
+      content: 'Done inspecting.',
+    }));
+    const denyCfg = {
+      ...cfg,
+      safety: {
+        ...cfg.safety,
+        toolPolicies: {
+          ...cfg.safety.toolPolicies,
+          run_shell: 'deny' as const,
+        },
+      },
+    };
+    const budgets: unknown[] = [];
+    const cbs = {
+      onToken: () => {},
+      onThinking: () => {},
+      onToolUpdate: () => {},
+      onGraphContext: () => {},
+      onStatus: () => {},
+      onBudget: (b: unknown) => budgets.push(b),
+    };
+
+    await runner.runTurn({ config: denyCfg, history: [], userPrompt: 'Explain how this works', strideMode: 'ask', callbacks: cbs });
+    await runner.runTurn({ config: denyCfg, history: [], userPrompt: 'Build a hello script', strideMode: 'sprint', callbacks: cbs });
+
+    // System prompt (messages[0]) must stay byte-identical across Ask -> Sprint mode shifts for KV cache reuse
+    expect(recordedPrompts[0][0].role).toBe('system');
+    expect(recordedPrompts[1][0].role).toBe('system');
+    expect(recordedPrompts[0][0].content).toBe(recordedPrompts[1][0].content);
+    // Stride guidance must be appended into the volatile user turn instead
+    expect(recordedPrompts[0][1].content).toContain('[STRIDE MODE: ASK');
+    expect(recordedPrompts[1][1].content).toContain('[STRIDE MODE: SPRINT');
+    // Explicitly denied tool must NOT be sent in tool schemas
+    expect(recordedToolNames[1]).not.toContain('run_shell');
+    expect((budgets[1] as { deniedToolCount?: number; kvCacheStablePrefix?: boolean }).deniedToolCount).toBeGreaterThanOrEqual(1);
+    expect((budgets[1] as { kvCacheStablePrefix?: boolean }).kvCacheStablePrefix).toBe(true);
+  }, 20_000);
+
+  it('spills oversized non-file outputs to disk and advertises the spill path in compressed output', () => {
+    const dir = path.join(tmpRoot, 'spill-test');
+    const raw = Array.from({ length: 200 }, (_, i) => `line ${i}: verbose test runner output`).join('\n');
+    expect(spillToolOutputToFile(dir, 'read_file', raw)).toBeNull();
+    const spillPath = spillToolOutputToFile(dir, 'run_tests', raw);
+    expect(spillPath).toBeTruthy();
+    expect(fs.readFileSync(spillPath!, 'utf8')).toBe(raw);
+    const out = compressToolOutput('run_tests', raw, 500, undefined, spillPath);
+    expect(out).toContain(spillPath!);
+    expect(out).toContain('read_file with startLine/endLine');
+  });
 });

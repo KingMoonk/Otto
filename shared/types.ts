@@ -153,6 +153,20 @@ export interface ContextBudgetBreakdown {
   loadDurationMs?: number;
   /** True when tool schemas were automatically compacted for a ≤4B local model. */
   toolsCompactedForSmallModel?: boolean;
+  /** Names of the active tools sent to the model on the last turn. */
+  activeToolNames?: string[];
+  /** Count of tools excluded by explicit deny safety rules. */
+  deniedToolCount?: number;
+  /** Project/folder guide files (e.g. AGENTS.md, .otto/rules.md) loaded into context. */
+  loadedGuides?: string[];
+  /** Knowledge-graph node labels injected on the last turn. */
+  graphNodes?: string[];
+  /** Effective Stride mode used on the last turn (plan | ask | sprint). */
+  effectiveStride?: string;
+  /** Whether byte-stable system prefix caching was enabled. */
+  kvCacheStablePrefix?: boolean;
+  /** True when proactive RepoMap injection was skipped for a ≤4.5B local model. */
+  repoMapSkippedForSmallModel?: boolean;
 }
 
 export interface CoreMemoryBlock {

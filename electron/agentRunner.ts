@@ -1,6 +1,6 @@
 import { resolveSampling } from '../shared/modelProfiles';
 import { resolveOllamaKeepAlive } from './modelMemoryManager';
-import { compactToolSchemasForSmallModel, computeStepTelemetry } from './smallModelTuning';
+import { compactToolSchemasForSmallModel, computeStepTelemetry, isSmallLocalModel } from './smallModelTuning';
 import {
   AGENT_COORDINATION_TOOLS,
   FILE_MUTATING_TOOLS,
@@ -95,7 +95,7 @@ import { describeToolStatus, shortModelName } from '../shared/liveStatus';
 import { changedSince, checkWebPages, isTestCommand } from './finishChecks';
 import { createFinishGateCounters, evaluateFinishGate } from './agentFinishGate';
 import { preExecuteParallelReadBatch } from './agentToolBatch';
-import { compressToolOutput } from './toolOutputCompressor';
+import { compressToolOutput, getDefaultSpillDir, spillToolOutputToFile } from './toolOutputCompressor';
 import { CODE_CAPTURE_GUIDE, captureCodeBlocks, isCreateIntent } from './codeCapture';
 import { chainAddThinking, chainAddTool, chainCloseThinking, type AgentChainStep, parseTaskItems, type AgentTask } from '../shared/agentChain';
 import {
@@ -501,8 +501,19 @@ export class AgentRunner {
     // ---- 2. Frontier Compressed PageRank RepoMap ----
     let repoMapBlock = '';
     let repoMapTokens = 0;
-    // Remote (collab) turns: this machine's project index describes the wrong codebase
-    if (!isVoice && config.intelligence.injectWorkspaceTree && !config.collabRemote) {
+    const repoMapSkippedForSmallModel =
+      !isVoice &&
+      Boolean(config.intelligence.injectWorkspaceTree) &&
+      !config.collabRemote &&
+      isSmallLocalModel(chosenModel);
+    // Remote (collab) turns: this machine's project index describes the wrong codebase.
+    // Small <=4.5B local models lose focus when pre-loaded with a repo map; they can still call `repo_map` on demand.
+    if (
+      !isVoice &&
+      config.intelligence.injectWorkspaceTree &&
+      !config.collabRemote &&
+      !repoMapSkippedForSmallModel
+    ) {
       const gitSt = await this.projectRunner.getGitStatus(config.workspacePath).catch(() => null);
       const rm = this.codeIndex.buildRepoMap({
         focusQuery: userPrompt,
@@ -551,9 +562,16 @@ export class AgentRunner {
     const inboxImages = [...(this.rabbitManager?.takeLeadInboxMedia() || []), ...(leadBoardDigest?.images || [])].slice(0, 3);
 
     // ---- 4b. Scope All Available Tools & Run Frontier Deferred Tool Schema Compression ----
-    let allModeTools = this.tools
+    const rawWorkspaceTools = this.tools
       .getActiveTools(config)
       .filter((t) => t.name !== 'report_to_lead');
+    const deniedToolCount = rawWorkspaceTools.filter(
+      (t) => config.safety?.toolPolicies?.[t.name] === 'deny'
+    ).length;
+    const allWorkspaceTools = rawWorkspaceTools.filter(
+      (t) => config.safety?.toolPolicies?.[t.name] !== 'deny'
+    );
+    let allModeTools = allWorkspaceTools;
     if (config.windowsControlEnabled === false) {
       allModeTools = allModeTools.filter((t) => !WINDOWS_CONTROL_TOOL_NAMES.has(t.name));
     }
@@ -634,10 +652,11 @@ ${CODE_CAPTURE_GUIDE}`
     // Prompt order = most stable first. Ollama reuses the KV cache for the longest unchanged
     // prefix, so blocks that change with mode / routed tools / the prompt go after the ones that
     // stay the same all session (identity, the user's prompt, project guide, memory).
+    const workspaceToolNames = new Set(allWorkspaceTools.map((t) => t.name));
     const baseSystemParts: string[] = [
       `[IDENTITY]
 You are ${assistantLabel}, the user's persistent local AI companion and coding agent inside Otto Desktop (running locally via Ollama).
-- Always speak as ${assistantLabel}.${activeNames.has('rename_assistant') ? `
+- Always speak as ${assistantLabel}.${workspaceToolNames.has('rename_assistant') ? `
 - If the user asks to rename you or give you a nickname, call \`rename_assistant\` right away so the app updates live.` : ''}
 - The user may send more messages while you work. They arrive as [USER STEER] notes: act on them as part of the current turn.`,
       cleanedUserSystemPrompt,
@@ -712,9 +731,9 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         `[PROJECT FOLDER] ${config.workspacePath}\nFile tools, run_shell and start_process already work in this folder: use relative paths (app.py, src/main.js) instead of typing the full path.`
       );
     }
-    // Machine facts (shell, Python versions, how to launch programs): stable all session.
-    if (activeNames.has('run_shell') || activeNames.has('start_process')) {
-      baseSystemParts.push(formatEnvBlock(await probeEnv(), { processTools: this.tools.getActiveTools(config).some((t) => t.name === 'start_process') }));
+    // Machine facts (shell, Python versions, how to launch programs): stable all session so KV prefix stays identical across Stride shifts.
+    if (workspaceToolNames.has('run_shell') || workspaceToolNames.has('start_process')) {
+      baseSystemParts.push(formatEnvBlock(await probeEnv(), { processTools: workspaceToolNames.has('start_process') }));
     }
     const stableSystemText = baseSystemParts.join('\n\n');
     const turnSystemText = turnParts.join('\n\n');
@@ -847,22 +866,28 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     const useStablePrefix = config.intelligence.kvCacheStablePrefix !== false;
     // Project guide files (AGENTS.md / OTTO.md / CLAUDE.md): root in the cached prefix, folder guides per file.
     const guideBudget = Math.min(1200, Math.max(300, Math.round(totalCtx * 0.07)));
-    const rootGuide = config.collabRemote ? { text: '', tokens: 0 } : buildRootGuide(config.workspacePath, guideBudget);
+    const rootGuide = config.collabRemote ? { text: '', tokens: 0, files: [] as string[] } : buildRootGuide(config.workspacePath, guideBudget);
     const folderGuides = config.collabRemote
-      ? { text: '', tokens: 0 }
+      ? { text: '', tokens: 0, files: [] as string[] }
       : buildNestedGuides(config.workspacePath, activeFile?.relativePath, Math.round(guideBudget / 2));
     const staticSystemPrompt = [
       stableSystemText,
       rootGuide.text,
       stablePlaybookBlock.text,
       coreMem.text,
-      turnSystemText,
-      repoMapBlock,
     ]
       .filter(Boolean)
       .join('\n\n');
 
-    const volatileTurnContext = [params.sessionContext || '', folderGuides.text, activeFileText, astPrefetch.text, retrievedMemText]
+    const volatileTurnContext = [
+      turnSystemText,
+      repoMapBlock,
+      params.sessionContext || '',
+      folderGuides.text,
+      activeFileText,
+      astPrefetch.text,
+      retrievedMemText,
+    ]
       .filter(Boolean)
       .join('\n\n');
 
@@ -910,6 +935,9 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     const initialToolCompact = compactToolSchemasForSmallModel(toolBundle.ollamaSchemas, chosenModel);
     const smallModelSavedTokens = Math.round(initialToolCompact.savedChars / 4);
     const effectiveToolSchemaTok = Math.max(0, toolSchemaTok - smallModelSavedTokens);
+    const loadedGuides = [...rootGuide.files, ...folderGuides.files].map((f) =>
+      config.workspacePath ? path.relative(config.workspacePath, f).replace(/\\/g, '/') : f
+    );
     const baseBudget: ContextBudgetBreakdown = {
       system: systemTok,
       coreMemory: coreMem.tokens,
@@ -927,6 +955,13 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       deferredToolCount: toolBundle.deferredTools.length,
       toolSchemaTokensSaved: toolBundle.tokensSaved + smallModelSavedTokens,
       toolsCompactedForSmallModel: initialToolCompact.compacted,
+      activeToolNames: toolBundle.activeTools.map((t) => t.name),
+      deniedToolCount,
+      loadedGuides,
+      graphNodes: graphNodeLabels.slice(0, 10),
+      effectiveStride,
+      kvCacheStablePrefix: useStablePrefix,
+      repoMapSkippedForSmallModel,
     };
     callbacks.onBudget?.(baseBudget);
 
@@ -2283,14 +2318,17 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           callbacks.onToolUpdate({ ...rec });
         }
 
-        // Semantic Tool Output Compression (with workspace-learned high-signal patterns!)
+        // Semantic Tool Output Compression + Disk Spill (with workspace-learned high-signal patterns!)
         const toolCap = Math.min(5200, Math.round(totalCtx * 1.25));
         const rawToolOut = rec.result || '';
         const wasCompressed =
           config.intelligence.compressToolOutputs !== false && rawToolOut.length > toolCap;
+        const spillPath = wasCompressed
+          ? spillToolOutputToFile(getDefaultSpillDir(), call.name, rawToolOut)
+          : null;
         const compressedOut =
           config.intelligence.compressToolOutputs !== false
-            ? compressToolOutput(call.name, rawToolOut, toolCap, workspaceCompressorPatterns)
+            ? compressToolOutput(call.name, rawToolOut, toolCap, workspaceCompressorPatterns, spillPath)
             : rawToolOut.slice(0, toolCap);
         if (wasCompressed) {
           lastCompressedToolCall = { tool: call.name, snippet: rawToolOut.slice(-900) };

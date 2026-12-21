@@ -83,12 +83,31 @@ function contextReport(host: SlashHost): string {
     for (const [label, n] of rows) lines.push(`${label.padEnd(w)} ${String(n.toLocaleString()).padStart(7)}  ${pct(n, b.maxBudget).padStart(4)}`);
     if (b.activeToolCount !== undefined) {
       lines.push('');
+      const extraBits: string[] = [];
+      if (b.deniedToolCount && b.deniedToolCount > 0) extraBits.push(`${b.deniedToolCount} denied/hidden`);
+      if (b.toolsCompactedForSmallModel) extraBits.push('compact ≤4B schemas active');
       lines.push(
         `Tools: ${b.activeToolCount} loaded, ${b.deferredToolCount ?? 0} available on demand${
-          b.toolsCompactedForSmallModel ? ' (compact ≤4B schemas active)' : ''
+          extraBits.length ? ` (${extraBits.join(', ')})` : ''
         }`
       );
+      if (b.activeToolNames && b.activeToolNames.length > 0) {
+        lines.push(`  Active: ${b.activeToolNames.join(', ')}`);
+      }
     }
+    if (b.loadedGuides && b.loadedGuides.length > 0) {
+      lines.push(`Guides: ${b.loadedGuides.join(', ')}`);
+    }
+    if (b.graphNodes && b.graphNodes.length > 0) {
+      lines.push(`Graph nodes: ${b.graphNodes.join(', ')}`);
+    }
+    const modeBits: string[] = [];
+    if (b.effectiveStride) modeBits.push(`Stride: ${b.effectiveStride}`);
+    if (b.kvCacheStablePrefix !== undefined) {
+      modeBits.push(`KV prefix cache: ${b.kvCacheStablePrefix ? 'stable' : 'volatile'}`);
+    }
+    if (b.repoMapSkippedForSmallModel) modeBits.push('RepoMap skipped (≤4.5B model — call repo_map on demand)');
+    if (modeBits.length > 0) lines.push(modeBits.join(' · '));
     if (b.tokensPerSec || b.prefillTokensPerSec || (b.loadDurationMs && b.loadDurationMs > 200)) {
       const perfBits: string[] = [];
       if (b.tokensPerSec) perfBits.push(`gen ${b.tokensPerSec} tok/s`);

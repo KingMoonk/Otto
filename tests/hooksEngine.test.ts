@@ -52,4 +52,18 @@ describe('hooks', () => {
     fs.writeFileSync(path.join(ws, '.otto', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ command: 'echo changed' }] } }));
     expect(engine.has('Stop', ws, trusted)).toBe(false);
   });
+
+  it('fails closed when a PreToolUse hook crashes, while PostToolUse errors stay non-blocking', async () => {
+    const { engine, ws, trusted } = setup({
+      hooks: {
+        PreToolUse: [{ matcher: 'run_shell', command: node("console.error('hook crashed');process.exit(1)") }],
+        PostToolUse: [{ matcher: 'edit_file', command: node("console.error('formatter failed');process.exit(1)") }],
+      },
+    });
+    const pre = await engine.run('PreToolUse', { tool: 'run_shell' }, ws, trusted);
+    expect(pre.block).toContain('fail-closed');
+    expect(pre.block).toContain('hook crashed');
+    const post = await engine.run('PostToolUse', { tool: 'edit_file' }, ws, trusted);
+    expect(post.block).toBeUndefined();
+  });
 });

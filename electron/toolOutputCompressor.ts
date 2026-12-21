@@ -1,9 +1,68 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 /**
- * Semantic Tool Output Micro-Compressor:
+ * Semantic Tool Output Micro-Compressor & Disk Spiller:
  * Keeps 4B-9B Ollama models' KV cache razor-sharp by extracting high-signal lines
  * (compiler errors, test failures, stack traces, summary lines) from giant shell/test logs
- * while leaving clean short outputs untouched.
+ * while spilling the full raw log to `~/.simpleagent/spill/` so the model can inspect any
+ * omitted slice with `read_file` without re-running slow commands.
  */
+
+const MAX_SPILL_BYTES = 2 * 1024 * 1024;
+const MAX_SPILL_FILES = 25;
+
+export function getDefaultSpillDir(): string {
+  return path.join(os.homedir(), '.simpleagent', 'spill');
+}
+
+/**
+ * Spills oversized non-file tool outputs to disk and prunes older spill files.
+ * Best-effort: returns null if writing fails so compression never throws.
+ */
+export function spillToolOutputToFile(
+  spillDir: string,
+  toolName: string,
+  raw: string
+): string | null {
+  if (!spillDir || !raw || toolName === 'read_file' || toolName === 'multi_read_files') {
+    return null;
+  }
+  try {
+    fs.mkdirSync(spillDir, { recursive: true });
+    const safeTool = (toolName || 'tool').replace(/[^a-z0-9_-]/gi, '_').slice(0, 32);
+    const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeTool}.log`;
+    const filePath = path.join(spillDir, fileName);
+    const clipped = raw.length > MAX_SPILL_BYTES ? raw.slice(0, MAX_SPILL_BYTES) : raw;
+    fs.writeFileSync(filePath, clipped, 'utf8');
+
+    // Prune oldest spill files to keep disk usage bounded
+    try {
+      const entries = fs
+        .readdirSync(spillDir)
+        .filter((f) => f.endsWith('.log'))
+        .map((f) => {
+          const full = path.join(spillDir, f);
+          const mtime = fs.statSync(full).mtimeMs;
+          return { full, mtime };
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const stale of entries.slice(MAX_SPILL_FILES)) {
+        try {
+          fs.unlinkSync(stale.full);
+        } catch {
+          // ignore concurrent unlink
+        }
+      }
+    } catch {
+      // ignore prune error
+    }
+    return filePath;
+  } catch {
+    return null;
+  }
+}
 
 // Word-ish keywords need word boundaries; symbol markers (✓ ✗ × err!) and stack frames must NOT be
 // wrapped in \b (a \b next to a non-word char only matches when the neighbour IS a word char).
@@ -14,7 +73,8 @@ export function compressToolOutput(
   toolName: string,
   raw: string,
   maxChars: number,
-  extraPatterns?: string[]
+  extraPatterns?: string[],
+  spillPath?: string | null
 ): string {
   if (!raw || raw.length <= maxChars) return raw;
 
@@ -23,7 +83,11 @@ export function compressToolOutput(
     const headLen = Math.floor(maxChars * 0.78);
     const tailLen = Math.max(200, maxChars - headLen - 80);
     const omitted = Math.max(0, raw.length - headLen - tailLen);
-    return `${raw.slice(0, headLen)}\n\n...[truncated ${omitted} chars — use read_file with startLine/endLine for middle sections]...\n\n${raw.slice(-tailLen)}`;
+    const spillHint =
+      spillPath && toolName === 'git_diff'
+        ? ` — full diff saved to ${spillPath} (use read_file with startLine/endLine)`
+        : ' — use read_file with startLine/endLine for middle sections';
+    return `${raw.slice(0, headLen)}\n\n...[truncated ${omitted} chars${spillHint}]...\n\n${raw.slice(-tailLen)}`;
   }
 
   // For noisy shell / test / diagnostics logs: extract errors, warnings, assertions, and summary tail
@@ -41,7 +105,10 @@ export function compressToolOutput(
   const isHighSignal = (ln: string) =>
     HIGH_SIGNAL_RE.test(ln) || learnedRegexes.some((re) => re.test(ln));
 
-  const header = `[Compressed ${toolName} output: ${raw.length} chars -> key diagnostics & summary]`;
+  const spillSuffix = spillPath
+    ? `\n[Full output saved to ${spillPath} — use read_file with startLine/endLine if needed]`
+    : '';
+  const header = `[Compressed ${toolName} output: ${raw.length} chars -> key diagnostics & summary]${spillSuffix}`;
 
   // Always include final 14 summary lines (test runners / compilers print their verdict last),
   // and reserve room for them up-front so the final slice never cuts the summary off.

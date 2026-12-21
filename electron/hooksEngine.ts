@@ -146,6 +146,12 @@ export class HooksEngine {
         }
         if (res.code === 0) {
           if (res.stdout.trim()) contexts.push(res.stdout.trim().slice(0, MAX_OUT));
+        } else if (event === 'PreToolUse' && !signal?.aborted) {
+          // PreToolUse hooks act as safety/policy gates: fail closed if the hook crashes or times out.
+          const detail = (res.stderr.trim() || res.stdout.trim()).slice(0, MAX_OUT);
+          const reason = `PreToolUse hook failed (exit ${res.code})${detail ? `: ${detail}` : ''} — blocked (fail-closed).`;
+          this.log(`[hooks] ${event} hook "${hook.command}" failed closed (exit ${res.code}): ${detail.slice(0, 200)}`);
+          return { block: reason, context: contexts.join('\n') || undefined };
         } else {
           this.log(`[hooks] ${event} hook "${hook.command}" failed (exit ${res.code}): ${res.stderr.trim().slice(0, 200)}`);
         }

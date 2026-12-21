@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findSlash, parseAutoCompactArg, parseSlash, slashHelpText, slashSuggestions, SLASH_COMMANDS } from '../shared/slashCommands';
+import { runSlash } from '../shared/slashRunner';
 
 describe('slash command registry', () => {
   it('parses names, aliases and arguments', () => {
@@ -32,5 +33,53 @@ describe('slash command registry', () => {
     expect(parseAutoCompactArg('off')).toEqual({ enabled: false });
     expect(parseAutoCompactArg('40%')).toEqual({ enabled: true, percent: 40 });
     expect(parseAutoCompactArg('95').error).toBeTruthy();
+  });
+
+  it('reports active tools, guides, graph nodes, and KV prefix status in /context', async () => {
+    const res = await runSlash('/context', {
+      scope: 'chat',
+      api: {} as never,
+      config: null,
+      updateConfig: async () => {},
+      sessionId: 's1',
+      messages: [],
+      lastBudget: {
+        system: 400,
+        coreMemory: 120,
+        repoMap: 0,
+        activeFile: 0,
+        retrievedMemory: 80,
+        history: 200,
+        tools: 300,
+        total: 1100,
+        maxBudget: 8192,
+        compactedTurns: 0,
+        activeToolCount: 3,
+        deferredToolCount: 12,
+        activeToolNames: ['read_file', 'edit_file', 'search_files'],
+        deniedToolCount: 1,
+        loadedGuides: ['AGENTS.md'],
+        graphNodes: ['AgentRunner'],
+        effectiveStride: 'sprint',
+        kvCacheStablePrefix: true,
+        repoMapSkippedForSmallModel: true,
+      },
+      memoryState: null,
+      checkpoints: [],
+      newChat: () => {},
+      clearChat: () => {},
+      stop: () => {},
+      send: () => {},
+      setViewMode: () => {},
+      openSettings: () => {},
+      restoreCheckpoint: async () => ({ ok: true, restoredPaths: [] }),
+    });
+    expect(res.handled).toBe(true);
+    expect(res.output).toContain('Active: read_file, edit_file, search_files');
+    expect(res.output).toContain('1 denied/hidden');
+    expect(res.output).toContain('Guides: AGENTS.md');
+    expect(res.output).toContain('Graph nodes: AgentRunner');
+    expect(res.output).toContain('KV prefix cache: stable');
+    expect(res.output).toContain('RepoMap skipped');
   });
 });

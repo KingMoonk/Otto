@@ -1,6 +1,7 @@
 import { slashHelpText } from '../shared/slashCommands';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getDefaultSpillDir } from './toolOutputCompressor';
 import type {
   AgentConfig,
   PermissionPolicy,
@@ -247,7 +248,11 @@ export class SafetyEngine {
 
         // Only enforce workspace sandbox on writes/edits (or in strict mode for reads)
         if (safety.sandboxToWorkspace && (!isReadOnly || safety.preset === 'strict')) {
-          const allowedRoots = [config.workspacePath, ...safety.allowedPaths].filter(Boolean);
+          const allowedRoots = [
+            config.workspacePath,
+            ...safety.allowedPaths,
+            ...(isReadOnly ? [getDefaultSpillDir()] : []),
+          ].filter(Boolean);
           const inside = allowedRoots.some(
             (root) =>
               isPathWithinRoot(root, resolved) &&
