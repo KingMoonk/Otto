@@ -1,0 +1,318 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../electron/envProbe', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../electron/envProbe')>();
+  return {
+    ...actual,
+    probeEnv: async () => ({ platform: process.platform, shell: 'test', otherPythons: [] }),
+  };
+});
+
+import { AppStore } from '../electron/store';
+import { SafetyEngine } from '../electron/safety';
+import { ToolEngine } from '../electron/toolEngine';
+import { DiagnosticsEngine } from '../electron/diagnosticsEngine';
+import { CodebaseIndexEngine } from '../electron/codebaseIndex';
+import { HierarchicalMemoryEngine } from '../electron/memoryEngine';
+import { GraphifyEngine } from '../electron/graphify';
+import { ProjectRunner } from '../electron/projectRunner';
+import { AgentRunner, estimateMessagesTokens } from '../electron/agentRunner';
+import { compactTurnMessagesIfNeeded } from '../electron/horizonLedger';
+import { preExecuteParallelReadBatch } from '../electron/agentToolBatch';
+import { mimeTypeFor, startScopedStaticServer, summarizeRuntimeCheck } from '../electron/webRuntimeCheck';
+import type { OllamaChatMessage } from '../electron/ollama';
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-eval-'));
+afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+describe('KV-cache–friendly chunked context compaction', () => {
+  it('leaves messages untouched (append-only) below high-water mark, then compacts in one pass above it', () => {
+    const msgs: OllamaChatMessage[] = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'task' },
+      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }] },
+      { role: 'tool', tool_name: 'read_file', content: 'x'.repeat(2000) },
+      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'b.ts' } } }] },
+      { role: 'tool', tool_name: 'read_file', content: 'y'.repeat(2000) },
+      { role: 'assistant', content: 'thinking' },
+    ];
+
+    // With generous numCtx (8192), prefix is NOT mutated at all -> Ollama reuses KV cache.
+    const untouched = compactTurnMessagesIfNeeded(msgs, {
+      numCtx: 8192,
+      estimateTokensFn: estimateMessagesTokens,
+    });
+    expect(untouched.compacted).toBe(false);
+    expect(untouched.messages).toBe(msgs);
+
+    // With tight numCtx (1200), triggers one chunky compaction pass and folds the old read output.
+    const compacted = compactTurnMessagesIfNeeded(msgs, {
+      numCtx: 1200,
+      estimateTokensFn: estimateMessagesTokens,
+    });
+    expect(compacted.compacted).toBe(true);
+    expect(compacted.foldedCount).toBeGreaterThan(0);
+    expect(compacted.messages[3].content).toContain('[Aged read_file output');
+  });
+});
+
+describe('parallel read-only tool batching', () => {
+  it('runs pure read batches concurrently and skips mutating or strict-mode batches', async () => {
+    const store = new AppStore(path.join(tmpRoot, 'batch-store'));
+    const cfg = store.getConfig();
+    const map = new Map(store.getAllTools().map((t) => [t.name, t]));
+    const started: string[] = [];
+    let active = 0;
+    let maxConcurrent = 0;
+
+    const batch = preExecuteParallelReadBatch({
+      calls: [
+        { name: 'read_file', arguments: { path: 'a.ts' } },
+        { name: 'read_file', arguments: { path: 'b.ts' } },
+        { name: 'search_files', arguments: { query: 'foo' } },
+      ],
+      hooksOn: false,
+      config: cfg,
+      fullToolMap: map,
+      mutationEpoch: 0,
+      seenToolSignatures: new Map(),
+      stableStringify: (v) => JSON.stringify(v),
+      execute: async (def, args) => {
+        started.push(`${def.name}:${String(args.path || args.query)}`);
+        active += 1;
+        maxConcurrent = Math.max(maxConcurrent, active);
+        await new Promise((r) => setTimeout(r, 25));
+        active -= 1;
+        return { status: 'completed', result: 'ok', durationMs: 25 };
+      },
+    });
+    expect(batch.size).toBe(3);
+    await Promise.all(batch.values());
+    expect(maxConcurrent).toBe(3);
+
+    // Mixed read + write must NOT pre-execute in parallel
+    const mixed = preExecuteParallelReadBatch({
+      calls: [
+        { name: 'read_file', arguments: { path: 'a.ts' } },
+        { name: 'write_file', arguments: { path: 'b.ts', content: 'hi' } },
+      ],
+      hooksOn: false,
+      config: cfg,
+      fullToolMap: map,
+      mutationEpoch: 0,
+      seenToolSignatures: new Map(),
+      stableStringify: (v) => JSON.stringify(v),
+      execute: async () => ({ status: 'completed', result: 'ok', durationMs: 1 }),
+    });
+    expect(mixed.size).toBe(0);
+  });
+});
+
+describe('webRuntimeCheck helpers', () => {
+  it('serves workspace files, blocks traversal, tracks 404s, and formats runtime observations', async () => {
+    const dir = path.join(tmpRoot, 'web-srv');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.html'), '<h1>Hi</h1>');
+    expect(mimeTypeFor('app.mjs')).toContain('javascript');
+
+    const srv = await startScopedStaticServer(dir);
+    try {
+      const ok = await fetch(`http://127.0.0.1:${srv.port}/index.html`);
+      expect(ok.status).toBe(200);
+      expect(await ok.text()).toBe('<h1>Hi</h1>');
+
+      const miss = await fetch(`http://127.0.0.1:${srv.port}/nope.js`);
+      expect(miss.status).toBe(404);
+      expect(srv.missingAssets.has('nope.js')).toBe(true);
+
+      const escape = await fetch(`http://127.0.0.1:${srv.port}/..%2f..%2fetc%2fpasswd`);
+      expect(escape.status).toBe(403);
+    } finally {
+      await srv.close();
+    }
+
+    expect(
+      summarizeRuntimeCheck({
+        page: 'index.html',
+        consoleErrors: ['Uncaught TypeError: Cannot read properties of null'],
+        uncaughtErrors: [],
+        missingAssets: ['app.js'],
+        hasVisibleContent: false,
+      }).join('\n')
+    ).toMatch(/Uncaught TypeError.*app\.js/s);
+
+    expect(
+      summarizeRuntimeCheck({
+        page: 'blank.html',
+        consoleErrors: [],
+        uncaughtErrors: [],
+        missingAssets: [],
+        hasVisibleContent: false,
+      })[0]
+    ).toMatch(/rendered completely blank/);
+  });
+});
+
+describe('AgentRunner deterministic multi-step turn evals', () => {
+  function makeHarness(
+    sub: string,
+    script: (step: number, messages: OllamaChatMessage[]) => {
+      content: string;
+      thinking?: string;
+      toolCalls?: { name: string; arguments: Record<string, unknown> }[];
+    }
+  ) {
+    const ws = path.join(tmpRoot, `ws-${sub}`);
+    fs.mkdirSync(ws, { recursive: true });
+    const store = new AppStore(path.join(tmpRoot, `store-${sub}`));
+    const cfg = {
+      ...store.getConfig(),
+      workspacePath: ws,
+      activeModel: 'test-model:8b',
+      numCtx: 8192,
+      strideMode: 'sprint' as const,
+      enableThinking: false,
+      intelligence: {
+        ...store.getConfig().intelligence,
+        graphRagEnabled: false,
+        reflexionEnabled: false,
+        rsiSelfTuningEnabled: false,
+      },
+      safety: {
+        ...store.getConfig().safety,
+        preset: 'autonomous' as const,
+        maxToolStepsPerTurn: 10,
+      },
+    };
+    const safety = new SafetyEngine(store);
+    const checkpoints = { captureBeforeEdit: () => {} } as never;
+    const diagnostics = new DiagnosticsEngine();
+    const graphify = new GraphifyEngine(store);
+    const codeIndex = new CodebaseIndexEngine();
+    const projectRunner = new ProjectRunner(store.dataDir);
+    let stepNum = 0;
+    const recordedPrompts: OllamaChatMessage[][] = [];
+    const ollama = {
+      getStatus: async () => ({ online: true, installedModels: [{ name: 'test-model:8b', size: 4_000_000_000 }] }),
+      ensureVramHeadroomFor: async () => ({ unloaded: [] }),
+      unloadModel: async () => ({ ok: true }),
+      modelSupportsVision: async () => false,
+      listEmbeddingModels: async () => [],
+      streamChat: async (req: { messages: OllamaChatMessage[] }) => {
+        recordedPrompts.push(req.messages.map((m) => ({ ...m })));
+        const out = script(stepNum++, req.messages);
+        return { content: out.content, thinking: out.thinking || '', toolCalls: out.toolCalls || [] };
+      },
+    } as never;
+    const memory = new HierarchicalMemoryEngine(store.dataDir, ollama);
+    const stub = {} as never;
+    const te = new ToolEngine(
+      store,
+      safety,
+      graphify,
+      stub,
+      ollama,
+      stub,
+      codeIndex,
+      memory,
+      projectRunner,
+      checkpoints,
+      () => {},
+      () => {},
+      () => {}
+    );
+    te.setDiagnosticsEngine(diagnostics);
+    const runner = new AgentRunner(ollama, graphify, te, codeIndex, memory, projectRunner, diagnostics);
+    return { ws, cfg, runner, recordedPrompts };
+  }
+
+  it('catches a JS syntax error after write_file via post-edit diagnostics and lets the model self-heal', async () => {
+    const { ws, cfg, runner, recordedPrompts } = makeHarness('diag-heal', (step, msgs) => {
+      if (step === 0) {
+        return {
+          content: '',
+          toolCalls: [{ name: 'write_file', arguments: { path: 'calc.js', content: 'function add(a, b) { return a + ; }\n' } }],
+        };
+      }
+      if (step === 1) {
+        // Verify AUTO-DIAGNOSTICS error was injected into the tool result
+        expect(msgs.some((m) => m.role === 'tool' && m.content.includes('[AUTO-DIAGNOSTICS'))).toBe(true);
+        return {
+          content: '',
+          toolCalls: [{ name: 'write_file', arguments: { path: 'calc.js', content: 'function add(a, b) { return a + b; }\n' } }],
+        };
+      }
+      return { content: 'Fixed calc.js and verified syntax is clean.' };
+    });
+
+    const result = await runner.runTurn({
+      config: cfg,
+      history: [],
+      userPrompt: 'Create calc.js with an add function',
+      copilotMode: 'agent',
+      callbacks: {
+        onToken: () => {},
+        onThinking: () => {},
+        onToolUpdate: () => {},
+        onGraphContext: () => {},
+        onStatus: () => {},
+      },
+    });
+
+    expect(result.content).toContain('Fixed calc.js');
+    expect(fs.readFileSync(path.join(ws, 'calc.js'), 'utf8')).toContain('return a + b');
+    // KV-cache stability check: step 1 and step 2 share the exact same prefix messages 0..3
+    expect(recordedPrompts.length).toBe(3);
+    expect(recordedPrompts[2][0].content).toBe(recordedPrompts[1][0].content);
+    expect(recordedPrompts[2][1].content).toBe(recordedPrompts[1][1].content);
+  }, 20_000);
+
+  it('catches a broken web page (export in plain <script>) in the finish gate and nudges a fix', async () => {
+    const { ws, cfg, runner } = makeHarness('web-gate', (step, msgs) => {
+      if (step === 0) {
+        return {
+          content: '',
+          toolCalls: [
+            { name: 'write_file', arguments: { path: 'tip.js', content: 'export function splitTip(t) { return t; }\n' } },
+            { name: 'write_file', arguments: { path: 'index.html', content: '<html><body><script src="tip.js"></script></body></html>' } },
+          ],
+        };
+      }
+      if (step === 1) {
+        // Model tries to finish prematurely with broken plain <script>
+        return { content: 'All done! Open index.html.' };
+      }
+      if (step === 2) {
+        // Finish gate should have nudged with the exact module error
+        expect(msgs.some((m) => m.role === 'user' && m.content.includes('plain <script>'))).toBe(true);
+        return {
+          content: '',
+          toolCalls: [
+            { name: 'write_file', arguments: { path: 'index.html', content: '<html><body><script type="module" src="tip.js"></script></body></html>' } },
+          ],
+        };
+      }
+      return { content: 'Fixed index.html to load tip.js as a module.' };
+    });
+
+    const result = await runner.runTurn({
+      config: cfg,
+      history: [],
+      userPrompt: 'Build a tiny tip splitter web page with index.html and tip.js',
+      copilotMode: 'agent',
+      callbacks: {
+        onToken: () => {},
+        onThinking: () => {},
+        onToolUpdate: () => {},
+        onGraphContext: () => {},
+        onStatus: () => {},
+      },
+    });
+
+    expect(result.content).toContain('module');
+    expect(fs.readFileSync(path.join(ws, 'index.html'), 'utf8')).toContain('type="module"');
+  }, 20_000);
+});

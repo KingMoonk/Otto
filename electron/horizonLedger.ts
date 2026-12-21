@@ -270,3 +270,56 @@ export function ageOldToolResultsInMessages(
 
   return { messages: aged, foldedCount, charsSaved };
 }
+
+/**
+ * KV-Cache–Friendly Chunked Context Compaction:
+ * Keeps `messages` strictly append-only (preserving Ollama's KV prefix cache across steps) until
+ * estimated token usage crosses `highWaterRatio * numCtx`. When triggered, compacts in one chunky
+ * pass and returns the replacement array for the caller to persist so subsequent steps stay
+ * append-only again.
+ */
+export function compactTurnMessagesIfNeeded(
+  messages: OllamaChatMessage[],
+  opts: {
+    numCtx: number;
+    estimateTokensFn: (msgs: OllamaChatMessage[]) => number;
+    highWaterRatio?: number;
+  }
+): { messages: OllamaChatMessage[]; compacted: boolean; foldedCount: number; charsSaved: number } {
+  const highWater = opts.numCtx * (opts.highWaterRatio ?? 0.72);
+  if (opts.estimateTokensFn(messages) <= highWater) {
+    return { messages, compacted: false, foldedCount: 0, charsSaved: 0 };
+  }
+
+  let cur = messages;
+  let totalFolded = 0;
+  let totalSaved = 0;
+
+  // Pass 1: fold older verbose tool outputs while keeping the last 4 messages intact
+  const pass1 = ageOldToolResultsInMessages(cur, { keepRecentTail: 4, minCharsToFold: 320 });
+  cur = pass1.messages;
+  totalFolded += pass1.foldedCount;
+  totalSaved += pass1.charsSaved;
+
+  // Pass 2: if still above 62%, tighten tail to 2 messages and lower char threshold
+  if (opts.estimateTokensFn(cur) > opts.numCtx * 0.62) {
+    const pass2 = ageOldToolResultsInMessages(cur, { keepRecentTail: 2, minCharsToFold: 200 });
+    cur = pass2.messages;
+    totalFolded += pass2.foldedCount;
+    totalSaved += pass2.charsSaved;
+  }
+
+  // Pass 3: if still above 60%, fold old write_file/edit_file call args & older screenshots
+  if (opts.estimateTokensFn(cur) > opts.numCtx * 0.6) {
+    const pass3 = foldOldToolCallArgs(cur);
+    cur = pass3.messages;
+    totalFolded += pass3.folded;
+  }
+
+  return {
+    messages: cur,
+    compacted: totalFolded > 0,
+    foldedCount: totalFolded,
+    charsSaved: totalSaved,
+  };
+}

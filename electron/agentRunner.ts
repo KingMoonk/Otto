@@ -64,10 +64,12 @@ import {
   repairToolCallArguments,
   salvageToolCalls,
 } from './toolCallRepair';
-import { ageOldToolResultsInMessages, foldOldToolCallArgs, HorizonLedger } from './horizonLedger';
+import { ageOldToolResultsInMessages, compactTurnMessagesIfNeeded, HorizonLedger } from './horizonLedger';
 import { buildAstPrefetchBlock } from './astPrefetch';
 import { describeToolStatus, shortModelName } from '../shared/liveStatus';
 import { changedSince, checkWebPages, isCodeFile, isTestCommand, isTestFile } from './finishChecks';
+import { checkWebPagesRuntime } from './webRuntimeCheck';
+import { preExecuteParallelReadBatch } from './agentToolBatch';
 import { compressToolOutput } from './toolOutputCompressor';
 import { CODE_CAPTURE_GUIDE, captureCodeBlocks, isCreateIntent } from './codeCapture';
 import { chainAddThinking, chainAddTool, chainCloseThinking, type AgentChainStep, parseTaskItems, type AgentTask } from '../shared/agentChain';
@@ -168,27 +170,6 @@ const PAIR_DIFF_TOOLS = new Set([...READ_ONLY_GUIDE_TOOLS, 'propose_edit', 'writ
  *  5. Anti-Loop / Stall Detector + JSON/XML Tool-Call Self-Healing
  *  6. Live Token Budget Telemetry emitted on every turn
  */
-/** Pure read-only tools safe to execute concurrently when a model batches multiple calls in one step. */
-const PARALLEL_SAFE_READ_TOOLS = new Set([
-  'read_file',
-  'multi_read_files',
-  'list_directory',
-  'search_files',
-  'repo_map',
-  'symbol_lookup',
-  'file_outline',
-  'find_references',
-  'file_stat_tree',
-  'git_status',
-  'git_diff',
-  'git_log',
-  'git_blame_lines',
-  'graph_query',
-  'memory_recall',
-  'web_search',
-  'web_fetch',
-]);
-
 /** Tools that change workspace files; a successful one bumps the anti-loop mutation epoch. */
 const FILE_MUTATING_TOOLS = new Set([
   'replace_symbol',
@@ -1452,34 +1433,25 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         stepModel = chosenModel;
       }
 
-      // Mid-Turn Context Sliding (Tool-Result Aging) + Pinned Horizon Working-Memory Ledger
-      let stepMessages: OllamaChatMessage[] = ollamaMessages;
-      if (horizonLedgerActive && step >= 3) {
-        const aged = ageOldToolResultsInMessages(ollamaMessages, { keepRecentTail: 6, minCharsToFold: 460 });
-        stepMessages = aged.messages;
-      }
-      // Hard context-window guard (independent of the ledger toggle / voice mode): once the
-      // accumulated tool outputs approach num_ctx, Ollama silently truncates the prompt and the
-      // model loses its instructions. Fold older tool outputs aggressively before that happens.
-      // Fold early enough to leave room for the reply: reasoning models think for thousands of tokens.
-      // The estimate counts characters; Ollama's real count for code and screenshots runs higher.
-      // Scale it by how far off it was on the last step (one run sat at 30K of 32K, estimated far lower).
+      // KV-Cache–Friendly Context Management + Pinned Horizon Working-Memory Ledger:
+      // Keep `ollamaMessages` strictly append-only while under 72% of `stepNumCtx` so Ollama reuses
+      // its KV prefix cache across steps instead of re-prefilling on every step. When usage crosses
+      // the high-water mark, compact in one chunky pass and persist back to `ollamaMessages` so
+      // subsequent steps remain append-only again.
       const contextUse = (msgs: OllamaChatMessage[]) => estimateMessagesTokens(msgs) * promptScale;
-      if (step >= 1 && contextUse(stepMessages) > stepNumCtx * 0.7) {
-        const folded = ageOldToolResultsInMessages(stepMessages, {
-          keepRecentTail: 2,
-          minCharsToFold: 240,
+      if (step >= 1) {
+        const comp = compactTurnMessagesIfNeeded(ollamaMessages, {
+          numCtx: stepNumCtx,
+          estimateTokensFn: contextUse,
+          highWaterRatio: 0.72,
         });
-        stepMessages = folded.messages;
-        // Folded results say "re-call the tool if needed": let a repeat read through the loop guard.
-        if (folded.foldedCount > 0) mutationEpoch += 1;
-        // Still too full: the model's own old write_file contents and screenshots go next.
-        if (contextUse(stepMessages) > stepNumCtx * 0.6) {
-          const slim = foldOldToolCallArgs(stepMessages);
-          stepMessages = slim.messages;
-          if (slim.folded > 0) mutationEpoch += 1;
+        if (comp.compacted) {
+          ollamaMessages.splice(0, ollamaMessages.length, ...comp.messages);
+          // Folded results say "re-call the tool if needed": let a repeat read through the loop guard.
+          mutationEpoch += 1;
         }
       }
+      let stepMessages: OllamaChatMessage[] = ollamaMessages;
       const sentEstimate = estimateMessagesTokens(stepMessages);
       if (horizonLedger && step >= 1) {
         stepMessages = [
@@ -2021,7 +1993,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       if (calls.length === 0 && ollamaTools.length > 0 && (pageCheckNudges < 2 || !testRunNudged) && step < budgetCap - 2 && config.workspacePath) {
         const changed = changedSince(config.workspacePath, turnStartedAt);
-        const pageIssues = pageCheckNudges < 2 ? checkWebPages(config.workspacePath, changed) : [];
+        let pageIssues = pageCheckNudges < 2 ? checkWebPages(config.workspacePath, changed) : [];
+        if (pageIssues.length === 0 && pageCheckNudges < 2) {
+          pageIssues = await checkWebPagesRuntime(config.workspacePath, changed);
+        }
         if (pageIssues.length > 0) {
           pageCheckNudges += 1;
           grantSteps(4);
@@ -2183,39 +2158,17 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       // Pre-execute pure read-only batches concurrently when the model requests multiple reads in one step
       // (cuts multi-file research wall-clock time while preserving exact result order below).
-      const preExecuted = new Map<number, ReturnType<ToolEngine['executeTool']>>();
-      if (calls.length > 1 && !hooksOn && config.safety.preset !== 'strict') {
-        const canBatchAll = calls.every((c) => {
-          if (!PARALLEL_SAFE_READ_TOOLS.has(c.name)) return false;
-          const d = fullToolMap.get(c.name);
-          if (!d) return false;
-          const pol = config.safety.toolPolicies?.[c.name];
-          return pol !== 'ask' && pol !== 'deny';
-        });
-        if (canBatchAll) {
-          const seenInBatch = new Set<string>();
-          for (let ci = 0; ci < calls.length; ci++) {
-            const c = calls[ci];
-            const d = fullToolMap.get(c.name)!;
-            const repaired = config.intelligence.jsonToolRepair !== false ? repairToolCallArguments(d, c.arguments) : { ok: true, args: c.arguments };
-            if (!repaired.ok) continue;
-            const bSig = `${c.name}@${mutationEpoch}:${stableStringify(repaired.args)}`;
-            if ((seenToolSignatures.get(bSig) || 0) >= 1 || seenInBatch.has(bSig)) continue;
-            seenInBatch.add(bSig);
-            preExecuted.set(
-              ci,
-              this.tools.executeTool(config, d, repaired.args, false, controller.signal).catch((e) => ({
-                status: 'error' as const,
-                result: e instanceof Error ? e.message : String(e),
-                durationMs: 0,
-              }))
-            );
-          }
-          if (preExecuted.size > 1) {
-            callbacks.onStatus(`Reading ${preExecuted.size} sources in parallel...`);
-          }
-        }
-      }
+      const preExecuted = preExecuteParallelReadBatch({
+        calls,
+        hooksOn,
+        config,
+        fullToolMap,
+        mutationEpoch,
+        seenToolSignatures,
+        stableStringify,
+        execute: (def, args) => this.tools.executeTool(config, def, args, false, controller.signal),
+        onParallelStart: (n) => callbacks.onStatus(`Reading ${n} sources in parallel...`),
+      });
 
       let loopTriggered = false;
       for (let callIdx = 0; callIdx < calls.length; callIdx++) {

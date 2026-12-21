@@ -10,7 +10,7 @@ import { buildRootGuide } from './projectGuide';
 import { createRabbitWorktree, finishRabbitWorktree } from './rabbitWorktree';
 import { buildCompressedToolBundle } from './toolSchemaRouter';
 import { compressToolOutput } from './toolOutputCompressor';
-import { ageOldToolResultsInMessages, foldOldToolCallArgs } from './horizonLedger';
+import { ageOldToolResultsInMessages, compactTurnMessagesIfNeeded } from './horizonLedger';
 import type { DiagnosticsEngine } from './diagnosticsEngine';
 import path from 'node:path';
 import type {
@@ -811,17 +811,19 @@ export class RabbitManager {
         });
         this.activity.set(rabbit.id, 'thinking');
 
-        // Mid-turn context folding so multi-step Ottobots never overflow num_ctx on 8GB GPUs.
-        let stepMessages: OllamaChatMessage[] = ollamaMessages;
-        if (step >= 3) {
-          stepMessages = ageOldToolResultsInMessages(stepMessages, { keepRecentTail: 6, minCharsToFold: 460 }).messages;
-        }
-        if (step >= 1 && estimateMsgTokens(stepMessages) > totalCtx * 0.7) {
-          stepMessages = ageOldToolResultsInMessages(stepMessages, { keepRecentTail: 2, minCharsToFold: 240 }).messages;
-          if (estimateMsgTokens(stepMessages) > totalCtx * 0.6) {
-            stepMessages = foldOldToolCallArgs(stepMessages).messages;
+        // KV-cache–friendly chunked compaction: keep ollamaMessages append-only until >72% of totalCtx,
+        // then compact in place so subsequent steps keep reusing Ollama's KV prefix cache.
+        if (step >= 1) {
+          const comp = compactTurnMessagesIfNeeded(ollamaMessages, {
+            numCtx: totalCtx,
+            estimateTokensFn: estimateMsgTokens,
+            highWaterRatio: 0.72,
+          });
+          if (comp.compacted) {
+            ollamaMessages.splice(0, ollamaMessages.length, ...comp.messages);
           }
         }
+        const stepMessages: OllamaChatMessage[] = ollamaMessages;
 
         const sampling = resolveSampling(config, model, !thinkUnsupported && Boolean(config.enableThinking));
 

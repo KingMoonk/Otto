@@ -6,13 +6,20 @@ import { Titlebar } from './components/Titlebar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { DockLayout } from './components/DockLayout';
 import { ApprovalModal } from './components/ApprovalModal';
-import { CommandPalette } from './components/CommandPalette';
 import { PanelErrorBoundary } from './components/ErrorBoundary';
-import { OnboardingWizard } from './components/OnboardingWizard';
 import { PanelIcon } from './components/PanelIcon';
-import { RoamSpiderOverlay } from './components/RoamSpiderOverlay';
-import { ChatPanel } from './panels/ChatPanel';
 import { getApi, hasElectronBridge } from './lib/ipc';
+
+const ChatPanel = lazy(() => import('./panels/ChatPanel').then((m) => ({ default: m.ChatPanel })));
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const OnboardingWizard = lazy(() =>
+  import('./components/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
+);
+const RoamSpiderOverlay = lazy(() =>
+  import('./components/RoamSpiderOverlay').then((m) => ({ default: m.RoamSpiderOverlay }))
+);
 
 const VoiceHud = lazy(() => import('./components/VoiceHud').then((m) => ({ default: m.VoiceHud })));
 const TrainingPanel = lazy(() => import('./panels/TrainingPanel').then((m) => ({ default: m.TrainingPanel })));
@@ -273,11 +280,11 @@ const MainWorkspaceRouter: React.FC = () => {
         <DockLayout renderPanel={renderPanelById} />
       )}
       <ApprovalModal />
-      <CommandPalette />
-      <OnboardingWizard />
-      <RoamSpiderOverlay />
       <ExternalLinkGuard />
       <Suspense fallback={null}>
+        <CommandPalette />
+        <OnboardingWizard />
+        {config && config.spiderEnabled !== false && <RoamSpiderOverlay />}
         <SettingsModal />
         <DocsModal />
         <CollabModal />
@@ -305,7 +312,7 @@ export const App: React.FC = () => {
             Otto needs its desktop app to run. Start it with{' '}
             <code className="font-mono text-slate-300">npm run dev</code> or{' '}
             <code className="font-mono text-slate-300">npm run start</code> so the terminal, Ollama
-            connection, Ctrl+Space voice, MCP plugins and floating windows are available.
+            connection, Ctrl+Shift+Space voice, MCP plugins and floating windows are available.
           </p>
         </div>
       </div>
