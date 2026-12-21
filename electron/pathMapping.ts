@@ -1,5 +1,10 @@
 import path from 'node:path';
 
+/** Pick Win32 path semantics when handling Windows-rooted workspaces (even when tested on macOS/Linux). */
+function pathFor(ws: string): typeof path {
+  return /^[a-zA-Z]:[\\/]/.test(ws) || ws.startsWith('\\\\') ? path.win32 : path;
+}
+
 /**
  * On Windows, a path rooted without a drive ("/home/user/proj/app.py", "/src/main.py") is a model
  * imagining Linux: left alone it lands at the root of the current drive (C:\home\...), outside the
@@ -7,8 +12,9 @@ import path from 'node:path';
  */
 export function mapForeignRootedPath(p: string, workspace: string): string | null {
   if (!/^[\\/](?![\\/])/.test(p)) return null; // not rooted, or a UNC path (\\server\share)
+  const P = pathFor(workspace);
   const parts = p.split(/[\\/]+/).filter(Boolean);
-  const wsName = path.basename(workspace).toLowerCase();
+  const wsName = P.basename(workspace).toLowerCase();
   // ".../<workspace folder>/rest" → workspace/rest
   const at = parts.map((x) => x.toLowerCase()).lastIndexOf(wsName);
   let rest: string[];
@@ -19,7 +25,7 @@ export function mapForeignRootedPath(p: string, workspace: string): string | nul
     if (rest[0] === 'home' && rest.length > 2) rest = rest.slice(2);
     else if (['root', 'workspace', 'workspaces', 'app', 'project', 'code', 'tmp', 'mnt', 'usr', 'opt'].includes(rest[0])) rest = rest.slice(1);
   }
-  return path.join(workspace, ...rest);
+  return P.join(workspace, ...rest);
 }
 
 /**
@@ -28,7 +34,8 @@ export function mapForeignRootedPath(p: string, workspace: string): string | nul
  * does not really exist (a Python package named like its repo must keep working).
  */
 export function stripRepeatedWorkspacePrefix(rel: string, workspace: string, exists: (p: string) => boolean): string {
-  if (!rel || path.isAbsolute(rel)) return rel;
+  const P = pathFor(workspace);
+  if (!rel || P.isAbsolute(rel)) return rel;
   const wsParts = workspace.split(/[\\/]+/).filter(Boolean).map((s) => s.toLowerCase());
   let parts = rel.split(/[\\/]+/).filter((s) => s && s !== '.');
   // Just the project folder's own name ("c2") when no such subfolder exists: the project itself.
@@ -37,7 +44,7 @@ export function stripRepeatedWorkspacePrefix(rel: string, workspace: string, exi
     parts.length >= 1 &&
     parts.length <= wsParts.length &&
     parts.every((s, i) => s.toLowerCase() === wsParts[wsParts.length - parts.length + i]) &&
-    !exists(path.join(workspace, ...parts))
+    !exists(P.join(workspace, ...parts))
   )
     return '.';
   for (let guard = 0; guard < 4; guard++) {
@@ -50,7 +57,7 @@ export function stripRepeatedWorkspacePrefix(rel: string, workspace: string, exi
         break;
       }
     }
-    if (!cut || exists(path.join(workspace, ...parts.slice(0, cut)))) break;
+    if (!cut || exists(P.join(workspace, ...parts.slice(0, cut)))) break;
     parts = parts.slice(cut);
   }
   return parts.join(path.sep);
@@ -69,14 +76,15 @@ export function checkLeadingCd(
 ): { command: string; error?: string } {
   const m = /^\s*cd\s+(?:\/d\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(;|&&)?\s*/i.exec(command);
   if (!m) return { command };
+  const P = pathFor(workspace);
   const target = m[1] ?? m[2] ?? m[3] ?? '';
   const rest = command.slice(m[0].length);
-  const norm = (p: string) => path.resolve(p).toLowerCase().replace(/[\\/]+$/, '');
+  const norm = (p: string) => P.resolve(p).toLowerCase().replace(/[\\/]+$/, '');
   const ws = norm(workspace);
   const mapped = stripRepeatedWorkspacePrefix(target, workspace, exists);
-  if (mapped === '.' && !path.isAbsolute(target)) return { command: rest.trim() || 'Get-Location' };
-  const dest = norm(path.isAbsolute(target) ? target : path.join(cwd, target));
-  if (dest !== ws && !dest.startsWith(`${ws}${path.sep}`)) {
+  if (mapped === '.' && !P.isAbsolute(target)) return { command: rest.trim() || 'Get-Location' };
+  const dest = norm(P.isAbsolute(target) ? target : P.join(cwd, target));
+  if (dest !== ws && !dest.startsWith(`${ws}${P.sep}`)) {
     return {
       command,
       error: `"cd ${target}" would leave the project folder (${workspace}). Commands already run in the project folder: drop the cd and keep everything (files, .venv) inside it.`,

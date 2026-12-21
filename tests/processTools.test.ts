@@ -173,7 +173,7 @@ describe('stripRepeatedWorkspacePrefix', () => {
     expect(stripRepeatedWorkspacePrefix('ws/c2/scratchpad/ws/c2/app.py', ws, none)).toBe('app.py');
   });
   it('keeps real subfolders and normal paths', () => {
-    expect(stripRepeatedWorkspacePrefix('c2/__init__.py', ws, (p) => p.endsWith('c2\\c2'))).toBe('c2\\__init__.py'.replace(/\\\\/g, require('node:path').sep));
+    expect(stripRepeatedWorkspacePrefix('c2/__init__.py', ws, (p) => p.endsWith('c2\\c2'))).toBe(['c2', '__init__.py'].join(require('node:path').sep));
     expect(stripRepeatedWorkspacePrefix('src/app.py', ws, none)).toBe(['src', 'app.py'].join(require('node:path').sep));
   });
 });

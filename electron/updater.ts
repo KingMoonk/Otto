@@ -15,7 +15,7 @@ import type { AgentConfig, UpdateState } from '../shared/types';
  *    into the per-user folder (`%LOCALAPPDATA%\Programs\Otto`) without a UAC prompt.
  */
 
-const LEGACY_DIRS = [path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Otto')];
+const LEGACY_DIRS = [path.win32.join(process.env.ProgramFiles || 'C:\\Program Files', 'Otto')];
 const DEFAULT_REPO = 'KingMoonk/otto';
 const CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
@@ -44,8 +44,8 @@ export interface GithubCheckResult {
 
 /** The old all-users install, when this copy runs from somewhere else. */
 export function findLegacyInstall(exePath: string, exists: (p: string) => boolean = fs.existsSync): string | undefined {
-  const self = path.dirname(exePath).toLowerCase();
-  return LEGACY_DIRS.find((d) => d.toLowerCase() !== self && exists(path.join(d, 'Otto.exe')));
+  const self = path.win32.dirname(exePath).toLowerCase();
+  return LEGACY_DIRS.find((d) => d.toLowerCase() !== self && exists(path.win32.join(d, 'Otto.exe')));
 }
 
 /** True when `dir` is a local Otto git checkout (works for normal repos and git worktrees). */
@@ -56,7 +56,7 @@ export function isOttoRepoDir(dir: string): boolean {
     const pkgPath = path.join(dir, 'package.json');
     if (!fs.existsSync(pkgPath)) return false;
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: string };
-    return pkg.name === 'simpleagent';
+    return pkg.name === 'otto' || pkg.name === 'simpleagent';
   } catch {
     return false;
   }

@@ -111,29 +111,23 @@ export async function startScopedStaticServer(root: string): Promise<{
     }
     const rel = decoded.replace(/^\/+/, '').replace(/\0/g, '') || 'index.html';
     const target = path.resolve(resolvedRoot, rel);
-    const relFromRoot = path.relative(resolvedRoot, target);
-    const isEscaping =
-      relFromRoot.startsWith('..') ||
-      path.isAbsolute(relFromRoot) ||
-      !(
-        target.toLowerCase() === resolvedRoot.toLowerCase() ||
-        target.toLowerCase().startsWith((resolvedRoot + path.sep).toLowerCase())
-      );
-    if (isEscaping) {
+    if (
+      !target.startsWith(resolvedRoot + path.sep) &&
+      target !== resolvedRoot
+    ) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
     }
-    const safePath = path.join(resolvedRoot, relFromRoot);
     try {
-      if (!fs.existsSync(safePath) || !fs.statSync(safePath).isFile()) {
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
         if (!/favicon\.ico$/i.test(rel)) missingAssets.add(rel);
         res.writeHead(404);
         res.end('Not found');
         return;
       }
-      const data = fs.readFileSync(safePath);
-      res.writeHead(200, { 'Content-Type': mimeTypeFor(safePath), 'Cache-Control': 'no-store' });
+      const data = fs.readFileSync(target);
+      res.writeHead(200, { 'Content-Type': mimeTypeFor(target), 'Cache-Control': 'no-store' });
       res.end(data);
     } catch {
       res.writeHead(500);
