@@ -47,6 +47,7 @@ import type { DiagnosticsEngine } from './diagnosticsEngine';
 import type { RabbitManager } from './rabbitManager';
 import type { AgentComms } from './agentComms';
 import { hiddenVarHint } from './commandEnv';
+import { gitLaunch, lockHint, policyFor, prepareCommands, setLockDataDir, type CommandPolicy } from './commandLock';
 import { describeProcess, looksLikeGuiLaunch, ProcessManager, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
 import { parseInputActions, sendWindowInput, warmWindowTools } from './windowInput';
 import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
@@ -186,10 +187,15 @@ export class ToolEngine {
     return `\n[${ids} is still running the code from before this change, so its window does not show it yet. To see the change: stop_process(id="${r0.id}"), then start_process(command=${JSON.stringify(r0.command)}) and look. Until then, do not describe how the window looks now.]`;
   }
 
-  private async startManagedProcess(asked: string, cwd: string, waitSec: number, allowedSecrets?: string[]): Promise<string> {
+  private async startManagedProcess(asked: string, cwd: string, waitSec: number, policy: CommandPolicy): Promise<string> {
+    try {
+      await prepareCommands(policy);
+    } catch (err) {
+      return (err as Error).message;
+    }
     const command = os.platform() === 'win32' ? withScriptInterpreter(asked, cwd, (p) => fs.existsSync(p)) : asked;
     this.onShellMirror(`\n[Agent -> start_process] $ ${command}\n`);
-    const rec = this.processes.start(command, cwd, allowedSecrets);
+    const rec = this.processes.start(command, cwd, policy);
     // While the program starts, get the window tools ready (their first use costs seconds).
     warmWindowTools([ProcessManager.captureTypes]);
     await this.processes.settle(rec.id, waitSec * 1000);
@@ -324,7 +330,9 @@ export class ToolEngine {
     private onConfigChanged?: (cfg: AgentConfig) => void,
     private onCheckpointCreated?: () => void,
     private onLiveFileEdit?: (ev: LiveFileEditEvent) => void
-  ) {}
+  ) {
+    setLockDataDir(store.dataDir);
+  }
 
   private suggestions: SuggestionEngine | null = null;
 
@@ -1013,13 +1021,13 @@ export class ToolEngine {
         const command = cdCheck.command;
         if (looksLikeGuiLaunch(command, cwd, (p) => fs.existsSync(p), (p) => fs.readFileSync(p, 'utf8'))) {
           // run_shell would block until its timeout and then kill the app: start it as a managed process.
-          const started = await this.startManagedProcess(command, cwd, 8, config.safety.commandSecrets);
+          const started = await this.startManagedProcess(command, cwd, 8, policyFor(config));
           return `[Otto ran this with start_process instead: it opens a program window and stays open, which run_shell cannot wait for.]\n${started}`;
         }
         this.onShellMirror(`\n[Agent -> run_shell] $ ${command}\n`);
         // Installs (pip, npm) routinely take minutes; the old fixed 30s killed them half way.
         const timeoutSec = Math.min(900, Math.max(5, Number(args.timeoutSec) || 120));
-        const res = await this.shell.runOneShot(command, cwd, timeoutSec * 1000, signal, config.safety.commandSecrets);
+        const res = await this.shell.runOneShot(command, cwd, timeoutSec * 1000, signal, policyFor(config));
         const combined = [
           res.stdout ? res.stdout.trim() : '',
           res.stderr ? `[stderr]\n${cleanPowerShellErrors(res.stderr.trim())}` : '',
@@ -1030,6 +1038,7 @@ export class ToolEngine {
         const hint = [
           shellFailureHint(command, res.exitCode, combined, timeoutSec),
           hiddenVarHint(`${command}\n${combined}`, config.safety.commandSecrets),
+          lockHint(combined, policyFor(config)),
         ].filter(Boolean).join('\n');
         return `Exit code: ${res.exitCode}\n${combined || '(no output)'}${hint ? `\n\n[HINT] ${hint}` : ''}`;
       }
@@ -1041,7 +1050,7 @@ export class ToolEngine {
         if (cdCheck.error) return `[Otto did not start this] ${cdCheck.error}`;
         const asked = cdCheck.command;
         if (!asked) return 'start_process needs `command`.';
-        return this.startManagedProcess(asked, cwd, Math.min(30, Math.max(1, Number(args.waitSeconds) || 6)), config.safety.commandSecrets);
+        return this.startManagedProcess(asked, cwd, Math.min(30, Math.max(1, Number(args.waitSeconds) || 6)), policyFor(config));
       }
 
       case 'check_process': {
@@ -1742,7 +1751,8 @@ export class ToolEngine {
         const gitArgs = ['log', `-n`, String(count), '--pretty=format:%h | %ar | %an | %s'];
         if (args.path) gitArgs.push('--', String(args.path));
         return new Promise((resolve) => {
-          execFile('git', gitArgs, { cwd: config.workspacePath, timeout: 5000, windowsHide: true }, (err, out, serr) => {
+          const git = gitLaunch(gitArgs, config.workspacePath);
+          execFile(git.exe, git.args, { cwd: config.workspacePath, timeout: 5000, windowsHide: true }, (err, out, serr) => {
             resolve(err ? (serr || err.message) : (out.trim() || 'No commits found.'));
           });
         });
@@ -1753,9 +1763,10 @@ export class ToolEngine {
         const s = Math.max(1, Number(args.startLine || 1));
         const e = Math.max(s, Number(args.endLine || s + 15));
         return new Promise((resolve) => {
+          const git = gitLaunch(['blame', '-L', `${s},${e}`, '--date=short', '--', rel], config.workspacePath);
           execFile(
-            'git',
-            ['blame', '-L', `${s},${e}`, '--date=short', '--', rel],
+            git.exe,
+            git.args,
             { cwd: config.workspacePath, timeout: 6000, windowsHide: true },
             (err, out, serr) => resolve(err ? (serr || err.message) : out.trim().slice(0, 6000))
           );
@@ -1766,7 +1777,8 @@ export class ToolEngine {
         if (!this.diagnosticsEngine) return 'Diagnostics engine unavailable.';
         const diags = await this.diagnosticsEngine.runWorkspaceCheck(
           config.workspacePath,
-          args.path ? this.resolveSafePath(config, String(args.path)) : undefined
+          args.path ? this.resolveSafePath(config, String(args.path)) : undefined,
+          policyFor(config)
         );
         if (diags.length === 0) return '0 compiler/syntax diagnostics found — clean!';
         return (
@@ -1809,9 +1821,9 @@ export class ToolEngine {
         else {
           return 'run_tests found no test setup here (no package.json, Cargo.toml, go.mod or Python test files). Write the tests first, or run the right test command with run_shell.';
         }
-        const out = await this.shell.runOneShot(cmd, config.workspacePath, 45000, signal, config.safety.commandSecrets);
+        const out = await this.shell.runOneShot(cmd, config.workspacePath, 45000, signal, policyFor(config));
         const combined = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`;
-        const hint = hiddenVarHint(combined, config.safety.commandSecrets);
+        const hint = [hiddenVarHint(combined, config.safety.commandSecrets), lockHint(combined, policyFor(config))].filter(Boolean).join('\n');
         return `Test command: ${cmd} (exit ${out.exitCode})\n${combined.slice(-5500)}${hint ? `\n\n[HINT] ${hint}` : ''}`;
       }
 
@@ -1825,7 +1837,7 @@ export class ToolEngine {
             : port
               ? `lsof -i :${port}`
               : `ss -tulpn | head -n 30`;
-        const out = await this.shell.runOneShot(cmd, config.workspacePath, 6000);
+        const out = await this.shell.runOneShot(cmd, config.workspacePath, 6000, undefined, policyFor(config));
         const combined = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`;
         return combined.trim().slice(0, 4000) || 'No listening ports matched.';
       }
@@ -1838,7 +1850,7 @@ export class ToolEngine {
               ? `Get-Process | Where-Object { $_.ProcessName -like '*${filter}*' } | Select-Object Id, ProcessName, @{N='MemMB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize`
               : `Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 20 Id, ProcessName, @{N='MemMB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize`
             : `ps aux --sort=-%mem | head -n 20`;
-        const out = await this.shell.runOneShot(cmd, config.workspacePath, 6000);
+        const out = await this.shell.runOneShot(cmd, config.workspacePath, 6000, undefined, policyFor(config));
         const combined = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`;
         return combined.trim().slice(0, 4000) || 'No matching processes.';
       }

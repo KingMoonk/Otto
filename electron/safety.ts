@@ -151,6 +151,13 @@ export class SafetyEngine {
   ): SafetyEvaluation {
     const safety = config.safety;
 
+    // A program started this way runs outside the lock on commands. Web links are fine.
+    const url = String(args.url || '').trim();
+    const startsProgram = toolName === 'windows_launch_app' || (toolName === 'windows_browser_open' && url !== '' && !/^https?:\/\//i.test(url));
+    if (safety.lockCommands === true && config.windowsControlEnabled !== false && startsProgram) {
+      return { decision: 'ask', riskLevel: 'high', forceAsk: true, reason: 'This starts a program outside the lock on commands.' };
+    }
+
     // 0. Master gate for Windows-level OS control tools (top-bar & Settings toggle)
     if (WINDOWS_CONTROL_TOOL_NAMES.has(toolName)) {
       if (config.windowsControlEnabled === false) {
@@ -249,7 +256,9 @@ export class SafetyEngine {
         }
 
         // Only enforce workspace sandbox on writes/edits (or in strict mode for reads)
-        if (safety.sandboxToWorkspace && (!isReadOnly || safety.preset === 'strict')) {
+        // A lock on commands means little if the file tools can still write anywhere.
+        const confined = safety.sandboxToWorkspace || (safety.lockCommands === true && !isReadOnly);
+        if (confined && (!isReadOnly || safety.preset === 'strict')) {
           const allowedRoots = [
             config.workspacePath,
             ...safety.allowedPaths,
@@ -268,6 +277,11 @@ export class SafetyEngine {
               reason: `Path "${resolved}" is outside the sandboxed workspace root.`,
             };
           }
+        }
+
+        // Git settings and hooks can start programs outside the lock.
+        if (safety.lockCommands === true && !isReadOnly && /[\\/]\.git([\\/]|$)/i.test(realResolved)) {
+          return { decision: 'ask', riskLevel: 'high', forceAsk: true, reason: `"${resolved}" is part of the project's Git settings, which commands are locked out of.` };
         }
 
         if (APPROVAL_WRITE_TOOLS.has(toolName) && safety.requireApprovalForWrite && !userAllowedTool) {

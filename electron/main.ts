@@ -1,3 +1,4 @@
+import { policyFor } from './commandLock';
 import { keepUserSafetyChoices } from '../shared/safetyPresets';
 import {
   app,
@@ -2393,7 +2394,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle('diagnostics:run', async (_ev, activeFilePath?: string) => {
     const list = await diagnosticsEngine.runWorkspaceCheck(
       store.getConfig().workspacePath,
-      activeFilePath
+      activeFilePath,
+      policyFor(store.getConfig())
     );
     broadcast('sync:diagnostics', list);
     return list;

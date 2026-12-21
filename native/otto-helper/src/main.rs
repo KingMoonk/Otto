@@ -6,8 +6,11 @@
 //! - `input <pid> <actions_b64> [mode]` (Windows only)
 //! - `os <key|list-windows|window|minimize-all> ...` (Windows only)
 //! - `orphans <parent_pid> [since_filetime_utc]` (Windows only)
+//! - `lock ... -- <command>` / `mark <dir>` / `unlock <dir>`: run a command that can only write to given folders (Windows only)
 
 mod index;
+#[cfg(windows)]
+mod lock;
 mod png;
 mod search;
 #[cfg(windows)]
@@ -69,6 +72,22 @@ fn main() {
             if let Err(e) = win32::cmd_orphans(&args[1..]) {
                 eprintln!("orphans error: {e}");
                 std::process::exit(1);
+            }
+        }
+        #[cfg(windows)]
+        "lock" => match lock::cmd_lock(&args[1..]) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("otto-lock: {e}");
+                std::process::exit(125);
+            }
+        },
+        #[cfg(windows)]
+        "mark" | "unlock" => {
+            let done = if args[0] == "mark" { lock::cmd_mark(&args[1..]) } else { lock::cmd_unlock(&args[1..]) };
+            if let Err(e) = done {
+                eprintln!("otto-lock: {e}");
+                std::process::exit(125);
             }
         }
         other => {

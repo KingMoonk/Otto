@@ -1,3 +1,4 @@
+import { policyFor } from './commandLock';
 import { errorLine } from '../shared/errorHelp';
 import { describeToolStatus } from '../shared/liveStatus';
 import { resolveSampling } from '../shared/modelProfiles';
@@ -1063,7 +1064,7 @@ export class RabbitManager {
               ) {
                 try {
                   const editedAbs = call.arguments.path;
-                  const diags = await this.diagnostics.runWorkspaceCheck(toolConfig.workspacePath, editedAbs);
+                  const diags = await this.diagnostics.runWorkspaceCheck(toolConfig.workspacePath, editedAbs, policyFor(toolConfig));
                   const relevant = diags.filter(
                     (d) =>
                       d.severity === 'error' &&

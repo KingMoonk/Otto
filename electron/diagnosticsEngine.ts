@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CodeDiagnostic } from '../shared/types';
-import { withoutSecrets } from './commandEnv';
+import { launchFor, prepareCommands, type CommandPolicy } from './commandLock';
 
 /**
  * Local Diagnostics / LSP-style Compiler Feed:
@@ -27,9 +27,13 @@ export class DiagnosticsEngine {
     return this.latest;
   }
 
+  /** For the check in progress; checks never overlap. */
+  private policy: CommandPolicy = {};
+
   async runWorkspaceCheck(
     workspacePath: string,
-    activeFilePath?: string
+    activeFilePath?: string,
+    policy: CommandPolicy = {}
   ): Promise<CodeDiagnostic[]> {
     if (!workspacePath || !fs.existsSync(workspacePath)) {
       return this.latest;
@@ -38,6 +42,7 @@ export class DiagnosticsEngine {
       await this.inFlight.catch(() => {});
     }
 
+    this.policy = policy;
     const run = this.executeWorkspaceCheck(workspacePath, activeFilePath);
     this.inFlight = run;
     try {
@@ -255,16 +260,25 @@ export class DiagnosticsEngine {
     return lines.join('\n');
   }
 
-  private execQuiet(cmd: string, args: string[], cwd: string, timeoutMs: number, env?: Record<string, string>): Promise<string> {
+  private async execQuiet(cmd: string, args: string[], cwd: string, timeoutMs: number, env?: Record<string, string>): Promise<string> {
+    const policy = this.policy;
+    try {
+      await prepareCommands(policy);
+    } catch {
+      return '';
+    }
     return new Promise((resolve) => {
       // Only `.cmd` shims need a shell on Windows. Running everything through cmd.exe used to split
       // file paths with spaces and let `&`/`|` in a workspace file name execute as commands.
-      const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+      const isScript = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+      const needsShell = isScript && !policy.lock;
       try {
+        // The lock starts programs directly, so a script needs its cmd.exe spelled out.
+        const launch = launchFor(isScript && policy.lock ? 'cmd.exe' : cmd, isScript && policy.lock ? ['/d', '/c', cmd, ...args] : args, { ...process.env, ...env }, policy);
         execFile(
-          cmd,
-          args,
-          { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: needsShell, env: withoutSecrets({ ...process.env, ...env }) },
+          launch.exe,
+          launch.args,
+          { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: needsShell, env: launch.env },
           (err, stdout, stderr) => {
             // Missing tool (ENOENT) must not be reported as a code diagnostic.
             if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {

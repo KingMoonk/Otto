@@ -19,8 +19,8 @@ export const SAFETY_PRESET_INFO: Record<SafetyPreset, { title: string; desc: str
 export const SAFETY_PRESET_ORDER: SafetyPreset[] = ['strict', 'balanced', 'autonomous'];
 
 /** Settings the user made themselves, which switching preset or installing a pack must not undo. */
-export function keepUserSafetyChoices(prev: SafetyConfig): Pick<SafetyConfig, 'alwaysAllowed' | 'allowInlineCode' | 'commandSecrets'> {
-  return { alwaysAllowed: prev.alwaysAllowed, allowInlineCode: prev.allowInlineCode !== false, commandSecrets: prev.commandSecrets ?? [] };
+export function keepUserSafetyChoices(prev: SafetyConfig): Pick<SafetyConfig, 'alwaysAllowed' | 'allowInlineCode' | 'commandSecrets' | 'lockCommands'> {
+  return { alwaysAllowed: prev.alwaysAllowed, allowInlineCode: prev.allowInlineCode !== false, commandSecrets: prev.commandSecrets ?? [], lockCommands: prev.lockCommands === true };
 }
 
 /** What Otto may do without asking, what it asks about, and what it never does, under these settings. */
@@ -40,7 +40,8 @@ export function summarizeSafety(safety: SafetyConfig): { free: string[]; asks: s
   if (safety.allowInlineCode === false) asks.push('Run one-line code (python -c, node -e)');
   (safety.requireApprovalForNetwork ? asks : free).push('Read web pages');
   asks.push('Hard-to-undo actions: deleting folders, force-pushing, sleep or shutdown');
-  const never = ['Touch passwords, keys or .env files', 'Wipe drives or system folders'];
+  if (safety.lockCommands) asks.push('Create or edit files outside your project folder');
+  const never = [...(safety.lockCommands ? ['Let commands change anything outside your project folder'] : []), 'Touch passwords, keys or .env files', 'Wipe drives or system folders'];
   return { free, asks, never };
 }
 

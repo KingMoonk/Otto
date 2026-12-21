@@ -58,7 +58,7 @@ describe('real commands', () => {
     const shell = new ShellManager();
     const [hidden, shared] = await Promise.all([
       shell.runOneShot(print, os.tmpdir(), 40_000),
-      shell.runOneShot(print, os.tmpdir(), 40_000, undefined, ['OTTO_TEST_TOKEN']),
+      shell.runOneShot(print, os.tmpdir(), 40_000, undefined, { allowedSecrets: ['OTTO_TEST_TOKEN'] }),
     ]);
     expect(hidden.stdout.trim()).toBe('[]');
     expect(shared.stdout.trim()).toBe('[leaked-value]');

@@ -174,6 +174,8 @@ Otto works with any Ollama chat model (0.5B–35B+). Good starting points by har
 
 - **100% Local by Default**: No accounts, no API keys required, and no telemetry. Your code, chats, memories, and traces stay on your machine (stored in `~/.simpleagent/`).
 - **Three Plain Safety Presets**: Choose **Ask me first**, **Ask only for risky things**, or **Just do it**, plus per-tool/command allow & deny lists (`/allow`, `/deny`) and workspace write sandboxing (`/sandbox on`).
+- **Secrets Stay Private**: API keys and passwords in your environment are hidden from the commands Otto runs. Share single names under Permissions.
+- **Locked Commands (Windows, experimental, off by default)**: Windows itself stops Otto's commands from changing anything outside your project folder, or its `.git`. They can still read files and use the internet. Files that a tool such as pnpm hard-links into the project from a shared store are not protected.
 - **Always Reversible**: Every agent file edit records a pre-edit checkpoint you can revert with one click or `/undo`.
 
 ---
