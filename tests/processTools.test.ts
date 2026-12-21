@@ -136,6 +136,13 @@ describe('translateForPowerShell', () => {
     expect(translateForPowerShell('"C:\\p\\.venv\\Scripts\\python.exe" "C:\\p\\app.py"')).toBe('& "C:\\p\\.venv\\Scripts\\python.exe" "C:\\p\\app.py"');
     expect(translateForPowerShell('"hello"')).toBe('"hello"');
   });
+  it('evaluates mixed && and || chains left-associatively and preserves escaped quotes', () => {
+    const mixed = translateForPowerShell('cmd1 && cmd2 || fallback');
+    expect(mixed).toContain('$__otto_ok = $?');
+    expect(mixed).toContain('if ($__otto_ok) { cmd2; $__otto_ok = $? }');
+    expect(mixed).toContain('if (-not $__otto_ok) { fallback; $__otto_ok = $? }');
+    expect(translateForPowerShell('echo "a `"ls -la`" b"')).toBe('echo "a `"ls -la`" b"');
+  });
 });
 
 import { cleanProcessOutput } from '../electron/processManager';

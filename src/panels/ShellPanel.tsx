@@ -23,6 +23,13 @@ function formatLineForXterm(text: string, stream: 'stdout' | 'stderr' | 'system'
   return crlf;
 }
 
+const CODE_FONT_STACKS: Record<string, string> = {
+  jetbrains: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+  cascadia: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
+  fira: "'Fira Code', 'Cascadia Code', Consolas, monospace",
+  consolas: "Consolas, 'Cascadia Code', monospace",
+};
+
 /** Module-level: survives ShellPanel unmount/remount (view switches, dock moves). */
 let mainShellStarted = false;
 
@@ -38,18 +45,23 @@ export const ShellPanel: React.FC = () => {
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const lastWrittenIdRef = useRef<string | null>(null);
+  const hadLinesRef = useRef(false);
   const interactiveBufRef = useRef('');
+  const historyRef = useRef<string[]>([]);
+  historyRef.current = history;
+  const termHistIdxRef = useRef(-1);
 
   useEffect(() => {
-    // The shared 'main-shell' is started once per app session. Every terminal mount (Chat dock,
-    // Code IDE, after switching views) used to call shellStart again, which killed and respawned
-    // the shell — ending running commands such as dev servers and reprinting the banner.
+    const lastLine = shellLines[shellLines.length - 1]?.text || '';
+    const shellExited = /\[Shell exited with code\b/i.test(lastLine);
+    if (shellExited) mainShellStarted = false;
+    // The shared 'main-shell' is started once per app session unless it previously exited.
     if (!startedRef.current && !mainShellStarted) {
       startedRef.current = true;
       mainShellStarted = true;
       void api.shellStart('main-shell');
     }
-  }, [api]);
+  }, [api, shellLines]);
 
   // Mount xterm.js terminal with ANSI 256-color support, ResizeObserver auto-fit, and direct typing
   useEffect(() => {
@@ -58,9 +70,9 @@ export const ShellPanel: React.FC = () => {
 
     const term = new XTerm({
       cursorBlink: true,
-      fontSize: 12,
+      fontSize: Math.max(10, Math.min(20, (config?.uiFontSize || 14) - 2)),
       lineHeight: 1.35,
-      fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
+      fontFamily: CODE_FONT_STACKS[config?.codeFontFamily || 'jetbrains'] || CODE_FONT_STACKS.jetbrains,
       convertEol: true,
       scrollback: 4000,
       theme: {
@@ -106,12 +118,14 @@ export const ShellPanel: React.FC = () => {
     const submitLine = () => {
       const line = interactiveBufRef.current.trim();
       interactiveBufRef.current = '';
+      termHistIdxRef.current = -1;
       term.write('\r\n');
       if (!line) {
         void api.shellWriteRaw('main-shell', '\r\n');
         return;
       }
-      if (line === '/clear' || line === 'cls' || line === 'clear') {
+      setHistory((prev) => [line, ...prev.filter((h) => h !== line).slice(0, 59)]);
+      if (line === '/clear' || line === '/cls' || line === 'cls' || line === 'clear') {
         clearShellLines();
         term.clear();
         return;
@@ -119,16 +133,45 @@ export const ShellPanel: React.FC = () => {
       void api.shellExec('main-shell', line);
     };
 
+    const replaceInteractiveLine = (next: string) => {
+      const prevLen = interactiveBufRef.current.length;
+      if (prevLen > 0) term.write('\b \b'.repeat(prevLen));
+      interactiveBufRef.current = next;
+      if (next) term.write(next);
+    };
+
     // Forward direct interactive typing (and pastes, which arrive as one multi-char chunk that
     // may contain several lines) right to the shell / slash engine
     const dataDisp = term.onData((data) => {
       if (data === '\x03') {
         interactiveBufRef.current = '';
+        termHistIdxRef.current = -1;
         term.write('^C\r\n');
         void api.shellInterrupt('main-shell');
         return;
       }
-      // Ignore escape sequences (arrow keys, function keys, focus reports, ...)
+      // Support ArrowUp / ArrowDown command history inside xterm; ignore other escape sequences
+      if (data === '\x1b[A') {
+        const list = historyRef.current;
+        if (list.length > 0) {
+          const nextIdx = Math.min(list.length - 1, termHistIdxRef.current + 1);
+          termHistIdxRef.current = nextIdx;
+          replaceInteractiveLine(list[nextIdx] || '');
+        }
+        return;
+      }
+      if (data === '\x1b[B') {
+        const list = historyRef.current;
+        if (termHistIdxRef.current <= 0) {
+          termHistIdxRef.current = -1;
+          replaceInteractiveLine('');
+        } else {
+          const nextIdx = termHistIdxRef.current - 1;
+          termHistIdxRef.current = nextIdx;
+          replaceInteractiveLine(list[nextIdx] || '');
+        }
+        return;
+      }
       if (data.charCodeAt(0) === 0x1b) return;
       // Strip bracketed-paste markers if a shell ever enables them
       const chunk = data.replace(/\x1b\[20[01]~/g, '');
@@ -206,15 +249,33 @@ export const ShellPanel: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keep xterm typography synced with user's Code Font & UI Font Size preferences
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = Math.max(10, Math.min(20, (config?.uiFontSize || 14) - 2));
+    term.options.fontFamily =
+      CODE_FONT_STACKS[config?.codeFontFamily || 'jetbrains'] || CODE_FONT_STACKS.jetbrains;
+    try {
+      fitRef.current?.fit();
+    } catch {
+      // ignore
+    }
+  }, [config?.codeFontFamily, config?.uiFontSize]);
+
   // Stream incremental shell output into xterm.js cleanly
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
     if (shellLines.length === 0) {
-      term.clear();
+      if (hadLinesRef.current) {
+        term.clear();
+        hadLinesRef.current = false;
+      }
       lastWrittenIdRef.current = null;
       return;
     }
+    hadLinesRef.current = true;
     const lastId = lastWrittenIdRef.current;
     let startIdx = 0;
     if (lastId) {

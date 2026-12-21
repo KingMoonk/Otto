@@ -382,7 +382,14 @@ export function setupUpdater(
         const releaseDir = path.join(repoDir, 'release');
         const setupName = fs
           .readdirSync(releaseDir)
-          .find((f) => /^Otto Setup .*\.exe$/i.test(f));
+          .filter((f) => /^Otto Setup .*\.exe$/i.test(f))
+          .sort((a, b) => {
+            try {
+              return fs.statSync(path.join(releaseDir, b)).mtimeMs - fs.statSync(path.join(releaseDir, a)).mtimeMs;
+            } catch {
+              return 0;
+            }
+          })[0];
         if (!setupName) throw new Error('Installer exe was not found in release/.');
         const installerPath = path.join(releaseDir, setupName);
         const installedExe = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Otto', 'Otto.exe');
@@ -423,7 +430,7 @@ export function setupUpdater(
   };
 
   const checkAll = async (opts?: { manual?: boolean }): Promise<UpdateState> => {
-    if (applying || releaseReady) return state;
+    if (applying || releaseReady || state.status === 'downloading') return state;
     const cfg = getConfig?.();
     if (!opts?.manual && cfg?.updates?.autoCheck === false) return state;
 

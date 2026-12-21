@@ -1506,11 +1506,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const startScratchWorkspaceForActiveSession = useCallback(async () => {
     const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
     const cur = sessionsRef.current.find((s) => s.id === curId);
+    const prevScratch = cur?.workspaceKind === 'scratch' ? cur.workspacePath : undefined;
     const created = await api.createChatWorktree(cur?.title);
+    if (prevScratch && prevScratch !== created.path) {
+      void api.pruneScratchWorktree(prevScratch).catch(() => {});
+    }
     if (curId) {
       const updated = sessionsRef.current.map((s) =>
         s.id === curId
-          ? { ...s, workspacePath: created.path, workspaceKind: 'scratch' as const, updatedAt: Date.now() }
+          ? {
+              ...s,
+              workspacePath: created.path,
+              workspaceKind: 'scratch' as const,
+              gitWorktreeBranch: undefined,
+              gitSourceRepo: undefined,
+              updatedAt: Date.now(),
+            }
           : s
       );
       sessionsRef.current = updated;

@@ -265,9 +265,24 @@ export function mergeGitChatWorktree(params: {
     };
   }
 
-  runGit(repo, ['worktree', 'remove', '--force', wt]);
+  const removeRes = runGit(repo, ['worktree', 'remove', '--force', wt]);
+  if (!removeRes.ok && fs.existsSync(wt)) {
+    try {
+      fs.rmSync(wt, { recursive: true, force: true });
+    } catch {
+      // handled below
+    }
+    runGit(repo, ['worktree', 'prune']);
+  }
   runGit(repo, ['branch', '-d', params.branch]);
-  return { ok: true, mergedCommits: true, message: `Merged ${params.branch} into ${path.basename(repo)} and cleaned up worktree.` };
+  const leftover = fs.existsSync(wt);
+  return {
+    ok: true,
+    mergedCommits: true,
+    message: leftover
+      ? `Merged ${params.branch} into ${path.basename(repo)}, though ${path.basename(wt)} is still held open by another process and can be removed once closed.`
+      : `Merged ${params.branch} into ${path.basename(repo)} and cleaned up worktree.`,
+  };
 }
 
 /** Removes an isolated chat Git worktree and deletes its temporary `otto/...` branch. */
@@ -278,16 +293,25 @@ export function discardGitChatWorktree(params: {
 }): { ok: boolean; message: string } {
   const repo = path.resolve(params.sourceRepo);
   const wt = path.resolve(params.worktreePath);
+  let lastErr = '';
   if (fs.existsSync(repo)) {
-    runGit(repo, ['worktree', 'remove', '--force', wt]);
+    const rem = runGit(repo, ['worktree', 'remove', '--force', wt]);
+    if (!rem.ok && rem.stderr) lastErr = rem.stderr;
     if (params.branch) runGit(repo, ['branch', '-D', params.branch]);
   }
   if (fs.existsSync(wt)) {
     try {
       fs.rmSync(wt, { recursive: true, force: true });
-    } catch {
-      // ignore locked files
+      if (fs.existsSync(repo)) runGit(repo, ['worktree', 'prune']);
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
     }
+  }
+  if (fs.existsSync(wt)) {
+    return {
+      ok: false,
+      message: `Could not fully remove worktree folder ${path.basename(wt)} (${lastErr || 'files may be in use'}).`,
+    };
   }
   return { ok: true, message: `Discarded worktree ${params.branch || path.basename(wt)}.` };
 }
@@ -352,7 +376,10 @@ export function promoteScratchWorktree(params: {
   }
   const src = path.resolve(params.scratchPath);
   const dst = path.resolve(params.destinationDir);
-  if (src.toLowerCase() === dst.toLowerCase()) {
+  const srcLower = src.toLowerCase();
+  const dstLower = dst.toLowerCase();
+  const srcPrefix = srcLower.endsWith(path.sep) ? srcLower : `${srcLower}${path.sep}`;
+  if (srcLower === dstLower || dstLower.startsWith(srcPrefix)) {
     return { ok: false, copiedFiles: 0, error: 'Choose a destination outside the scratch folder.' };
   }
   try {

@@ -115,6 +115,17 @@ const secretsStore = new SecretsStore(store.dataDir);
 const cloudClient = new CloudFallbackClient();
 let workspaceWatcher: FSWatcher | null = null;
 
+async function stopWorkspaceWatcher(): Promise<void> {
+  if (!workspaceWatcher) return;
+  const w = workspaceWatcher;
+  workspaceWatcher = null;
+  try {
+    await w.close();
+  } catch {
+    // ignore
+  }
+}
+
 function startWorkspaceWatcher(workspacePath: string): void {
   if (workspaceWatcher) {
     void workspaceWatcher.close();
@@ -963,6 +974,9 @@ function registerIpcHandlers(): void {
     ) {
       toolEngine.clearSessionAllowances();
     }
+    if (prev.workspacePath !== saved.workspacePath && saved.workspacePath && fs.existsSync(saved.workspacePath)) {
+      startWorkspaceWatcher(saved.workspacePath);
+    }
     broadcast('sync:config', saved);
     return saved;
   });
@@ -1781,28 +1795,41 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle(
     'workspace:mergeGitWorktree',
-    (_ev, sourceRepo: string, worktreePath: string, branch: string) => {
+    async (_ev, sourceRepo: string, worktreePath: string, branch: string) => {
+      const repo = String(sourceRepo || '');
+      const wt = String(worktreePath || '');
+      // Release watcher & shell handles on the worktree before git removes the directory on Windows.
+      await stopWorkspaceWatcher();
+      shellManager.relocateSessionsIn(wt, repo);
       const res = mergeGitChatWorktree({
-        sourceRepo: String(sourceRepo || ''),
-        worktreePath: String(worktreePath || ''),
+        sourceRepo: repo,
+        worktreePath: wt,
         branch: String(branch || ''),
       });
-      if (res.ok && sourceRepo && fs.existsSync(sourceRepo)) {
-        applyActiveWorkspace(sourceRepo);
+      if (res.ok && repo && fs.existsSync(repo)) {
+        applyActiveWorkspace(repo);
+      } else {
+        startWorkspaceWatcher(store.getConfig().workspacePath);
       }
       return res;
     }
   );
   ipcMain.handle(
     'workspace:discardGitWorktree',
-    (_ev, sourceRepo: string, worktreePath: string, branch: string) => {
+    async (_ev, sourceRepo: string, worktreePath: string, branch: string) => {
+      const repo = String(sourceRepo || '');
+      const wt = String(worktreePath || '');
+      await stopWorkspaceWatcher();
+      shellManager.relocateSessionsIn(wt, repo);
       const res = discardGitChatWorktree({
-        sourceRepo: String(sourceRepo || ''),
-        worktreePath: String(worktreePath || ''),
+        sourceRepo: repo,
+        worktreePath: wt,
         branch: String(branch || ''),
       });
-      if (sourceRepo && fs.existsSync(sourceRepo)) {
-        applyActiveWorkspace(sourceRepo);
+      if (repo && fs.existsSync(repo)) {
+        applyActiveWorkspace(repo);
+      } else {
+        startWorkspaceWatcher(store.getConfig().workspacePath);
       }
       return res;
     }
@@ -1819,10 +1846,14 @@ function registerIpcHandlers(): void {
     return { removed: pruneEmptyScratchWorktrees({ worktreesRoot: root, keepPaths }) };
   });
   ipcMain.handle('workspace:promoteScratch', async (_ev, scratchPath: string) => {
-    const result = await dialog.showOpenDialog(mainWindow!, {
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Choose Project Folder to Promote Scratch Worktree Into',
       properties: ['openDirectory', 'createDirectory'],
-    });
+    };
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, dialogOpts)
+        : await dialog.showOpenDialog(dialogOpts);
     if (result.canceled || !result.filePaths[0]) {
       return { ok: false, cancelled: true, copiedFiles: 0 };
     }
@@ -1863,6 +1894,15 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('fs:read', (_ev, filePath: string) => {
     try {
+      const stat = fs.statSync(filePath);
+      const MAX_EDITOR_READ_BYTES = 15 * 1024 * 1024;
+      if (stat.size > MAX_EDITOR_READ_BYTES) {
+        return {
+          ok: false,
+          content: '',
+          error: `File is too large to open in the editor (${(stat.size / (1024 * 1024)).toFixed(1)} MB; limit 15 MB).`,
+        };
+      }
       const content = fs.readFileSync(filePath, 'utf8');
       return { ok: true, content };
     } catch (err) {
@@ -2643,7 +2683,10 @@ app.whenReady().then(() => {
     try {
       const ws = store.getConfig().workspacePath;
       const g = graphify.getGraph();
-      if (g.nodes.length === 0) {
+      const graphMatchesWs =
+        Boolean(g.workspacePath) &&
+        path.resolve(g.workspacePath).toLowerCase() === path.resolve(ws).toLowerCase();
+      if (g.nodes.length === 0 || !graphMatchesWs) {
         broadcast('sync:graph', graphify.indexWorkspace(ws));
       }
       broadcast('sync:repoStats', codeIndex.indexWorkspace(ws));

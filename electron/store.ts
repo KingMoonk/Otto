@@ -191,7 +191,9 @@ export class AppStore {
       if ('toolPolicies' in sf && !isPlainObject(sf.toolPolicies)) delete sf.toolPolicies;
       saved.safety = sf as unknown as AgentConfig['safety'];
     }
-    if (typeof saved.workspacePath !== 'string' || !saved.workspacePath) delete saved.workspacePath;
+    if (typeof saved.workspacePath !== 'string' || !saved.workspacePath || !fs.existsSync(saved.workspacePath)) {
+      delete saved.workspacePath;
+    }
 
     // Seamless one-time migration from pre-rebrand legacy defaults ("Jack Rabbit" / "Jack" / "You are SimpleAgent") -> "Otto"
     let migrated = false;

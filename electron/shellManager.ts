@@ -1,5 +1,6 @@
-import { execFileSync, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import os from 'node:os';
+import path from 'node:path';
 import type { ShellOutputEvent } from '../shared/types';
 
 interface ShellSession {
@@ -98,6 +99,43 @@ export function killOrphanedChildren(parentPid: number, startedAtMs?: number): n
   }
 }
 
+/** Non-blocking variant of `killOrphanedChildren` so main-process IPC/UI never stalls on WMI/CIM. */
+export function killOrphanedChildrenAsync(parentPid: number, startedAtMs?: number): Promise<number> {
+  if (os.platform() !== 'win32') return Promise.resolve(0);
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Math.floor(parentPid)}" | Where-Object { $_.Name -ne 'conhost.exe'${
+          startedAtMs ? ` -and $_.CreationDate -ge [DateTime]::FromFileTimeUtc(${msToFileTime(startedAtMs - 1000)}).ToLocalTime()` : ''
+        } } | ForEach-Object { $_.ProcessId }`,
+      ],
+      { windowsHide: true, timeout: 10000, encoding: 'utf8' },
+      (err, out) => {
+        if (err || !out) {
+          resolve(0);
+          return;
+        }
+        const pids = out.split(/\s+/).map(Number).filter((n) => n > 0);
+        if (pids.length === 0) {
+          resolve(0);
+          return;
+        }
+        let remaining = pids.length;
+        for (const child of pids) {
+          execFile('taskkill', ['/PID', String(child), '/T', '/F'], { windowsHide: true, timeout: 10000 }, () => {
+            remaining -= 1;
+            if (remaining === 0) resolve(pids.length);
+          });
+        }
+      }
+    );
+  });
+}
+
 export function killProcessTree(proc: ChildProcess | null | undefined, signal: NodeJS.Signals = 'SIGTERM'): void {
   if (!proc || proc.pid === undefined || proc.exitCode !== null) return;
   const pid = proc.pid;
@@ -171,10 +209,12 @@ function mapUnquoted(command: string, fn: (text: string) => string): string {
   let out = '';
   let buf = '';
   let quote: string | null = null;
-  for (const ch of command) {
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
     if (quote) {
       out += ch;
-      if (ch === quote) quote = null;
+      if (ch === '`' && quote === '"' && i + 1 < command.length) out += command[++i];
+      else if (ch === quote) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -255,9 +295,15 @@ export function translateChainForPowerShell(command: string): string {
   }
   segs.push(cur.trim());
   if (ops.length === 0 || segs.some((x) => !x)) return command;
-  const build = (i: number): string =>
-    i === segs.length - 1 ? segs[i] : `${segs[i]}; if (${ops[i] === '&&' ? '$?' : '-not $?'}) { ${build(i + 1)} }`;
-  return build(0);
+  if (ops.length === 1) {
+    return `${segs[0]}; if (${ops[0] === '&&' ? '$?' : '-not $?'}) { ${segs[1]} }`;
+  }
+  // Left-associative evaluation for multi-step chains (`a && b || c` runs `c` if either `a` or `b` fails).
+  let out = `${segs[0]}; $__otto_ok = $?`;
+  for (let i = 0; i < ops.length; i++) {
+    out += `; if (${ops[i] === '&&' ? '$__otto_ok' : '-not $__otto_ok'}) { ${segs[i + 1]}; $__otto_ok = $? }`;
+  }
+  return out;
 }
 
 export class ShellManager {
@@ -418,6 +464,25 @@ export class ShellManager {
     killProcessTree(session.proc);
   }
 
+  /**
+   * Relocates (restarts) any live shell session whose CWD is inside `oldDir` so Windows releases
+   * directory handles before worktree removal or workspace teardown.
+   */
+  relocateSessionsIn(oldDir: string, newDir: string): void {
+    if (!oldDir) return;
+    const oldRoot = path.resolve(oldDir).toLowerCase();
+    const oldPrefix = oldRoot.endsWith(path.sep) ? oldRoot : `${oldRoot}${path.sep}`;
+    const targetDir = newDir && newDir.trim() ? path.resolve(newDir) : os.homedir();
+    for (const [id, session] of Array.from(this.sessions.entries())) {
+      const cur = path.resolve(session.cwd || '').toLowerCase();
+      if (cur === oldRoot || cur.startsWith(oldPrefix)) {
+        const { onOutput } = session;
+        this.killSession(id);
+        this.createSession(id, targetDir, onOutput);
+      }
+    }
+  }
+
   killAll(): void {
     for (const id of Array.from(this.sessions.keys())) {
       this.killSession(id);
@@ -454,14 +519,26 @@ export class ShellManager {
       let stdout = '';
       let stderr = '';
       let done = false;
+      let exitCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearTimers = () => {
+        clearTimeout(timer);
+        if (exitCleanupTimer) {
+          clearTimeout(exitCleanupTimer);
+          exitCleanupTimer = null;
+        }
+      };
 
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
+          clearTimers();
           cleanup();
           // Kill the whole tree: a timed-out `npm run dev` would otherwise keep running forever.
           killProcessTree(proc);
-          if (isWin && proc.pid !== undefined) killOrphanedChildren(proc.pid, spawnedAt);
+          if (isWin && proc.pid !== undefined) {
+            void killOrphanedChildrenAsync(proc.pid, spawnedAt);
+          }
           resolve({
             exitCode: 124,
             stdout,
@@ -473,8 +550,12 @@ export class ShellManager {
       const onAbort = () => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        clearTimers();
+        cleanup();
         killProcessTree(proc);
+        if (isWin && proc.pid !== undefined) {
+          void killOrphanedChildrenAsync(proc.pid, spawnedAt);
+        }
         resolve({ exitCode: 130, stdout, stderr: `${stderr}\n[Cancelled by user]`.trim() });
       };
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -501,33 +582,35 @@ export class ShellManager {
       proc.on('exit', (code) => {
         if (!isWin || proc.pid === undefined) return;
         const pid = proc.pid;
-        setTimeout(() => {
+        exitCleanupTimer = setTimeout(() => {
+          exitCleanupTimer = null;
           if (done) return;
           done = true;
+          clearTimers();
           cleanup();
-          clearTimeout(timer);
-          const killed = killOrphanedChildren(pid, spawnedAt);
-          resolve({
-            exitCode: code ?? 0,
-            stdout,
-            stderr: `${stderr}${killed ? '\n[The command started a program that stays open (it kept running after the command returned); Otto closed it. Launch programs that stay open with start_process.]' : ''}`.trim(),
+          void killOrphanedChildrenAsync(pid, spawnedAt).then((killed) => {
+            resolve({
+              exitCode: code ?? 0,
+              stdout,
+              stderr: `${stderr}${killed ? '\n[The command started a program that stays open (it kept running after the command returned); Otto closed it. Launch programs that stay open with start_process.]' : ''}`.trim(),
+            });
           });
         }, 2000);
       });
 
       proc.on('close', (code) => {
+        clearTimers();
         cleanup();
         if (done) return;
         done = true;
-        clearTimeout(timer);
         resolve({ exitCode: code ?? 0, stdout, stderr });
       });
 
       proc.on('error', (err) => {
+        clearTimers();
         cleanup();
         if (done) return;
         done = true;
-        clearTimeout(timer);
         resolve({ exitCode: 1, stdout, stderr: err.message });
       });
     });

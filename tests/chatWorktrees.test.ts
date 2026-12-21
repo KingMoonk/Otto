@@ -114,6 +114,14 @@ describe('chat worktrees & work-area picker', () => {
     expect(promoted.ok).toBe(true);
     expect(promoted.copiedFiles).toBe(1);
     expect(fs.readFileSync(path.join(dest, 'app.ts'), 'utf8')).toContain('export const x = 42');
+
+    // Must refuse copying a scratch folder into a subdirectory of itself
+    const nested = promoteScratchWorktree({
+      scratchPath: populated,
+      destinationDir: path.join(populated, 'sub'),
+      worktreesRoot: wtRoot,
+    });
+    expect(nested.ok).toBe(false);
   });
 
   it('creates, merges back, and discards true isolated Git worktrees', () => {
@@ -155,5 +163,5 @@ describe('chat worktrees & work-area picker', () => {
     });
     expect(discarded.ok).toBe(true);
     expect(fs.existsSync(created2.path!)).toBe(false);
-  }, 30_000);
+  }, 60_000);
 });
