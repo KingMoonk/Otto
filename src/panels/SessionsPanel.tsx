@@ -35,12 +35,14 @@ export const SessionsPanel: React.FC = () => {
     sendChatMessage,
     focusPanel,
     streaming,
+    externalTurnActive,
     config,
   } = useApp();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [query, setQuery] = useState('');
   const [addingUnder, setAddingUnder] = useState<string | null>(null);
   const [briefDraft, setBriefDraft] = useState('');
+  const [subBusyError, setSubBusyError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -97,6 +99,7 @@ export const SessionsPanel: React.FC = () => {
   const startSub = (parentId: string) => {
     setAddingUnder(parentId);
     setBriefDraft('');
+    setSubBusyError(null);
     expandParent(parentId);
     setTimeout(() => briefRef.current?.focus(), 30);
   };
@@ -105,6 +108,11 @@ export const SessionsPanel: React.FC = () => {
     const parentId = addingUnder;
     if (!parentId) return;
     const brief = briefDraft.trim();
+    if (brief && (streaming.active || externalTurnActive)) {
+      setSubBusyError('Otto is busy with an active turn — wait for it to finish, stop it, or submit blank for an empty sub-session.');
+      return;
+    }
+    setSubBusyError(null);
     setAddingUnder(null);
     setBriefDraft('');
     expandParent(parentId);
@@ -330,16 +338,30 @@ export const SessionsPanel: React.FC = () => {
                   <input
                     ref={briefRef}
                     value={briefDraft}
-                    onChange={(e) => setBriefDraft(e.target.value)}
+                    onChange={(e) => {
+                      setBriefDraft(e.target.value);
+                      if (subBusyError) setSubBusyError(null);
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape') setAddingUnder(null);
+                      if (e.key === 'Escape') {
+                        setAddingUnder(null);
+                        setSubBusyError(null);
+                      }
                     }}
                     onBlur={() => {
-                      if (!briefDraft.trim()) setAddingUnder(null);
+                      if (!briefDraft.trim()) {
+                        setAddingUnder(null);
+                        setSubBusyError(null);
+                      }
                     }}
                     placeholder="Sub-task (Enter starts it; blank = empty chat)"
                     className="w-full px-2 py-1 rounded-md bg-zinc-900 border border-[var(--sa-accent)]/50 text-xs focus:outline-none placeholder:text-zinc-600"
                   />
+                  {subBusyError && (
+                    <div role="alert" className="mt-1 text-[10px] text-amber-300 leading-snug">
+                      {subBusyError}
+                    </div>
+                  )}
                 </form>
               )}
             </React.Fragment>

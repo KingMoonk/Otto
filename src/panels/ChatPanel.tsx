@@ -1150,6 +1150,17 @@ export const ChatPanel: React.FC = () => {
     // Slash commands from the shared list (/btw and /spider keep their own handling below).
     const slashHit = findSlash(input, 'chat');
     if (slashHit && slashHit.def.name !== 'btw' && slashHit.def.name !== 'spider') {
+      const sendsPrompt =
+        slashHit.def.name === 'init' ||
+        (['plan', 'ask', 'sprint', 'instinct'].includes(slashHit.def.name) && Boolean(slashHit.args.trim()));
+      if (sendsPrompt && (streaming.active || externalTurnActive)) {
+        setBusyNotice(
+          externalTurnActive
+            ? 'Otto is currently busy in Code mode — wait for that turn to finish or stop it before running this command.'
+            : 'Otto is currently busy with a turn — wait for it to finish or stop it before running this command.'
+        );
+        return;
+      }
       const typed = input.trim();
       setInput('');
       const host: SlashHost = {
@@ -1164,7 +1175,13 @@ export const ChatPanel: React.FC = () => {
         newChat: () => void createNewSession(),
         clearChat: clearActiveChat,
         stop: abortChat,
-        send: (prompt, stride) => void sendChatMessage(prompt, { strideMode: stride || strideMode }),
+        send: (prompt, stride) => {
+          if (streaming.active || externalTurnActive) {
+            setBusyNotice('Otto is currently busy — wait for the active turn to finish or stop it first.');
+            return;
+          }
+          void sendChatMessage(prompt, { strideMode: stride || strideMode });
+        },
         setViewMode,
         openSettings: () => openSettings(),
         restoreCheckpoint,

@@ -1941,6 +1941,11 @@ export const CodeIdeView: React.FC = () => {
   const autoContinueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const isCodeTurnBusy = bubbleBusy || externalTurnActive;
+  const [bubbleBusyNotice, setBubbleBusyNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!streaming.active && !isCodeTurnBusy) setBubbleBusyNotice(null);
+  }, [streaming.active, isCodeTurnBusy]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -2036,7 +2041,7 @@ export const CodeIdeView: React.FC = () => {
       const sideQuestion = (btwMatch[1] || '').trim();
       if (sideQuestion && (streamingActiveRef.current || isCodeTurnBusy)) {
         if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
-        setBubbleStreamStatus('Otto is currently busy — wait for the active turn to finish or click Stop before sending a /btw question.');
+        setBubbleBusyNotice('Otto is currently busy — wait for the active turn to finish or click Stop before sending a /btw question.');
         return;
       }
       setBubbleOpen(false);
@@ -2116,11 +2121,25 @@ export const CodeIdeView: React.FC = () => {
       images: attachedImgs.length > 0 ? attachedImgs : undefined,
       timestamp: Date.now(),
     };
+    const turnWsNorm = dirtyKey(config?.workspacePath || '');
     const nextHistory = [...bubbleMessages, userMsg];
     setBubbleMessages(nextHistory);
+    setBubbleBusyNotice(null);
     setBubbleBusy(true);
     setExternalTurnActive(true);
     bubbleStartedAtRef.current = Date.now();
+    // Flush userMsg right away (without waiting for the 450ms debounce) so switching away mid-turn never drops it.
+    if (!isCollabGuest && turnWsNorm) {
+      void api
+        .getIdeState()
+        .then((st) => {
+          if (dirtyKey(st.workspacePath || '') !== turnWsNorm) return;
+          const base = Array.isArray(st.bubbleMessages) && st.bubbleMessages.length > 0 ? st.bubbleMessages : bubbleMessages;
+          const merged = base.some((m) => m.id === userMsg.id) ? base : [...base, userMsg];
+          return api.saveIdeState({ ...st, bubbleMessages: merged.slice(-40) });
+        })
+        .catch(() => {});
+    }
     clearBubbleStreamBuffer();
     setBubbleStreamText('');
     setBubbleStreamThinking('');
@@ -2138,7 +2157,6 @@ export const CodeIdeView: React.FC = () => {
         }
       : undefined;
 
-    const turnWsNorm = dirtyKey(config?.workspacePath || '');
     const persistDetachedReply = (finishedMsg: ChatMessage, fallbackHistory: ChatMessage[]) => {
       notifyBubbleMessageFinished(turnWsNorm, finishedMsg);
       if (!isCollabGuest) {
@@ -2149,8 +2167,9 @@ export const CodeIdeView: React.FC = () => {
             if (dirtyKey(st.workspacePath || '') !== turnWsNorm) return;
             const base =
               Array.isArray(st.bubbleMessages) && st.bubbleMessages.length > 0
-                ? st.bubbleMessages
-                : fallbackHistory;
+                ? [...st.bubbleMessages]
+                : [...fallbackHistory];
+            if (!base.some((m) => m.id === userMsg.id)) base.push(userMsg);
             const merged = base.some((m) => m.id === finishedMsg.id)
               ? base
               : [...base, finishedMsg];
@@ -3140,6 +3159,23 @@ export const CodeIdeView: React.FC = () => {
                       +{collabState.promptQueue.length} queued
                     </span>
                   )}
+                </div>
+              )}
+
+              {bubbleBusyNotice && (
+                <div
+                  role="status"
+                  className="px-3 py-1.5 bg-amber-500/12 border-b border-amber-500/30 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0"
+                >
+                  <span className="min-w-0 break-words">{bubbleBusyNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBubbleBusyNotice(null)}
+                    className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300 shrink-0"
+                    aria-label="Dismiss busy notice"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </div>
               )}
 
