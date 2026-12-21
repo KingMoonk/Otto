@@ -151,11 +151,41 @@ fn quote(arg: &str) -> String {
     out
 }
 
+/// When Otto runs as administrator, new objects belong to, and are open to, only administrators. The
+/// command no longer is one, so it could not even open its own process. Give them to the user instead.
+unsafe fn own_objects_as_user(own: HANDLE, token: HANDLE) -> Result<(), String> {
+    let mut size = 0;
+    GetTokenInformation(own, TokenUser, null_mut(), 0, &mut size);
+    let mut buf = vec![0u64; size as usize / 8 + 1];
+    check(GetTokenInformation(own, TokenUser, buf.as_mut_ptr() as *mut c_void, size, &mut size), "reading the user")?;
+    let user = (*(buf.as_ptr() as *const TOKEN_USER)).User.Sid;
+    let owner = TOKEN_OWNER { Owner: user };
+    check(SetTokenInformation(token, TokenOwner, &owner as *const _ as *const c_void, size_of::<TOKEN_OWNER>() as u32), "setting the owner")?;
+
+    let mut system = null_mut();
+    check(ConvertStringSidToSidW(wide("S-1-5-18".as_ref()).as_ptr(), &mut system), "system account")?;
+    let entries = [user, system].map(|sid| {
+        let mut e: EXPLICIT_ACCESS_W = zeroed();
+        e.grfAccessPermissions = GENERIC_ALL;
+        e.grfAccessMode = GRANT_ACCESS;
+        e.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        e.Trustee.ptstrName = sid as *mut u16;
+        e
+    });
+    let mut dacl = null_mut();
+    if SetEntriesInAclW(2, entries.as_ptr(), null(), &mut dacl) != 0 {
+        return Err("could not set default permissions".into());
+    }
+    let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
+    check(SetTokenInformation(token, TokenDefaultDacl, &default as *const _ as *const c_void, size_of::<TOKEN_DEFAULT_DACL>() as u32), "setting default permissions")
+}
+
 unsafe fn low_token() -> Result<HANDLE, String> {
     let (mut own, mut token) = (null_mut(), null_mut());
     check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut own), "reading the user's token")?;
     // Also drops administrator rights, should Otto itself run as administrator.
     check(CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 0, null(), 0, null(), 0, null(), &mut token), "creating the token")?;
+    own_objects_as_user(own, token)?;
     let mut sid = null_mut();
     check(ConvertStringSidToSidW(wide("S-1-16-4096".as_ref()).as_ptr(), &mut sid), "level")?;
     let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0x20 } };

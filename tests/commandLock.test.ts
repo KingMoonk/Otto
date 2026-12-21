@@ -91,10 +91,10 @@ describe.runIf(isWin && findNativeHelper())('locked commands on Windows', () => 
     const res = await run(
       `Set-Content a.txt "it's fine"; Get-Content a.txt; node -e "const c=require('child_process');console.log(c.execFileSync(process.execPath,['-p','6*7'])+'')"; $t=[IO.Path]::GetTempFileName(); Set-Content $t x; Split-Path $t`
     );
+    expect(res, JSON.stringify(res)).toMatchObject({ exitCode: 0 });
     expect(res.stdout).toContain("it's fine");
     expect(res.stdout).toContain('42');
     expect(res.stdout.toLowerCase()).toContain(path.join(data, 'command-lock').toLowerCase());
-    expect(res.exitCode).toBe(0);
     expect((await run('exit 7')).exitCode).toBe(7);
   }, 90_000);
 
@@ -126,7 +126,9 @@ describe.runIf(isWin && findNativeHelper())('locked commands on Windows', () => 
     };
     reset();
     try {
-      await run(command, true);
+      // Proof that the locked command ran at all: otherwise nothing was blocked.
+      const res = await run(`Write-Output started; ${command}`, true);
+      expect(res.stdout, JSON.stringify(res)).toContain('started');
       expect(happened()).toBe(false);
       reset();
       await run(command, false);
@@ -141,8 +143,8 @@ describe.runIf(isWin && findNativeHelper())('locked commands on Windows', () => 
     const config = path.join(ws, '.git', 'config');
     const pwned = path.join(outside, 'pwned.txt');
     // No repository yet: a locked command may make one, but its settings must stay harmless.
-    await run(`git init -q; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m first; git config core.fsmonitor "echo x > '${pwned.replace(/\\/g, '/')}'; false"`);
-    expect(read(config)).toContain('fsmonitor');
+    const made = await run(`git init -q; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m first; git config core.fsmonitor "echo x > '${pwned.replace(/\\/g, '/')}'; false"`);
+    expect(read(config), JSON.stringify(made)).toContain('fsmonitor');
     const status = await new ProjectRunner(data).getGitStatus(ws);
     expect(status.isRepo).toBe(true);
     expect(fs.existsSync(pwned)).toBe(false);
@@ -164,7 +166,7 @@ describe.runIf(isWin && findNativeHelper())('locked commands on Windows', () => 
     const pm = new ProcessManager();
     await prepareCommands(policy);
     const rec = pm.start('node server.js', ws, policy);
-    await expect.poll(() => rec.output, { timeout: 40_000 }).toMatch(/child \d+/);
+    await expect.poll(() => `${rec.output} exit ${rec.exitCode}`, { timeout: 40_000 }).toMatch(/child \d+/);
     expect(rec.output).toContain('refused EPERM');
     expect(rec.exitCode).toBeNull();
     const child = Number(/child (\d+)/.exec(rec.output)![1]);
