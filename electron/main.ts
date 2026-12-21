@@ -1829,7 +1829,7 @@ function registerIpcHandlers(): void {
         worktreePath: wt,
         branch: String(branch || ''),
       });
-      if (repo && fs.existsSync(repo)) {
+      if (res.ok && repo && fs.existsSync(repo)) {
         applyActiveWorkspace(repo);
       } else {
         startWorkspaceWatcher(store.getConfig().workspacePath);

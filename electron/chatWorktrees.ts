@@ -342,8 +342,9 @@ export function discardGitChatWorktree(params: {
   }
   if (fs.existsSync(wt)) {
     return {
-      ok: false,
-      message: `Could not fully remove worktree folder ${path.basename(wt)} (${lastErr || 'files may be in use'}).`,
+      // The branch is gone and files are partly deleted, so the chat must leave this folder either way.
+      ok: true,
+      message: `Discarded ${params.branch}, but folder ${path.basename(wt)} could not be fully removed (${lastErr || 'files may be in use'}). Delete it once it is closed.`,
     };
   }
   return { ok: true, message: `Discarded worktree ${params.branch || path.basename(wt)}.` };
