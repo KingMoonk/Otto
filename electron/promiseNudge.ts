@@ -6,7 +6,12 @@
 
 const PROMISE_RE =
   /\b(let me|let's|i['’]ll|i will|i['’]m going to|i need to|i still need to|i have to|next step|i am going to|now i['’]ll|next,? i['’]ll|going to (?:create|write|set up|run|launch|install|build))\b/i;
-const OFFER_RE = /\b(would you like|do you want|if you(?:['’]d)? like|shall i|should i|let me know)\b/i;
+const OFFER_RE = /\b(would you like|do you want|if you(?:['’]d)? like|shall i|should i|let me know|feel free|anything else)\b/i;
+/** Conversational commitments about future user turns ("I'll remember to...", "From now on, I will..."), not unexecuted tool calls right now. */
+const FUTURE_PREFERENCE_RE =
+  /\b(?:(?:i['’]ll|i will)\s+(?:always\s+)?(?:remember|keep\s+(?:that|this|it)\s+in\s+mind|note\s+(?:that|this)|follow\s+(?:that|this)|stick\s+to|default\s+to|be\s+(?:happy|glad|here)|make\s+sure\s+to\s+(?:remember|keep|follow|use|open|go\s+to))|(?:from now on|next time|going forward|in the future|whenever you|when you (?:ask|say)))\b/i;
+const COMPLETED_SUMMARY_RE =
+  /\b(already\s+(?:saved|stored|updated|done|completed|recorded)|has been (?:saved|stored|updated|added|recorded)|have (?:saved|stored|updated|recorded)|i['’]ve (?:saved|stored|updated|recorded|noted))\b/i;
 
 /** True when the answer ends by promising an action the model never took. */
 export function endsWithUnkeptPromise(content: string): boolean {
@@ -17,7 +22,15 @@ export function endsWithUnkeptPromise(content: string): boolean {
   const sentences = text.split(/(?<=[.!:])\s+/).filter(Boolean);
   const tail = sentences.slice(-2).join(' ');
   if (OFFER_RE.test(tail)) return false;
-  if (PROMISE_RE.test(tail)) return true;
+  if (PROMISE_RE.test(tail)) {
+    // Exclude conversational memory/preference confirmations ("I'll remember to open YouTube's homepage from now on.")
+    if (FUTURE_PREFERENCE_RE.test(tail)) return false;
+    // Exclude closing confirmations of already-finished actions ("I've saved that. Let me confirm it is stored.")
+    if (COMPLETED_SUMMARY_RE.test(text) && /\b(let me (?:confirm|summarize|recap)|i['’]ll (?:make sure|keep|remember))\b/i.test(tail)) {
+      return false;
+    }
+    return true;
+  }
   // "I'll do this step by step. **Step 1: Create the board**" — a step heading (or a line ending
   // in ':') with nothing under it is a preamble too; the promise may sit a few sentences earlier.
   const lastLine = text.split('\n').pop()!.trim();
@@ -29,15 +42,23 @@ export function endsWithUnkeptPromise(content: string): boolean {
     return true;
   const dangling =
     /:\s*(\*\*)?$/.test(lastLine) || /^(#{1,4}\s|\*\*)/.test(lastLine) || /^\**\s*step\s*\d+\b/i.test(lastLine);
-  return dangling && !OFFER_RE.test(text.slice(-500)) && PROMISE_RE.test(text.slice(-500));
+  return dangling && !OFFER_RE.test(text.slice(-500)) && !FUTURE_PREFERENCE_RE.test(text.slice(-500)) && PROMISE_RE.test(text.slice(-500));
 }
 
-export function buildPromiseNudge(toolNames: string[], example?: string): string {
+export function buildPromiseNudge(toolNames: string[], example?: string, hadSuccessfulTools = false): string {
   const names = toolNames.slice(0, 8).join(', ');
+  if (hadSuccessfulTools) {
+    return (
+      '[HARNESS] Your last message sounded like you planned another action, but no tool was called. ' +
+      `If another step is actually needed, call the right tool${names ? ` (available: ${names})` : ''} now. ` +
+      "If the user's request is already complete, do NOT call another tool — reply briefly confirming what was done." +
+      (example ? ` Example: ${example}` : '')
+    );
+  }
   return (
     '[HARNESS] You said what you would do next but ended your turn without calling a tool, so nothing happened. ' +
-    `Do it now: call the right tool${names ? ` (available: ${names})` : ''} in this reply. ` +
-    'Do not describe the step again; make the tool call.' +
+    `Do it now: call the right tool${names ? ` (available: ${names})` : ''} in this reply ` +
+    '(or if no tool is needed, answer the user directly without promising a next step).' +
     (example ? ` For example: ${example}` : '')
   );
 }
@@ -139,13 +160,29 @@ export function repeatsEarlierStep(earlier: string[], text: string): boolean {
   });
 }
 
+const PAST_TOOL_REPORT_RE =
+  /\b(already|just|have|i['’]ve|was|were|saved|stored|updated|recorded|wrote|written|edited|created|fixed|checked|verified|tested|completed|finished|found|read|searched|ran|called|used|invoked)\b/i;
+const PENDING_TOOL_INTENT_RE =
+  /\b(now\s+i['’]ll|next,?\s+i['’]ll|i\s+will|i['’]ll|need to|have to|should|let me|going to|try\s+(?:calling|using|running)|about to)\b/i;
+
 /**
  * "I should wait for Tess's results by calling wait_for_ottobots." as the last words, with no call:
  * the reply names one of its own tools as the next step and stops.
+ * Ignores past-tense completion reports ("I saved your preference using memory_update_core.").
  */
 export function endsNamingOwnTool(text: string, toolNames: string[]): boolean {
   const tail = text.replace(/```[\s\S]*?```/g, ' ').trim().slice(-300);
-  return toolNames.some((n) => new RegExp(`\\b(call|calling|use|using|run|running|invoke)\\s+\`?${n}\\b`, 'i').test(tail));
+  if (!tail) return false;
+  const sentences = tail.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const recent = sentences.slice(-2);
+  return recent.some((sent) => {
+    const mentionsTool = toolNames.some((n) =>
+      new RegExp(`\\b(call|calling|use|using|run|running|invoke|invoking)\\s+\`?${n}\\b`, 'i').test(sent)
+    );
+    if (!mentionsTool) return false;
+    if (PAST_TOOL_REPORT_RE.test(sent) && !PENDING_TOOL_INTENT_RE.test(sent)) return false;
+    return true;
+  });
 }
 
 /**

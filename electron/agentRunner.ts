@@ -1360,6 +1360,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     let mutationEpoch = 0;
     let stopHookRounds = 0;
     let promiseNudges = 0;
+    let totalPromiseNudges = 0;
+    const succeededToolNames = new Set<string>();
     let lostCallRetries = 0;
     let lostCallReplays = 0;
     let launchState: LaunchState = 'none';
@@ -1444,13 +1446,16 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       let stepMessages: OllamaChatMessage[] = ollamaMessages;
       const sentEstimate = estimateMessagesTokens(stepMessages);
       if (horizonLedger && step >= 1) {
-        stepMessages = [
-          ...stepMessages,
-          {
-            role: 'user',
-            content: horizonLedger.formatPinnedReminder(step, maxSteps),
-          },
-        ];
+        const reminder = horizonLedger.formatPinnedReminder(step, maxSteps);
+        if (reminder) {
+          stepMessages = [
+            ...stepMessages,
+            {
+              role: 'user',
+              content: reminder,
+            },
+          ];
+        }
       }
 
       callbacks.onStatus(
@@ -1881,9 +1886,13 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       // The model names a tool it was not given ("I need spawn_ottobot… but I don't see it") and calls nothing:
       // it knows the tool from the deferred catalog but never calls tool_search. Load it and let it call it.
+      // Only scan private <think> text when the visible answer is empty/short or looks unfinished — never hijack
+      // a completed visible reply because of a tool name mentioned in passing while reasoning.
       if (calls.length === 0 && autoHydrations < 2 && step < budgetCap - 1) {
         const active = new Set(ollamaTools.map((t) => t.function.name));
-        const said = `${res.content}\n${res.thinking}`;
+        const trimmedReply = res.content.trim();
+        const inspectThinking = trimmedReply.length < 40 || endsWithUnkeptPromise(trimmedReply);
+        const said = inspectThinking ? `${res.content}\n${res.thinking}` : res.content;
         const named = allModeTools
           .map((t) => t.name)
           .filter((n) => !active.has(n) && n.includes('_') && new RegExp(`\\b${n}\\b`).test(said))
@@ -1904,10 +1913,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           ollamaTools = toolBundle.ollamaSchemas;
           this.logger?.info('agent', `${stepModel} named tool(s) it was not given (${named.join(', ')}) — loaded them`);
           callbacks.onStatus(`Loading ${named.join(', ')} for Otto...`);
-          ollamaMessages.push({ role: 'assistant', content: res.content.trim() ? res.content.slice(0, 600) : `I need ${named.join(', ')}.` });
+          ollamaMessages.push({ role: 'assistant', content: trimmedReply ? res.content.slice(0, 600) : `I need ${named.join(', ')}.` });
           ollamaMessages.push({
             role: 'user',
-            content: `[HARNESS] ${named.join(', ')} ${named.length > 1 ? 'are' : 'is'} now loaded in your tools. Call ${named.length > 1 ? 'them' : 'it'} now with a real tool call; do not describe the call.`,
+            content: `[HARNESS] ${named.join(', ')} ${named.length > 1 ? 'are' : 'is'} now loaded in your tools. Call ${named.length > 1 ? 'them' : 'it'} now if you still need ${named.length > 1 ? 'them' : 'it'}; if the user's request is already complete, reply directly without calling a tool.`,
           });
           continue;
         }
@@ -1915,23 +1924,29 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       if (
         calls.length === 0 &&
-        promiseNudges < 3 &&
+        promiseNudges < 2 &&
+        totalPromiseNudges < 3 &&
         ollamaTools.length > 0 &&
         step < maxSteps - 1 &&
         // No visible text? Then judge the thinking ("I need to call stop_process…" and nothing after).
         (endsWithUnkeptPromise(res.content.trim() ? res.content : res.thinking.slice(-600)) ||
-          endsNamingOwnTool(res.content.trim() ? res.content : res.thinking.slice(-600), ollamaTools.map((t) => t.function.name)))
+          endsNamingOwnTool(
+            res.content.trim() ? res.content : res.thinking.slice(-600),
+            ollamaTools.map((t) => t.function.name).filter((n) => !succeededToolNames.has(n))
+          ))
       ) {
         promiseNudges += 1;
+        totalPromiseNudges += 1;
         grantSteps(1);
-        this.logger?.warn('agent', `${stepModel} announced a step but called no tool — nudging (${promiseNudges}/3)`);
+        this.logger?.warn('agent', `${stepModel} announced a step but called no tool — nudging (${totalPromiseNudges}/3)`);
         callbacks.onStatus('Otto said what it would do but did not do it — nudging...');
         ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
         ollamaMessages.push({
           role: 'user',
           content: buildPromiseNudge(
             ollamaTools.map((t) => t.function.name),
-            relaunchExample(res.content.trim() ? res.content : res.thinking.slice(-600), lastLaunchCommand)
+            relaunchExample(res.content.trim() ? res.content : res.thinking.slice(-600), lastLaunchCommand),
+            succeededToolNames.size > 0
           ),
         });
         finalContent = res.content.trim() ? res.content : finalContent;
@@ -2461,6 +2476,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             stuckFailures = Math.max(0, stuckFailures - 1);
           }
 
+          if (toolOk) succeededToolNames.add(call.name);
           horizonLedger?.recordToolOutcome({
             toolName: call.name,
             args: callArgs,

@@ -23,6 +23,7 @@ export class HorizonLedger {
   checklist: HorizonChecklistItem[];
   filesRead = new Set<string>();
   filesEdited = new Set<string>();
+  completedTools: string[] = [];
   activeErrors: string[] = [];
   notes: string[] = [];
   nudgesUsed = 0;
@@ -84,6 +85,13 @@ export class HorizonLedger {
     const rawPath = typeof params.args.path === 'string' ? params.args.path : '';
     const shortPath = rawPath ? path.basename(rawPath) : '';
 
+    if (params.ok) {
+      const label = shortPath ? `${params.toolName}(${shortPath})` : params.toolName;
+      if (this.completedTools[this.completedTools.length - 1] !== label) {
+        this.completedTools = [...this.completedTools.slice(-5), label];
+      }
+    }
+
     if (
       (params.toolName === 'read_file' ||
         params.toolName === 'multi_read_files' ||
@@ -119,15 +127,32 @@ export class HorizonLedger {
   }
 
   /**
-   * Formats a compact (~90-145 token) pinned working-memory reminder for step >= 1.
+   * Formats a compact working-memory reminder for multi-step turns.
+   * Returns `''` on simple 1–3 step turns with no checklist, open errors, user steers,
+   * or read-only mode constraint — avoiding confusing small local Ollama models into
+   * thinking a simple completed request ("Save that as a memory") is part of a larger goal.
    */
   formatPinnedReminder(step: number, maxSteps: number): string {
-    const lines: string[] = [
-      `[HORIZON LEDGER — Step ${step + 1}/${maxSteps}]`,
-      `Goal: ${this.goal}`,
-    ];
+    const hasActionableState =
+      this.checklist.length > 0 ||
+      this.activeErrors.length > 0 ||
+      this.steers.length > 0 ||
+      Boolean(this.modeNote) ||
+      this.notes.length > 0 ||
+      step >= 3;
+    if (!hasActionableState) return '';
+
+    const remaining = maxSteps - step;
+    const header =
+      remaining <= 2
+        ? `[HORIZON LEDGER — wrapping up, ${Math.max(1, remaining)} step(s) left]`
+        : `[HORIZON LEDGER]`;
+    const lines: string[] = [header, `Request: ${this.goal}`];
     if (this.steers.length > 0) lines.push(`User steers (newest last): ${this.steers.join(' | ')}`);
     if (this.modeNote) lines.push(this.modeNote);
+    if (this.completedTools.length > 0) {
+      lines.push(`Done so far: ${this.completedTools.join(', ')}`);
+    }
     if (this.checklist.length > 0) {
       lines.push(
         'Checklist: ' +
@@ -146,6 +171,9 @@ export class HorizonLedger {
     }
     if (this.notes.length > 0) {
       lines.push(`Notes: ${this.notes.join(' | ')}`);
+    }
+    if (this.activeErrors.length === 0) {
+      lines.push('When the request is already satisfied, reply directly to the user — do not make extra tool calls.');
     }
     return lines.join('\n');
   }

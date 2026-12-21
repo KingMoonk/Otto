@@ -37,17 +37,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck & tests
-        run: |
-          npm run typecheck
-          npm test
-
-      - name: Build web and Electron
-        run: npm run build
-
       - name: Build native Rust helper (Windows)
         if: runner.os == 'Windows'
         run: npm run build:native
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests (Windows)
+        if: runner.os == 'Windows'
+        run: npm test
+
+      - name: Build web and Electron
+        run: npm run build
 
       - name: Package & publish installer
         env:

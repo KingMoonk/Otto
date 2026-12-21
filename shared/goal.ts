@@ -43,23 +43,23 @@ export function newGoal(text: string, sessionId: string, now = Date.now(), surfa
 }
 
 const MARKER_RULES =
-  'When you have checked that the goal is fully met (run it, test it, read the result), end your reply with a line `GOAL: DONE — <the evidence>`. ' +
-  'If you cannot go on without the user (a decision, a password, something only they can do), end with `GOAL: BLOCKED — <what you need>`. ' +
-  'Otherwise just keep working; you will get another turn automatically.';
+  'When the goal is fully met and verified (run/test code if you changed any), end your reply with `GOAL: DONE — <brief proof>` right away and stop. ' +
+  'If you cannot continue without the user (a decision, a password, or something only they can do), end with `GOAL: BLOCKED — <what you need>`. ' +
+  'Only keep working if concrete work remains; you do not need to use all turns.';
 
 export function goalKickoffPrompt(goal: GoalState): string {
   return (
-    `[GOAL] Work on this goal until it is done, across as many turns as it takes: ${goal.text}\n\n` +
-    'Start now: plan briefly, then do the work with tools. ' +
+    `[GOAL] Complete this goal: ${goal.text}\n\n` +
+    'Start now with the right tool(s). ' +
     MARKER_RULES
   );
 }
 
 export function goalContinuePrompt(goal: GoalState, extra = ''): string {
   return (
-    `[GOAL ${goal.turns + 1}/${goal.maxTurns}] Keep working toward the goal: ${goal.text}\n` +
+    `[GOAL — turn ${goal.turns + 1} of up to ${goal.maxTurns}] Goal: ${goal.text}\n` +
     `${extra ? `${extra}\n` : ''}` +
-    'Pick the next concrete step and do it with tools; do not repeat a summary of earlier work. ' +
+    'If the goal is already met, verify it once and end with `GOAL: DONE — <brief proof>` now. Otherwise take the next concrete step with tools without repeating earlier summaries. ' +
     MARKER_RULES
   );
 }

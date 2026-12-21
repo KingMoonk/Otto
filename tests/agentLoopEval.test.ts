@@ -360,4 +360,45 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
     const ok = await evaluateFinishGate({ ...base, counters: createFinishGateCounters() });
     expect(ok.action).toBe('allow');
   });
+
+  it('finishes a simple memory save cleanly without Horizon Ledger noise or false promise nudges', async () => {
+    const { cfg, runner, recordedPrompts } = makeHarness('memory-save', (step) => {
+      if (step === 0) {
+        return {
+          content: '',
+          toolCalls: [
+            {
+              name: 'memory_update_core',
+              arguments: { block: 'user_preferences', content: 'When asked to open YouTube, go to the homepage.' },
+            },
+          ],
+        };
+      }
+      return {
+        thinking: 'The memory is saved. I do not need memory_recall or note_search.',
+        content:
+          "Got it — I've saved your preference using memory_update_core. From now on, I'll remember to open the YouTube home page whenever you ask.",
+      };
+    });
+
+    const result = await runner.runTurn({
+      config: cfg,
+      history: [],
+      userPrompt: 'Save that as a memory',
+      copilotMode: 'agent',
+      callbacks: {
+        onToken: () => {},
+        onThinking: () => {},
+        onToolUpdate: () => {},
+        onGraphContext: () => {},
+        onStatus: () => {},
+      },
+    });
+
+    // Must complete in exactly 2 model calls (tool call + confirmation) with ZERO false nudges
+    expect(recordedPrompts.length).toBe(2);
+    // Must NOT inject confusing [HORIZON LEDGER — Step 2/10] on a simple 1-step memory request
+    expect(recordedPrompts[1].some((m) => m.content.includes('HORIZON LEDGER'))).toBe(false);
+    expect(result.content).toContain('YouTube home page');
+  }, 20_000);
 });

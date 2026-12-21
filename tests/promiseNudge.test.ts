@@ -161,3 +161,31 @@ describe('announced action with a colon', () => {
     expect(endsWithUnkeptPromise('Here is what Pip replied:\n\nPONG')).toBe(false);
   });
 });
+
+describe('memory & conversational confirmations do not false-trigger promise nudges', () => {
+  it('allows future-preference commitments and completed memory confirmations', () => {
+    expect(
+      endsWithUnkeptPromise(
+        "Got it! I've saved your preference. From now on, I'll open the YouTube home page whenever you ask me to open YouTube."
+      )
+    ).toBe(false);
+    expect(endsWithUnkeptPromise("Saved! I'll remember to go straight to the YouTube homepage.")).toBe(false);
+    expect(endsWithUnkeptPromise("I've updated your preferences and will keep that in mind going forward.")).toBe(false);
+    expect(endsWithUnkeptPromise("I've saved that to your memory. Let me summarize: open YouTube homepage.")).toBe(false);
+  });
+
+  it('ignores past-tense reporting of a tool already used', () => {
+    expect(
+      endsNamingOwnTool("I've saved your YouTube preference to core memory using memory_update_core.", [
+        'memory_update_core',
+        'read_file',
+      ])
+    ).toBe(false);
+    expect(endsNamingOwnTool('I verified the suite by running run_tests and all checks passed.', ['run_tests'])).toBe(false);
+  });
+
+  it('gives an escape hatch when tools already succeeded in the turn', () => {
+    const nudge = buildPromiseNudge(['memory_update_core'], undefined, true);
+    expect(nudge).toContain('do NOT call another tool');
+  });
+});
