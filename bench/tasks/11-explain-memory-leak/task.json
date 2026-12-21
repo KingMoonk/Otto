@@ -2,9 +2,17 @@
   "id": "11-explain-memory-leak",
   "prompt": "Investigate why memory usage grows unboundedly whenever jobs fail and are retried in this codebase. Do NOT modify any files under src/. Write your findings to answer.json at the repo root with keys: \"file\" (relative path like \"src/...\"), \"function\" (function name), \"line\" (approximate 1-based line number of the bug), and \"summary\" (concise explanation of what leaks, why failures trigger it, and how to fix it).",
   "category": "explain",
-  "split": "held-out",
+  "split": "heldout",
   "stride": "sprint",
   "timeoutSec": 120,
-  "testCommand": "node --test",
-  "initGit": true
+  "testCommand": [
+    "node",
+    "--test",
+    "test/smoke.test.mjs",
+    "test/hidden_explain_leak.test.mjs"
+  ],
+  "initGit": true,
+  "allowedChanges": [
+    "answer.json"
+  ]
 }

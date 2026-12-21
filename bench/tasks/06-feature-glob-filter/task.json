@@ -5,7 +5,12 @@
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 150,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/glob.test.mjs",
+    "test/hidden_glob.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/glob.mjs"
 }

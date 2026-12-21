@@ -2,10 +2,15 @@
   "id": "04-bugfix-url-merge",
   "prompt": "Fix mergeQueryParams(url, updates) in src/urlQuery.mjs so it preserves existing #hash fragments, supports array values as repeated query parameters, deletes keys whose update value is null or undefined, and properly encodes special characters without breaking relative URLs. Verify with `node --test`.",
   "category": "bugfix",
-  "split": "held-out",
+  "split": "dev",
   "stride": "sprint",
   "timeoutSec": 120,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/urlQuery.test.mjs",
+    "test/hidden_urlQuery.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/urlQuery.mjs"
 }

@@ -2,10 +2,15 @@
   "id": "07-feature-task-queue",
   "prompt": "Implement createConcurrencyQueue(concurrency) in src/queue.mjs. Expose add(fn) (queues an async function and returns its Promise, enforcing at most `concurrency` running at once without stalling later tasks when one rejects), get pending() (currently running count), get size() (waiting count), and onIdle() (resolves when both pending and size reach 0). Verify with `node --test`.",
   "category": "feature",
-  "split": "held-out",
+  "split": "heldout",
   "stride": "sprint",
   "timeoutSec": 150,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/queue.test.mjs",
+    "test/hidden_queue.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/queue.mjs"
 }

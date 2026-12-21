@@ -5,6 +5,14 @@
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 120,
-  "testCommand": "node --test",
-  "initGit": true
+  "testCommand": [
+    "node",
+    "--test",
+    "test/smoke.test.mjs",
+    "test/hidden_explain_auth.test.mjs"
+  ],
+  "initGit": true,
+  "allowedChanges": [
+    "answer.json"
+  ]
 }

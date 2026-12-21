@@ -5,7 +5,12 @@
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 120,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/lru.test.mjs",
+    "test/hidden_lru.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/lru.mjs"
 }

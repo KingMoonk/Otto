@@ -5,7 +5,12 @@
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 180,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/options.test.mjs",
+    "test/hidden_config.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/config.mjs"
 }

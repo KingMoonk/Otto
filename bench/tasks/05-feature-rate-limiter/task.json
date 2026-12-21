@@ -5,7 +5,12 @@
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 150,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/limiter.test.mjs",
+    "test/hidden_limiter.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/limiter.mjs"
 }

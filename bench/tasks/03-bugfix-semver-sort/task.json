@@ -5,7 +5,12 @@
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 120,
-  "testCommand": "node --test",
+  "testCommand": [
+    "node",
+    "--test",
+    "test/semver.test.mjs",
+    "test/hidden_semver.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/semver.mjs"
 }
