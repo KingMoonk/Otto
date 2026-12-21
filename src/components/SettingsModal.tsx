@@ -437,6 +437,7 @@ export const SettingsModal: React.FC = () => {
     updateConfig,
     tools,
     ollamaStatus,
+    refreshOllama,
     wakeWordState,
     focusPanel,
     setViewMode,
@@ -499,8 +500,10 @@ export const SettingsModal: React.FC = () => {
     if (!settingsOpen) {
       setResetConfirmOpen(false);
       setResetStatus('');
+    } else {
+      void refreshOllama();
     }
-  }, [settingsOpen]);
+  }, [settingsOpen, refreshOllama]);
 
   useDialogA11y(settingsOpen && Boolean(config), dialogRef, () => {
     if (!resettingApp) closeSettings();
@@ -562,7 +565,7 @@ export const SettingsModal: React.FC = () => {
     setResettingApp(true);
     setResetStatus(
       resetClearOllama
-        ? 'Deleting Ollama models & resetting Otto data...'
+        ? 'Unloading & deleting Ollama models, resetting Otto data...'
         : 'Resetting Otto config, layout & sessions...'
     );
     try {
@@ -581,11 +584,21 @@ export const SettingsModal: React.FC = () => {
       } catch {
         // ignore
       }
+      await refreshOllama();
       const failed = res.failedModels?.length
         ? ` ${res.failedModels.length} model(s) could not be deleted: ${res.failedModels.join(', ')}.`
         : '';
+      const warn = res.error ? ` ${res.error}` : '';
+      if (failed || warn) {
+        setResettingApp(false);
+        setResetConfirmOpen(false);
+        setResetStatus(
+          `Otto data reset (${res.clearedEntries.length} items, ${res.deletedModels.length} Ollama model(s) removed).${failed}${warn}`
+        );
+        return;
+      }
       setResetStatus(
-        `Reset complete (${res.clearedEntries.length} data items, ${res.deletedModels.length} Ollama models removed).${failed} Reloading...`
+        `Reset complete (${res.clearedEntries.length} data items, ${res.deletedModels.length} Ollama model(s) removed). Reloading...`
       );
     } catch (err) {
       setResettingApp(false);

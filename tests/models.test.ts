@@ -1,10 +1,14 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CURATED_MODELS } from '../shared/models';
 import { profileForModel, resolveSampling } from '../shared/modelProfiles';
 import { finalReplyOf, TraceRecorder, userPromptOf } from '../electron/traceRecorder';
+import { OllamaClient, resolveOllamaCli } from '../electron/ollama';
+import { resolveTailscaleExe } from '../electron/collabEngine';
+import { AppStore } from '../electron/store';
 
 const TAG_RE = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9][a-z0-9._-]*)?$/i;
 
@@ -74,5 +78,107 @@ describe('training traces', () => {
     expect(finalReplyOf(obj)).toBe('Fixed the missing import in main.ts.');
     expect(userPromptOf(obj)).toBe('fix the build please');
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('cross-platform CLI lookup & fast factory reset', () => {
+  it('finds macOS App Store / Homebrew Tailscale and Ollama binaries when not on GUI PATH', () => {
+    expect(
+      resolveTailscaleExe('darwin', (p) => p === '/Applications/Tailscale.app/Contents/MacOS/Tailscale')
+    ).toBe('/Applications/Tailscale.app/Contents/MacOS/Tailscale');
+    expect(resolveTailscaleExe('darwin', (p) => p === '/opt/homebrew/bin/tailscale')).toBe(
+      '/opt/homebrew/bin/tailscale'
+    );
+    expect(resolveTailscaleExe('darwin', () => false)).toBe('tailscale');
+    expect(
+      resolveOllamaCli('darwin', (p) => p === '/Applications/Ollama.app/Contents/Resources/ollama')
+    ).toBe('/Applications/Ollama.app/Contents/Resources/ollama');
+    expect(resolveOllamaCli('darwin', (p) => p === '/opt/homebrew/bin/ollama')).toBe('/opt/homebrew/bin/ollama');
+  });
+
+  it('unloads VRAM models before concurrent deletion and verifies removal', async () => {
+    const installed = new Set(['qwen3.5:9b', 'lfm2.5:8b', 'gemma4:12b']);
+    const running = new Set(['qwen3.5:9b']);
+    const events: string[] = [];
+
+    const srv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (req.url === '/api/version') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ version: '0.40.0' }));
+          return;
+        }
+        if (req.url === '/api/tags') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ models: [...installed].map((name) => ({ name, size: 1000 })) }));
+          return;
+        }
+        if (req.url === '/api/ps') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ models: [...running].map((name) => ({ name, size: 1000 })) }));
+          return;
+        }
+        if (req.url === '/api/generate' && req.method === 'POST') {
+          const parsed = JSON.parse(body || '{}') as { model?: string; keep_alive?: number };
+          if (parsed.keep_alive === 0 && parsed.model) {
+            running.delete(parsed.model);
+            events.push(`unload:${parsed.model}`);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ done: true }));
+          return;
+        }
+        if (req.url === '/api/delete' && req.method === 'DELETE') {
+          const parsed = JSON.parse(body || '{}') as { model?: string };
+          const tag = parsed.model || '';
+          // Simulate Windows refusing to delete a still-loaded model
+          if (running.has(tag)) {
+            res.writeHead(500);
+            res.end('file in use');
+            return;
+          }
+          events.push(`delete:${tag}`);
+          installed.delete(tag);
+          res.writeHead(200);
+          res.end('{}');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    const addr = srv.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const client = new OllamaClient();
+      const out = await client.deleteAllModels(`http://127.0.0.1:${port}`);
+      expect(out.offline).toBe(false);
+      expect(out.failedModels).toEqual([]);
+      expect(out.deletedModels.sort()).toEqual(['gemma4:12b', 'lfm2.5:8b', 'qwen3.5:9b']);
+      expect(events[0]).toBe('unload:qwen3.5:9b');
+      expect(installed.size).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+
+  it('factoryResetAllDataAsync wipes data concurrently and writes clean defaults', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-reset-async-'));
+    try {
+      const st = new AppStore(dir);
+      fs.mkdirSync(path.join(dir, 'checkpoints', 'cp1'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'checkpoints', 'cp1', 'a.txt'), 'old');
+      fs.writeFileSync(path.join(dir, 'notes.json'), '[]');
+      const res = await st.factoryResetAllDataAsync();
+      expect(res.clearedEntries).toEqual(expect.arrayContaining(['checkpoints', 'notes.json']));
+      expect(fs.existsSync(path.join(dir, 'checkpoints'))).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'config.json'))).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

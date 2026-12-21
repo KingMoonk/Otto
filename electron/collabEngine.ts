@@ -242,10 +242,26 @@ function getLocalLanIp(): string {
   return '127.0.0.1';
 }
 
-function resolveTailscaleExe(): string {
-  const winDefault = 'C:\\Program Files\\Tailscale\\tailscale.exe';
-  if (process.platform === 'win32' && fs.existsSync(winDefault)) {
-    return winDefault;
+export function resolveTailscaleExe(
+  platform: NodeJS.Platform = process.platform,
+  existsFn: (p: string) => boolean = fs.existsSync
+): string {
+  const candidates =
+    platform === 'win32'
+      ? [
+          'C:\\Program Files\\Tailscale\\tailscale.exe',
+          'C:\\Program Files (x86)\\Tailscale\\tailscale.exe',
+        ]
+      : platform === 'darwin'
+        ? [
+            // macOS App Store & standalone .dmg install — rarely on a GUI Electron app's PATH
+            '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+            '/opt/homebrew/bin/tailscale',
+            '/usr/local/bin/tailscale',
+          ]
+        : ['/usr/bin/tailscale', '/usr/local/bin/tailscale'];
+  for (const candidate of candidates) {
+    if (existsFn(candidate)) return candidate;
   }
   return 'tailscale';
 }

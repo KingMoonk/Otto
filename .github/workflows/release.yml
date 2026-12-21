@@ -23,7 +23,7 @@ jobs:
           - os: windows-latest
             cmd: npx electron-builder --win --config electron-builder.json --publish always
           - os: macos-latest
-            cmd: npx electron-builder --mac --config electron-builder.json --publish always
+            cmd: npx electron-builder --mac --arm64 --x64 --config electron-builder.json --publish always
 
     runs-on: ${{ matrix.os }}
     steps:

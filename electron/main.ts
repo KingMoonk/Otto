@@ -944,70 +944,75 @@ function registerIpcHandlers(): void {
         const prevCfg = store.getConfig();
         const baseUrl = prevCfg.ollamaBaseUrl || 'http://127.0.0.1:11434';
 
-        // 1. Stop active work, rabbits, scripts & collab sessions cleanly
+        // 1. Immediately abort active runs & clear in-memory Ottobots without redundant disk writes
         try {
           agentRunner.abort();
         } catch {
           // ignore
         }
         try {
-          for (const r of rabbitManager.list()) {
-            rabbitManager.delete(r.id);
-          }
+          rabbitManager.resetInMemory();
         } catch {
           // ignore
         }
-        try {
-          await collabEngine.dispose();
-        } catch {
-          // ignore
-        }
-
-        // 2. Optionally delete all installed local Ollama models
-        const deletedModels: string[] = [];
-        const failedModels: string[] = [];
-        if (opts?.clearOllamaModels) {
-          const st = await ollama.getStatus(baseUrl);
-          if (st.online && st.installedModels.length > 0) {
-            for (const m of st.installedModels) {
-              const delRes = await ollama.deleteModel(baseUrl, m.name);
-              if (delRes.ok) deletedModels.push(m.name);
-              else failedModels.push(m.name);
-            }
-          }
-        }
-
-        // 3. Wipe ~/.simpleagent data & write fresh factory defaults
-        const { clearedEntries, config: freshConfig } = store.factoryResetAllData();
-        startWorkspaceWatcher(freshConfig.workspacePath);
-        registerVoiceHotkey(freshConfig.voice.hotkey);
-
-        // 4. Clear Chromium localStorage / IndexedDB / CacheStorage so UI preferences reset cleanly
-        try {
-          await session.defaultSession.clearStorageData({
-            storages: ['localstorage', 'indexdb', 'cachestorage'],
-          });
-        } catch {
-          // ignore
-        }
-
-        // 5. Close any detached floating windows and reload the main window if requested
         for (const w of detachedWindows.values()) {
           if (!w.isDestroyed()) w.close();
         }
         detachedWindows.clear();
+
+        // 2. Run independent reset work in parallel (collab teardown, async disk wipe,
+        //    Chromium storage clear, and concurrent Ollama unload + delete + verify).
+        const [, resetDisk, , modelReset] = await Promise.all([
+          collabEngine.dispose().catch(() => {}),
+          store.factoryResetAllDataAsync(),
+          session.defaultSession
+            .clearStorageData({ storages: ['localstorage', 'indexdb', 'cachestorage'] })
+            .catch(() => {}),
+          opts?.clearOllamaModels
+            ? ollama.deleteAllModels(baseUrl)
+            : Promise.resolve({ deletedModels: [] as string[], failedModels: [] as string[], offline: false }),
+        ]);
+
+        const { clearedEntries, config: freshConfig } = resetDisk;
+        const { deletedModels, failedModels, offline: ollamaOffline } = modelReset;
+
+        registerVoiceHotkey(freshConfig.voice.hotkey);
         broadcast('sync:config', freshConfig);
         broadcast('sync:rabbits', []);
 
-        if (opts?.relaunchWindow !== false && mainWindow && !mainWindow.isDestroyed()) {
+        // Defer workspace file-watcher rebuild until after the IPC response & reload start
+        setImmediate(() => {
+          try {
+            startWorkspaceWatcher(freshConfig.workspacePath);
+          } catch {
+            // ignore
+          }
+        });
+
+        const hasModelWarning = Boolean(opts?.clearOllamaModels && (failedModels.length > 0 || ollamaOffline));
+        if (
+          opts?.relaunchWindow !== false &&
+          !hasModelWarning &&
+          mainWindow &&
+          !mainWindow.isDestroyed()
+        ) {
           setTimeout(() => {
             if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.reloadIgnoringCache();
+              mainWindow.webContents.reload();
             }
-          }, 180);
+          }, 120);
         }
 
-        return { ok: true, clearedEntries, deletedModels, failedModels };
+        return {
+          ok: true,
+          clearedEntries,
+          deletedModels,
+          failedModels,
+          error:
+            opts?.clearOllamaModels && ollamaOffline
+              ? 'Ollama could not be reached to delete installed models. Start Ollama and try again.'
+              : undefined,
+        };
       } catch (err) {
         return {
           ok: false,

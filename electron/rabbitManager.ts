@@ -471,6 +471,23 @@ export class RabbitManager {
     this.save();
   }
 
+  /** Aborts all running Ottobots and clears in-memory state without writing to disk (used by Factory Reset). */
+  resetInMemory(): void {
+    for (const ctrl of this.abortControllers.values()) {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    }
+    this.abortControllers.clear();
+    this.rabbits = [];
+    this.leadReports = [];
+    this.pendingWake.clear();
+    this.pendingLeadMedia = [];
+    this.fileOwners.clear();
+  }
+
   /** Forward an Ottobot's latest summary/message explicitly into Jack's Lead Inbox */
   forwardSummaryToLead(rabbitId: string, customSummary?: string, images?: ChatImageAttachment[]): RabbitLeadReport | null {
     const r = this.get(rabbitId);

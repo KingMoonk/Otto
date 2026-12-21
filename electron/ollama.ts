@@ -288,6 +288,29 @@ export class ThinkTagSplitter {
   }
 }
 
+export function resolveOllamaCli(
+  platform: NodeJS.Platform = process.platform,
+  existsFn: (p: string) => boolean = fs.existsSync
+): string {
+  const candidates =
+    platform === 'win32'
+      ? [
+          path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe'),
+          'C:\\Program Files\\Ollama\\ollama.exe',
+        ]
+      : platform === 'darwin'
+        ? [
+            '/Applications/Ollama.app/Contents/Resources/ollama',
+            '/opt/homebrew/bin/ollama',
+            '/usr/local/bin/ollama',
+          ]
+        : ['/usr/local/bin/ollama', '/usr/bin/ollama'];
+  for (const c of candidates) {
+    if (c && existsFn(c)) return c;
+  }
+  return 'ollama';
+}
+
 export class OllamaClient {
   private pullRequests = new Map<string, http.ClientRequest>();
   private logger?: DiagnosticLogger;
@@ -403,7 +426,7 @@ export class OllamaClient {
       // of three terminals flashing and stealing focus. Not detached, with windowsHide, it gets a
       // console with no window that its helpers share. It then stops when Otto exits.
       const isWin = process.platform === 'win32';
-      const child = spawn('ollama', ['serve'], { detached: !isWin, stdio: 'ignore', windowsHide: true, env });
+      const child = spawn(resolveOllamaCli(), ['serve'], { detached: !isWin, stdio: 'ignore', windowsHide: true, env });
       child.on('error', (err) => {
         spawnError = err instanceof Error ? err.message : String(err);
         this.logger?.error('ollama', 'Failed to spawn ollama serve', spawnError);
@@ -610,27 +633,129 @@ export class OllamaClient {
     }
   }
 
+  private deleteModelViaCli(model: string): Promise<{ ok: boolean; error?: string }> {
+    return new Promise((resolve) => {
+      execFile(
+        resolveOllamaCli(),
+        ['rm', model],
+        { timeout: 15_000, windowsHide: true, env: this.resolveModelsDirEnv() },
+        (err, _stdout, stderr) => {
+          if (!err) {
+            resolve({ ok: true });
+            return;
+          }
+          resolve({ ok: false, error: (stderr || err.message || 'ollama rm failed').trim() });
+        }
+      );
+    });
+  }
+
   async deleteModel(baseUrl: string, model: string): Promise<{ ok: boolean; error?: string }> {
     const cleanUrl = (baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     this.logger?.info('ollama', `Deleting model "${model}"`);
-    try {
-      const res = await fetch(`${cleanUrl}/api/delete`, {
-        method: 'DELETE',
-        signal: AbortSignal.timeout(30_000),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model }),
-      });
-      if (!res.ok) {
-        const errTxt = await res.text();
-        this.logger?.error('ollama', `Failed to delete "${model}"`, errTxt);
-        return { ok: false, error: errTxt };
+
+    const tryHttpDelete = async (tag: string): Promise<{ ok: boolean; status?: number; error?: string }> => {
+      try {
+        const res = await fetch(`${cleanUrl}/api/delete`, {
+          method: 'DELETE',
+          signal: AbortSignal.timeout(15_000),
+          headers: { 'Content-Type': 'application/json' },
+          // Send both `model` and legacy `name` for broad Ollama server compatibility
+          body: JSON.stringify({ model: tag, name: tag }),
+        });
+        if (res.ok) return { ok: true, status: res.status };
+        const errTxt = await res.text().catch(() => `HTTP ${res.status}`);
+        return { ok: false, status: res.status, error: errTxt };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Delete failed' };
       }
-      return { ok: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Delete failed';
-      this.logger?.error('ollama', `Exception deleting "${model}"`, msg);
-      return { ok: false, error: msg };
+    };
+
+    const first = await tryHttpDelete(model);
+    if (first.ok) return { ok: true };
+
+    // Retry alternate tag form if server rejected `:latest` vs bare name
+    const altTag = model.endsWith(':latest')
+      ? model.slice(0, -':latest'.length)
+      : !model.includes(':')
+        ? `${model}:latest`
+        : '';
+    if (altTag) {
+      const retry = await tryHttpDelete(altTag);
+      if (retry.ok) return { ok: true };
     }
+
+    // Fallback to `ollama rm <model>` CLI (handles Windows blob locks / odd tag formats)
+    const cliRes = await this.deleteModelViaCli(model);
+    if (cliRes.ok) return { ok: true };
+
+    const finalErr = first.error || cliRes.error || 'Delete failed';
+    this.logger?.error('ollama', `Failed to delete "${model}"`, finalErr);
+    return { ok: false, error: finalErr };
+  }
+
+  /**
+   * Unloads all VRAM-resident models first (so Windows releases GGUF mmap handles), deletes
+   * installed models concurrently, then verifies via `/api/tags` and retries any stragglers once.
+   */
+  async deleteAllModels(baseUrl: string): Promise<{
+    deletedModels: string[];
+    failedModels: string[];
+    offline: boolean;
+  }> {
+    let st = await this.getStatus(baseUrl);
+    if (!st.online) {
+      await this.startOllamaServer(baseUrl);
+      st = await this.getStatus(baseUrl);
+    }
+    if (!st.online) {
+      return { deletedModels: [], failedModels: [], offline: true };
+    }
+    if (st.installedModels.length === 0) {
+      return { deletedModels: [], failedModels: [], offline: false };
+    }
+
+    // 1. Unload any active VRAM models in parallel so Windows doesn't block blob deletion
+    if (st.runningModels.length > 0) {
+      await Promise.allSettled(
+        st.runningModels.map((r) => this.unloadModel(baseUrl, r.name))
+      );
+      if (process.platform === 'win32') {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    // 2. Delete concurrently in bounded waves (much faster than sequential 1-by-1 deletes)
+    const runPool = async (names: string[], concurrency = 4): Promise<void> => {
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < names.length) {
+          const idx = cursor++;
+          await this.deleteModel(baseUrl, names[idx]);
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, names.length) }, () => worker())
+      );
+    };
+
+    const initialNames = st.installedModels.map((m) => m.name);
+    await runPool(initialNames, 4);
+
+    // 3. Verify against live `/api/tags` and retry any remaining stragglers once
+    let after = await this.getStatus(baseUrl);
+    if (after.online && after.installedModels.length > 0) {
+      const remaining = after.installedModels.map((m) => m.name);
+      await runPool(remaining, 2);
+      after = await this.getStatus(baseUrl);
+    }
+
+    const stillInstalled = new Set(
+      (after.online ? after.installedModels : []).map((m) => normalizeModelTag(m.name))
+    );
+    const deletedModels = initialNames.filter((n) => !stillInstalled.has(normalizeModelTag(n)));
+    const failedModels = initialNames.filter((n) => stillInstalled.has(normalizeModelTag(n)));
+    return { deletedModels, failedModels, offline: false };
   }
 
   async unloadModel(baseUrl: string, model: string): Promise<{ ok: boolean; error?: string }> {

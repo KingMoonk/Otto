@@ -510,4 +510,42 @@ export class AppStore {
       layout: freshLayout,
     };
   }
+
+  /**
+   * Non-blocking parallel factory reset of `~/.simpleagent` so large checkpoint/trace folders
+   * never freeze Electron's main thread during reset.
+   */
+  async factoryResetAllDataAsync(): Promise<{
+    clearedEntries: string[];
+    config: AgentConfig;
+    layout: LayoutNode;
+  }> {
+    const clearedEntries: string[] = [];
+    if (fs.existsSync(this.dataDir)) {
+      const entries = await fs.promises.readdir(this.dataDir).catch(() => [] as string[]);
+      await Promise.allSettled(
+        entries.map(async (name) => {
+          const full = path.join(this.dataDir, name);
+          try {
+            await fs.promises.rm(full, { recursive: true, force: true });
+            clearedEntries.push(name);
+          } catch {
+            // ignore locked log handles
+          }
+        })
+      );
+    }
+    await fs.promises.mkdir(this.dataDir, { recursive: true });
+    this.configCache = null;
+    const freshConfig = createDefaultConfig(this.getSafeDefaultWorkspace());
+    const freshLayout = getLayoutPreset('companion');
+    this.writeJson(this.configPath, freshConfig);
+    this.writeJson(this.layoutPath, freshLayout);
+    this.writeJson(this.sessionsPath, []);
+    return {
+      clearedEntries,
+      config: freshConfig,
+      layout: freshLayout,
+    };
+  }
 }
