@@ -5,6 +5,7 @@
 //! - `capture <pid>` (Windows only)
 //! - `input <pid> <actions_b64> [mode]` (Windows only)
 //! - `os <key|list-windows|window|minimize-all> ...` (Windows only)
+//! - `orphans <parent_pid> [since_filetime_utc]` (Windows only)
 
 mod index;
 mod png;
@@ -60,6 +61,13 @@ fn main() {
         "os" => {
             if let Err(e) = win32::cmd_os(&args[1..]) {
                 eprintln!("os error: {e}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(windows)]
+        "orphans" => {
+            if let Err(e) = win32::cmd_orphans(&args[1..]) {
+                eprintln!("orphans error: {e}");
                 std::process::exit(1);
             }
         }

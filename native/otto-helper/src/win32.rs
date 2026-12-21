@@ -47,6 +47,13 @@ struct POINT {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct FILETIME {
+    dw_low_date_time: DWORD,
+    dw_high_date_time: DWORD,
+}
+
+#[repr(C)]
 struct PROCESSENTRY32W {
     dw_size: DWORD,
     cnt_usage: DWORD,
@@ -137,6 +144,13 @@ extern "system" {
     fn CloseHandle(h_object: HANDLE) -> BOOL;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: *mut u16, lpdw_size: *mut DWORD) -> BOOL;
+    fn GetProcessTimes(
+        h_process: HANDLE,
+        lp_creation_time: *mut FILETIME,
+        lp_exit_time: *mut FILETIME,
+        lp_kernel_time: *mut FILETIME,
+        lp_user_time: *mut FILETIME,
+    ) -> BOOL;
 }
 
 #[link(name = "user32")]
@@ -1115,4 +1129,72 @@ pub fn cmd_os(args: &[String]) -> Result<(), String> {
         }
         other => Err(format!("unknown os subcommand: {other}")),
     }
+}
+
+/// Native Win32 orphan child lookup: `orphans <parent_pid> [since_filetime_utc]`.
+/// Replaces slow PowerShell `Get-CimInstance Win32_Process` (~500-1500ms) with a <2ms Toolhelp32 scan.
+pub fn cmd_orphans(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("usage: orphans <parent_pid> [since_filetime_utc]".into());
+    }
+    let parent_pid: DWORD = args[0]
+        .parse()
+        .map_err(|_| format!("invalid parent pid: {}", args[0]))?;
+    let since_ft: u64 = args
+        .get(1)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return Ok(());
+        }
+        let mut entry: PROCESSENTRY32W = zeroed();
+        entry.dw_size = size_of::<PROCESSENTRY32W>() as DWORD;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                if entry.th32_parent_process_id == parent_pid && entry.th32_process_id != 0 {
+                    let nul = entry
+                        .sz_exe_file
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.sz_exe_file.len());
+                    let exe_name = String::from_utf16_lossy(&entry.sz_exe_file[..nul]);
+                    if !exe_name.eq_ignore_ascii_case("conhost.exe") {
+                        let mut ok = true;
+                        if since_ft > 0 {
+                            let h = OpenProcess(
+                                PROCESS_QUERY_LIMITED_INFORMATION,
+                                0,
+                                entry.th32_process_id,
+                            );
+                            if !h.is_null() {
+                                let mut created = FILETIME::default();
+                                let mut exit_t = FILETIME::default();
+                                let mut kern = FILETIME::default();
+                                let mut user = FILETIME::default();
+                                if GetProcessTimes(h, &mut created, &mut exit_t, &mut kern, &mut user) != 0 {
+                                    let ft = ((created.dw_high_date_time as u64) << 32)
+                                        | (created.dw_low_date_time as u64);
+                                    if ft < since_ft {
+                                        ok = false;
+                                    }
+                                }
+                                CloseHandle(h);
+                            }
+                        }
+                        if ok {
+                            println!("{}", entry.th32_process_id);
+                        }
+                    }
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    Ok(())
 }

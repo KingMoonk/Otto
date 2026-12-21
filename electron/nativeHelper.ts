@@ -147,6 +147,27 @@ export async function runNativeOs(args: string[]): Promise<string | null> {
   return execHelper(helper, ['os', ...args], { timeoutMs: 10_000 });
 }
 
+/**
+ * Native Win32 Toolhelp32 child-PID lookup (`orphans <parentPid> [sinceFileTimeUtc]`).
+ * Returns `null` if the native helper is unavailable so callers can fall back to PowerShell CIM.
+ */
+export async function runNativeOrphans(
+  parentPid: number,
+  sinceFileTimeUtc?: string
+): Promise<number[] | null> {
+  if (os.platform() !== 'win32') return null;
+  const helper = findNativeHelper();
+  if (!helper) return null;
+  const args = ['orphans', String(Math.floor(parentPid))];
+  if (sinceFileTimeUtc) args.push(sinceFileTimeUtc);
+  const out = await execHelper(helper, args, { timeoutMs: 5_000 });
+  if (out === null) return null;
+  return out
+    .split(/\s+/)
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0);
+}
+
 export interface NativeIndexedFile {
   relativePath: string;
   lineCount: number;

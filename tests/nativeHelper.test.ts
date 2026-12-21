@@ -7,6 +7,7 @@ import {
   runFastSearch,
   runNativeCapture,
   runNativeIndexSync,
+  runNativeOrphans,
   runNativeOs,
   runNativeWindows,
 } from '../electron/nativeHelper';
@@ -69,5 +70,9 @@ describe('Rust native helper (otto-helper)', () => {
 
     const listOut = await runNativeOs(['list-windows']);
     expect(listOut).not.toBeNull();
+
+    // Native Win32 Toolhelp32 orphan lookup runs cleanly without spawning PowerShell
+    const none = await runNativeOrphans(999_999_999);
+    expect(none).toEqual([]);
   }, 15_000);
 });

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { GraphEdge, GraphNode, KnowledgeGraph } from '../shared/types';
 import { AppStore } from './store';
 import { scrubSecretsForTraining } from './traceRecorder';
+import { runNativeIndexSync } from './nativeHelper';
 
 const IGNORE_DIRS = new Set([
   'node_modules',
@@ -122,7 +123,21 @@ export class GraphifyEngine {
     };
 
     if (workspacePath && fs.existsSync(workspacePath)) {
-      walk(workspacePath, 0);
+      // Multi-threaded Rust file discovery when bundled `otto-helper` is available; JS walker fallback otherwise.
+      const nativeIndexed = runNativeIndexSync(workspacePath, { maxFiles: 220, maxBytes: 180_000 });
+      if (nativeIndexed) {
+        for (const nf of nativeIndexed) {
+          if (filePaths.length >= 220) break;
+          const base = path.basename(nf.relativePath);
+          if (base.startsWith('.') && base !== '.env.example') continue;
+          const ext = path.extname(base).toLowerCase();
+          if (CODE_EXTS.has(ext)) {
+            filePaths.push(path.join(workspacePath, nf.relativePath));
+          }
+        }
+      } else {
+        walk(workspacePath, 0);
+      }
     }
 
     const now = Date.now();

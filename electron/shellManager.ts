@@ -2,6 +2,7 @@ import { execFile, execFileSync, spawn, type ChildProcess, type ChildProcessWith
 import os from 'node:os';
 import path from 'node:path';
 import type { ShellOutputEvent } from '../shared/types';
+import { runNativeOrphans } from './nativeHelper';
 
 interface ShellSession {
   id: string;
@@ -99,9 +100,28 @@ export function killOrphanedChildren(parentPid: number, startedAtMs?: number): n
   }
 }
 
+function killPidsAsync(pids: number[]): Promise<number> {
+  if (pids.length === 0) return Promise.resolve(0);
+  return new Promise((resolve) => {
+    let remaining = pids.length;
+    for (const child of pids) {
+      execFile('taskkill', ['/PID', String(child), '/T', '/F'], { windowsHide: true, timeout: 10000 }, () => {
+        remaining -= 1;
+        if (remaining === 0) resolve(pids.length);
+      });
+    }
+  });
+}
+
 /** Non-blocking variant of `killOrphanedChildren` so main-process IPC/UI never stalls on WMI/CIM. */
-export function killOrphanedChildrenAsync(parentPid: number, startedAtMs?: number): Promise<number> {
-  if (os.platform() !== 'win32') return Promise.resolve(0);
+export async function killOrphanedChildrenAsync(parentPid: number, startedAtMs?: number): Promise<number> {
+  if (os.platform() !== 'win32') return 0;
+  const sinceFt = startedAtMs ? msToFileTime(startedAtMs - 1000) : undefined;
+  // Fast native Rust Win32 Toolhelp32 scan (<2ms) before falling back to PowerShell CIM (~500-1500ms).
+  const nativePids = await runNativeOrphans(parentPid, sinceFt);
+  if (nativePids !== null) {
+    return killPidsAsync(nativePids);
+  }
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
@@ -110,7 +130,7 @@ export function killOrphanedChildrenAsync(parentPid: number, startedAtMs?: numbe
         '-NonInteractive',
         '-Command',
         `Get-CimInstance Win32_Process -Filter "ParentProcessId=${Math.floor(parentPid)}" | Where-Object { $_.Name -ne 'conhost.exe'${
-          startedAtMs ? ` -and $_.CreationDate -ge [DateTime]::FromFileTimeUtc(${msToFileTime(startedAtMs - 1000)}).ToLocalTime()` : ''
+          sinceFt ? ` -and $_.CreationDate -ge [DateTime]::FromFileTimeUtc(${sinceFt}).ToLocalTime()` : ''
         } } | ForEach-Object { $_.ProcessId }`,
       ],
       { windowsHide: true, timeout: 10000, encoding: 'utf8' },
@@ -120,17 +140,7 @@ export function killOrphanedChildrenAsync(parentPid: number, startedAtMs?: numbe
           return;
         }
         const pids = out.split(/\s+/).map(Number).filter((n) => n > 0);
-        if (pids.length === 0) {
-          resolve(0);
-          return;
-        }
-        let remaining = pids.length;
-        for (const child of pids) {
-          execFile('taskkill', ['/PID', String(child), '/T', '/F'], { windowsHide: true, timeout: 10000 }, () => {
-            remaining -= 1;
-            if (remaining === 0) resolve(pids.length);
-          });
-        }
+        void killPidsAsync(pids).then(resolve);
       }
     );
   });
