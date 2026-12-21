@@ -1,0 +1,16 @@
+{
+  "id": "17-bugfix-template-escape",
+  "prompt": "Fix renderTemplate(template, data) in src/template.mjs so `{{key}}` HTML-escapes &, <, >, \", and ' (using &amp;, &lt;, &gt;, &quot;, &#39;), `{{{key}}}` inserts raw unescaped text, dot paths like `{{user.name}}` resolve nested properties, and missing keys render as empty string \"\". Verify with `node --test`.",
+  "category": "bugfix-easy",
+  "split": "heldout",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/template.test.mjs",
+    "test/hidden_template.test.mjs"
+  ],
+  "initGit": true,
+  "activeFile": "src/template.mjs"
+}

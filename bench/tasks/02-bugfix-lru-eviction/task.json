@@ -1,7 +1,7 @@
 {
   "id": "02-bugfix-lru-eviction",
   "prompt": "Fix the bugs in src/lru.mjs: get() does not refresh recency, and updating an existing key when the cache is full evicts another key instead of just replacing the value. Updating a key counts as using it. Verify with `node --test`.",
-  "category": "bugfix",
+  "category": "bugfix-easy",
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 600,

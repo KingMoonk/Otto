@@ -1,0 +1,15 @@
+{
+  "id": "24-refactor-permissions-rbac",
+  "prompt": "In this SaaS API codebase, four route handlers duplicate ad-hoc role checks with inconsistent behavior. Find the four route handlers and the stubbed security policy module, and refactor all four handlers to use the shared `canAccess(user, action, resource)` evaluator with these exact rules: (1) explicit `user.deny` entries always win over everything (including admin role and wildcards), (2) wildcards like `\"docs:*\"` or `\"*\"` match `\"docs:read\"`/`\"docs:delete\"` in both `allow` and `deny`, (3) role defaults are `admin` -> `[\"*\"]`, `editor` -> `[\"docs:read\", \"docs:write\", \"comments:write\"]`, `viewer` -> `[\"docs:read\"]`, (4) resource owners (`resource?.ownerId && resource.ownerId === user.id`) are allowed `\"docs:write\"` and `\"docs:delete\"` on their own resource unless explicitly denied. Keep all four handlers' existing exports working and returning `{ status: 200 | 403, ... }`. Verify with `node --test`.",
+  "category": "refactor-hard",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/routes.test.mjs",
+    "test/hidden_rbac.test.mjs"
+  ],
+  "initGit": true
+}

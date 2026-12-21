@@ -1,0 +1,15 @@
+{
+  "id": "22-feature-dependency-graph",
+  "prompt": "In this build planner repository, find the stubbed dependency graph planner module and implement resolveBuildOrder(graph) and affectedTargets(graph, changedTargets). `graph` maps each target name to an array of target names it depends on (dependencies must build BEFORE the dependent). resolveBuildOrder(graph) returns a deterministic topological order (breaking ties lexicographically among ready targets) and throws an Error with name \"CycleError\" and message mentioning the cycle path if a dependency cycle exists, or throws Error if a dependency references an unknown target. affectedTargets(graph, changedTargets) returns the sorted unique list of changedTargets plus every target that transitively depends on them. Verify with `node --test`.",
+  "category": "feature-hard",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/planner.test.mjs",
+    "test/hidden_planner.test.mjs"
+  ],
+  "initGit": true
+}

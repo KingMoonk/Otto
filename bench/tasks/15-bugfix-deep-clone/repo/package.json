@@ -1,0 +1,7 @@
+{
+  "name": "clone-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

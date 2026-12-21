@@ -1,0 +1,15 @@
+{
+  "id": "29-refactor-plugin-pipeline",
+  "prompt": "In this telemetry pipeline repository, three stage runners (`runIngest`, `runEnrich`, `runExport`) invoke plugins directly with inconsistent ordering and error handling. Find the three stage runners and the stubbed pipeline engine module, and refactor all three stages to delegate to the shared `runPluginPipeline(plugins, event, options)` engine. Requirements: (1) plugins have `{ name, priority = 0, run(event) }` and execute in ascending `priority` order (stable tie-breaking by original array order), (2) if a plugin returns `null`, the pipeline short-circuits and returns `{ event: null, droppedBy: plugin.name, errors, ran }`, (3) if a plugin throws and `options?.continueOnError` is true, record `{ plugin: plugin.name, message }` in `errors` and continue with the previous event; if `continueOnError` is falsy, rethrow immediately, (4) return `{ event, droppedBy: null, errors, ran }` where `ran` lists names of executed plugins in execution order. Verify with `node --test`.",
+  "category": "refactor-hard",
+  "split": "heldout",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/pipeline.test.mjs",
+    "test/hidden_pipeline.test.mjs"
+  ],
+  "initGit": true
+}

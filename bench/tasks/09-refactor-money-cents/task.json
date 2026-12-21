@@ -1,7 +1,7 @@
 {
   "id": "09-refactor-money-cents",
   "prompt": "Floating-point dollar math across src/cart.mjs, src/discounts.mjs, and src/invoice.mjs introduces penny drift (e.g. 0.1 + 0.2 = 0.30000000000000004 and split rounding errors). Refactor all three modules to perform exact integer-cent math internally while keeping their public API (dollar numbers in/out rounded to 2 decimals) and ensuring splitInvoice(total, parts) distributes remainder cents deterministically (extra cents on the first shares) so the shares always sum to the exact total. Verify with `node --test`.",
-  "category": "refactor",
+  "category": "refactor-medium",
   "split": "heldout",
   "stride": "sprint",
   "timeoutSec": 600,

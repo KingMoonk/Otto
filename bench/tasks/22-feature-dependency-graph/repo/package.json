@@ -1,0 +1,7 @@
+{
+  "name": "build-planner",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

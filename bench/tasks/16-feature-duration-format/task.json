@@ -1,0 +1,16 @@
+{
+  "id": "16-feature-duration-format",
+  "prompt": "Implement formatDuration(ms) and parseDuration(str) in src/duration.mjs. Units supported: d (86400000ms), h (3600000ms), m (60000ms), s (1000ms), ms (1ms). formatDuration(0) returns \"0ms\"; non-zero positive integer durations return space-separated non-zero components from largest to smallest (e.g. 3661000 -> \"1h 1m 1s\", 1500 -> \"1s 500ms\"); negative numbers throw RangeError. parseDuration accepts space-separated or compact tokens like \"1h 30m\", \"2d5h\", \"250ms\" (case-insensitive) and returns total ms, throwing Error on invalid or empty input. Verify with `node --test`.",
+  "category": "feature-easy",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/duration.test.mjs",
+    "test/hidden_duration.test.mjs"
+  ],
+  "initGit": true,
+  "activeFile": "src/duration.mjs"
+}

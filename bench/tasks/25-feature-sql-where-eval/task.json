@@ -1,0 +1,15 @@
+{
+  "id": "25-feature-sql-where-eval",
+  "prompt": "In this query-engine codebase, find the stubbed SQL WHERE evaluator module and implement evaluateWhere(expr, row). Support comparisons (=, !=, <, <=, >, >=), IN (list of string/number literals), LIKE (case-insensitive SQL % and _ wildcards), boolean operators NOT, AND, OR (precedence: parentheses > NOT > AND > OR, case-insensitive keywords), single-quoted strings, numbers, booleans (true/false), and null (comparing null with <, <=, >, >=, LIKE returns false; = and != handle null safely). Verify with `node --test`.",
+  "category": "feature-hard",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/where.test.mjs",
+    "test/hidden_where.test.mjs"
+  ],
+  "initGit": true
+}

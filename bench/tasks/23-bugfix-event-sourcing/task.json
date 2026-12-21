@@ -1,0 +1,15 @@
+{
+  "id": "23-bugfix-event-sourcing",
+  "prompt": "This order management service uses event sourcing with snapshots, and has three bugs: (1) replaying events on top of a snapshot re-applies events with version <= snapshot.version (duplicating item quantities), (2) applying ORDER_CANCELLED twice throws instead of being idempotent when already cancelled, and (3) appending events to the event store accepts a mismatched expectedVersion instead of throwing an Error with name \"ConcurrencyError\". Find the aggregate/replayer and event store in the repository, fix all three bugs, and verify with `node --test`.",
+  "category": "bugfix-hard",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/orders.test.mjs",
+    "test/hidden_orders.test.mjs"
+  ],
+  "initGit": true
+}

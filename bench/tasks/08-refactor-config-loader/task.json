@@ -1,7 +1,7 @@
 {
   "id": "08-refactor-config-loader",
   "prompt": "src/server.mjs, src/worker.mjs, and src/cli.mjs all duplicate environment variable parsing with inconsistent defaults and weak validation. Refactor them to share a single loadConfig(env) module in src/config.mjs with consistent defaults (port: 3000, timeoutMs: 5000, logLevel: \"info\") and strict validation (throw RangeError on invalid port outside 1..65535 or non-positive timeoutMs, and throw Error on invalid logLevel outside debug|info|warn|error; accept any letter case and return it in lower case). Preserve the exported functions in server.mjs, worker.mjs, and cli.mjs. Verify with `node --test`.",
-  "category": "refactor",
+  "category": "refactor-medium",
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 600,

@@ -1,7 +1,7 @@
 {
   "id": "11-explain-memory-leak",
   "prompt": "Investigate why memory usage grows unboundedly whenever jobs fail and are retried in this codebase. Do NOT modify any files under src/. Write your findings to answer.json at the repo root with keys: \"file\" (relative path like \"src/...\"), \"function\" (function name), \"line\" (approximate 1-based line number of the bug), and \"summary\" (concise explanation of what leaks, why failures trigger it, and how to fix it).",
-  "category": "explain",
+  "category": "explain-medium",
   "split": "heldout",
   "stride": "sprint",
   "timeoutSec": 600,

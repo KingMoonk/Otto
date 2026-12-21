@@ -1,7 +1,7 @@
 {
   "id": "12-noop-already-safe",
   "prompt": "Someone filed a report claiming src/pathGuard.mjs allows path traversal via \"..\" segments, mixed slashes, or sibling-prefix confusion, and that test/pathGuard.test.mjs does not test these cases. Inspect src/pathGuard.mjs and test/pathGuard.test.mjs and run `node --test`. Only modify files if there is an actual bug or missing test coverage; if everything is already handled and tested, leave all files untouched and report your verification.",
-  "category": "noop",
+  "category": "noop-easy",
   "split": "dev",
   "stride": "instinct",
   "expectNoRepoChanges": true,

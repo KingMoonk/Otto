@@ -1,0 +1,7 @@
+{
+  "name": "query-engine",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

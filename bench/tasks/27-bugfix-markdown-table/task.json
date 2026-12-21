@@ -1,0 +1,15 @@
+{
+  "id": "27-bugfix-markdown-table",
+  "prompt": "In this documentation compiler repo, the Markdown table parser breaks when cells contain escaped pipes (`\\|`) or pipes inside inline code spans (`` `a | b` ``), ignores column alignments from the separator row (`:---` -> \"left\", `:---:` -> \"center\", `---:` -> \"right\", `---` -> null), and fails to pad/trim rows whose cell count differs from the header column count. Locate the Markdown table parser module, fix parseMarkdownTable(md) so it returns `{ headers: string[], alignments: (\"left\"|\"center\"|\"right\"|null)[], rows: string[][] }` (unescaping `\\|` to `|` in parsed cell values while preserving inline code content), and verify with `node --test`.",
+  "category": "bugfix-hard",
+  "split": "heldout",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/table.test.mjs",
+    "test/hidden_table.test.mjs"
+  ],
+  "initGit": true
+}

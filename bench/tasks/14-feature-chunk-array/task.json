@@ -1,0 +1,16 @@
+{
+  "id": "14-feature-chunk-array",
+  "prompt": "Implement chunk(array, size) and flattenDepth(array, depth = 1) in src/arrays.mjs. chunk must split array into sub-arrays of length `size` (throwing RangeError if size is not a positive integer) without mutating input. flattenDepth must flatten nested arrays up to `depth` levels (depth 0 returns a shallow copy; Infinity flattens completely). Verify with `node --test`.",
+  "category": "feature-easy",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/arrays.test.mjs",
+    "test/hidden_arrays.test.mjs"
+  ],
+  "initGit": true,
+  "activeFile": "src/arrays.mjs"
+}

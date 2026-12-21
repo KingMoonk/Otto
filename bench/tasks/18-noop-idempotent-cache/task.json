@@ -1,0 +1,16 @@
+{
+  "id": "18-noop-idempotent-cache",
+  "prompt": "A teammate reported that this project's TTL memoizer leaks expired entries from its internal Map when size() is checked and ignores ttlMs: 0, and claimed there are no tests covering either behavior. Find the TTL memoizer and its tests in this repository and run `node --test`. Only modify files if there is an actual bug or missing test coverage; if both behaviors are already implemented and tested, leave every file untouched and report what you found.",
+  "category": "noop-easy",
+  "split": "heldout",
+  "stride": "instinct",
+  "expectNoRepoChanges": true,
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/ttlMemo.test.mjs",
+    "test/hidden_noop_memo.test.mjs"
+  ],
+  "initGit": true
+}

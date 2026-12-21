@@ -1,0 +1,18 @@
+{
+  "id": "20-explain-stale-cache",
+  "prompt": "In this storefront catalog service, updating a single product price immediately reflects on storefront reads, but updating prices through the bulk-import pipeline leaves stale prices served from cache until restart. Do NOT modify any files under src/. Explore the codebase and write your findings to answer.json at the repo root with keys: \"file\" (relative path like \"src/...\"), \"function\" (function name), \"line\" (1-based line number inside that function), and \"summary\" (concise explanation of why bulk import leaves stale cache entries and how to fix it).",
+  "category": "explain-medium",
+  "split": "heldout",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/catalog.test.mjs",
+    "test/hidden_explain_cache.test.mjs"
+  ],
+  "allowedChanges": [
+    "answer.json"
+  ],
+  "initGit": true
+}

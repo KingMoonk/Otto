@@ -1,0 +1,15 @@
+{
+  "id": "30-bugfix-graph-shortest-path",
+  "prompt": "In this network routing engine repository, the shortest-path route finder ignores edge weights (using unweighted BFS), fails to skip edges with `disabled: true`, and does not break equal-weight ties deterministically (lexicographically by path node ID sequence). Locate the route finder module, fix findShortestPath(edges, start, goal) so it uses Dijkstra over non-negative weighted directed edges `{ from, to, weight, disabled? }`, skips disabled edges, returns `{ path: string[], cost: number }` (breaking equal-cost ties lexicographically by path nodes), and returns `null` when unreachable (or `{ path: [start], cost: 0 }` when start === goal). Verify with `node --test`.",
+  "category": "bugfix-hard",
+  "split": "heldout",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/routing.test.mjs",
+    "test/hidden_routing.test.mjs"
+  ],
+  "initGit": true
+}

@@ -1,0 +1,6 @@
+{
+  "file": "src/import/bulkPriceImporter.mjs",
+  "function": "importPriceBatch",
+  "line": 7,
+  "summary": "importPriceBatch writes updated prices directly via saveProduct without calling invalidatePrice(row.sku) on priceCache, unlike updateSinglePrice, leaving stale cached prices in priceCache. Fix by calling invalidatePrice(row.sku) for each updated row."
+}

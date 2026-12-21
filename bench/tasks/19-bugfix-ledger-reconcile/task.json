@@ -1,0 +1,15 @@
+{
+  "id": "19-bugfix-ledger-reconcile",
+  "prompt": "In this accounting ledger codebase, transactions marked with status \"voided\" are mistakenly still counted when computing account running balances and monthly net summaries. Find the relevant modules (there are two places that aggregate transactions), fix both so voided transactions are excluded while keeping posted/pending transactions intact, and verify with `node --test`.",
+  "category": "bugfix-medium",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/ledger.test.mjs",
+    "test/hidden_ledger.test.mjs"
+  ],
+  "initGit": true
+}

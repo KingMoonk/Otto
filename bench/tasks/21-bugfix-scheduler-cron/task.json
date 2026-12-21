@@ -1,0 +1,15 @@
+{
+  "id": "21-bugfix-scheduler-cron",
+  "prompt": "In this job scheduler repository, the 5-field UTC cron next-run calculator (minute hour dayOfMonth month dayOfWeek) has three bugs: (1) step syntax like `*/15` and ranges like `1-5` or `10-30/10` are not parsed properly, (2) dayOfWeek `7` is not treated as an alias for Sunday (`0`), and (3) advancing past the end of a month (including leap-year Feb 29) can skip or stall. Locate the cron matcher/next-run module in the codebase, fix all three issues so nextRunUtc(expr, fromDate) returns the earliest UTC Date strictly after fromDate (rounded to whole minutes with 0 seconds/ms) matching expr, and verify with `node --test`.",
+  "category": "bugfix-hard",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/scheduler.test.mjs",
+    "test/hidden_cron.test.mjs"
+  ],
+  "initGit": true
+}

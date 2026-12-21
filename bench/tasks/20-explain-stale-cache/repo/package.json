@@ -1,0 +1,7 @@
+{
+  "name": "catalog-service",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

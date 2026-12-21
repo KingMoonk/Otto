@@ -1,0 +1,7 @@
+{
+  "name": "telemetry-pipe",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

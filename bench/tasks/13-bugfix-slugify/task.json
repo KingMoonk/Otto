@@ -1,0 +1,16 @@
+{
+  "id": "13-bugfix-slugify",
+  "prompt": "Fix slugify(text) in src/slug.mjs so it strips Unicode diacritics (e.g. \"Café Crème\" -> \"cafe-creme\"), lowercases ASCII letters, replaces runs of non-alphanumeric characters with a single hyphen, trims leading and trailing hyphens, and returns an empty string for blank/punctuation-only input. Verify with `node --test`.",
+  "category": "bugfix-easy",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/slug.test.mjs",
+    "test/hidden_slug.test.mjs"
+  ],
+  "initGit": true,
+  "activeFile": "src/slug.mjs"
+}

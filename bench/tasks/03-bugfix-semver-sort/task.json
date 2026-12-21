@@ -1,7 +1,7 @@
 {
   "id": "03-bugfix-semver-sort",
   "prompt": "Fix compareSemver and sortSemver in src/semver.mjs to follow SemVer 2.0.0 precedence: normal releases sort after prereleases of the same version, numeric prerelease identifiers compare numerically (e.g. 2 < 10), numeric identifiers sort before alphanumeric ones, and +build metadata is ignored during comparison. Verify with `node --test`.",
-  "category": "bugfix",
+  "category": "bugfix-medium",
   "split": "dev",
   "stride": "sprint",
   "timeoutSec": 600,

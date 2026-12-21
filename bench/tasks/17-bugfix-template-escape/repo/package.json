@@ -1,0 +1,7 @@
+{
+  "name": "template-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

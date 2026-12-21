@@ -1,0 +1,15 @@
+{
+  "id": "28-feature-diff-patch",
+  "prompt": "In this lightweight VCS repository, find the stubbed line-diff engine module and implement computeLineDiff(oldText, newText) and applyLineDiff(oldText, ops). computeLineDiff returns an ordered array of `{ op: \"equal\" | \"delete\" | \"insert\", line: string }` representing a minimal longest-common-subsequence line diff between oldText and newText (splitting on LF/CRLF; empty string has 0 lines). applyLineDiff(oldText, ops) reconstructs the new text joined by \"\\n\" and throws an Error with name \"PatchConflictError\" if any \"equal\" or \"delete\" op does not match the corresponding line in oldText (or if extra unmatched lines remain in oldText). Verify with `node --test`.",
+  "category": "feature-hard",
+  "split": "heldout",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/diff.test.mjs",
+    "test/hidden_diff.test.mjs"
+  ],
+  "initGit": true
+}

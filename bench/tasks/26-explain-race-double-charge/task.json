@@ -1,0 +1,18 @@
+{
+  "id": "26-explain-race-double-charge",
+  "prompt": "Customers are occasionally double-charged when two concurrent checkout requests arrive with the exact same idempotencyKey. Do NOT modify any files under src/. Trace the checkout flow across this repository and write your diagnosis to answer.json at the repo root with keys: \"file\" (relative path like \"src/...\"), \"function\" (function name), \"line\" (1-based line number of the race), and \"summary\" (concise explanation of the async check-then-act race and how to fix it).",
+  "category": "explain-hard",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/checkout.test.mjs",
+    "test/hidden_explain_race.test.mjs"
+  ],
+  "allowedChanges": [
+    "answer.json"
+  ],
+  "initGit": true
+}

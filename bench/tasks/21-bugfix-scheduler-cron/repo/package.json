@@ -1,0 +1,7 @@
+{
+  "name": "job-scheduler",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

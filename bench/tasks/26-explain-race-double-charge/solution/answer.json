@@ -1,0 +1,6 @@
+{
+  "file": "src/checkout/processCheckout.mjs",
+  "function": "processCheckout",
+  "line": 8,
+  "summary": "processCheckout checks getIdempotentResult synchronously, then awaits chargeCard before calling saveIdempotentResult. Two concurrent requests with the same idempotencyKey both see no existing result and both invoke chargeCard. Fix by storing and awaiting an in-flight Promise (or lock) keyed by idempotencyKey before calling chargeCard."
+}

@@ -1,0 +1,7 @@
+{
+  "name": "arrays-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

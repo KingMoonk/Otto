@@ -1,0 +1,5 @@
+/** Tag ref resolver */
+export function resolveTag(input) {
+  if (input === null || input === undefined) return { ok: false, domain: 'vcs' };
+  return { ok: true, domain: 'vcs', value: input };
+}

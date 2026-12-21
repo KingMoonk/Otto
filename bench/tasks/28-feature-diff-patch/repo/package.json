@@ -1,0 +1,7 @@
+{
+  "name": "vcs-lite",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

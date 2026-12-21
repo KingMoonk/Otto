@@ -1,0 +1,16 @@
+{
+  "id": "15-bugfix-deep-clone",
+  "prompt": "Fix deepClone(value) in src/clone.mjs so it deeply clones plain objects, arrays, Date instances, RegExp instances (preserving flags and source), Map, Set, and handles circular references without throwing a RangeError. Mutating the clone must never mutate the original. Verify with `node --test`.",
+  "category": "bugfix-easy",
+  "split": "dev",
+  "stride": "sprint",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/clone.test.mjs",
+    "test/hidden_clone.test.mjs"
+  ],
+  "initGit": true,
+  "activeFile": "src/clone.mjs"
+}
