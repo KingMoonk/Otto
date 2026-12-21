@@ -223,6 +223,23 @@ export function createGitChatWorktree(params: {
 }
 
 /**
+ * Merge and discard delete `wt` recursively, so only accept a worktree Otto made: an `otto/` branch and
+ * a linked worktree (its `.git` is a file) or a leftover `otto_worktrees/git-*` folder, never the source
+ * repo or a folder containing it. Returns the reason to refuse, or null when it is safe.
+ */
+function unsafeWorktreeReason(sourceRepo: string, worktreePath: string, branch: string): string | null {
+  if (!sourceRepo?.trim() || !worktreePath?.trim()) return 'Source repository or worktree path is missing.';
+  const wt = path.resolve(worktreePath);
+  if (isInsideOttoWorktrees(sourceRepo, wt)) return `${wt} is or contains the source repository, not a worktree.`;
+  if (!branch?.startsWith('otto/')) return `"${branch}" is not a branch Otto created.`;
+  if (!fs.existsSync(wt)) return null;
+  const isLinked = fs.statSync(path.join(wt, '.git'), { throwIfNoEntry: false })?.isFile() ?? false;
+  const isOttoFolder =
+    path.basename(path.dirname(wt)).toLowerCase() === OTTO_WORKTREES_DIR_NAME && path.basename(wt).startsWith('git-');
+  return isLinked || isOttoFolder ? null : `${wt} is not a worktree Otto created.`;
+}
+
+/**
  * Commits any uncommitted changes in a chat's Git worktree, merges the branch cleanly back into
  * the source repo's current branch, and cleans up the worktree and temp branch on success.
  */
@@ -232,15 +249,27 @@ export function mergeGitChatWorktree(params: {
   branch: string;
   commitMessage?: string;
 }): { ok: boolean; mergedCommits?: boolean; message: string } {
+  const unsafe = unsafeWorktreeReason(params.sourceRepo, params.worktreePath, params.branch);
+  if (unsafe) return { ok: false, message: `Merge refused: ${unsafe}` };
   const repo = path.resolve(params.sourceRepo);
   const wt = path.resolve(params.worktreePath);
   if (!fs.existsSync(repo) || !fs.existsSync(wt)) {
     return { ok: false, message: 'Source repository or worktree folder no longer exists.' };
   }
 
+  // The worktree is deleted after the merge, so stop unless everything in it is known to be on the branch.
+  const head = runGit(wt, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (!head.ok || head.stdout !== params.branch) {
+    return {
+      ok: false,
+      message: `The worktree is on "${head.stdout || 'an unknown branch'}" instead of ${params.branch}, so merging would leave work behind. Switch it back first.`,
+    };
+  }
+
   // Auto-commit dirty changes inside the worktree so nothing is left behind
   const st = runGit(wt, ['status', '--porcelain']);
-  if (st.ok && st.stdout.trim().length > 0) {
+  if (!st.ok) return { ok: false, message: `Could not check the worktree for changes: ${st.stderr}` };
+  if (st.stdout.trim().length > 0) {
     const addRes = runGit(wt, ['add', '-A']);
     if (!addRes.ok) return { ok: false, message: `Could not stage worktree changes: ${addRes.stderr}` };
     const msg = params.commitMessage || `otto: worktree changes from ${params.branch}`;
@@ -291,6 +320,8 @@ export function discardGitChatWorktree(params: {
   worktreePath: string;
   branch: string;
 }): { ok: boolean; message: string } {
+  const unsafe = unsafeWorktreeReason(params.sourceRepo, params.worktreePath, params.branch);
+  if (unsafe) return { ok: false, message: `Discard refused: ${unsafe}` };
   const repo = path.resolve(params.sourceRepo);
   const wt = path.resolve(params.worktreePath);
   let lastErr = '';

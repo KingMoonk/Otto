@@ -92,16 +92,20 @@ export function checkWebPages(root: string, changed: string[]): string[] {
     const ids = new Set([...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]));
     const scripts: { code: string; name: string; baseDir: string; module: boolean }[] = [];
 
-    const resolveAsset = (ref: string): string => {
-      const clean = ref.split(/[?#]/)[0];
-      return clean.startsWith('/') ? path.resolve(root, clean.replace(/^\/+/, '')) : path.resolve(dir, clean);
-    };
     const isRegularFile = (p: string): boolean => {
       try {
         return fs.statSync(p).isFile();
       } catch {
         return false;
       }
+    };
+    // `/x` is relative to the web root: the page's folder, the project, or a Vite-style public/ folder.
+    const resolveAsset = (ref: string): string => {
+      const clean = ref.split(/[?#]/)[0];
+      if (!clean.startsWith('/')) return path.resolve(dir, clean);
+      const rel = clean.replace(/^\/+/, '');
+      const candidates = [dir, root, path.join(dir, 'public'), path.join(root, 'public')].map((b) => path.resolve(b, rel));
+      return candidates.find(isRegularFile) ?? candidates[0];
     };
 
     for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {

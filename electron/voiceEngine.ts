@@ -1,3 +1,4 @@
+import { psSingleQuoteEscape } from './psQuote';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -401,7 +402,7 @@ try {
   Add-Type -AssemblyName System.Speech
   $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine
   $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-  $rec.SetInputToWaveFile('${wavPath.replace(/'/g, "''")}')
+  $rec.SetInputToWaveFile('${psSingleQuoteEscape(wavPath)}')
   $out = @()
   # Bounded: a Recognize() that keeps throwing used to spin forever, flooding stderr.
   for ($i = 0; $i -lt 200; $i++) {
@@ -455,7 +456,7 @@ try {
 
   private playWavFile(wavPath: string): Promise<void> {
     if (os.platform() !== 'win32' || !fs.existsSync(wavPath)) return Promise.resolve();
-    const escaped = wavPath.replace(/'/g, "''");
+    const escaped = psSingleQuoteEscape(wavPath);
     return new Promise((resolve) => {
       const proc = spawn(
         'powershell.exe',
@@ -535,7 +536,7 @@ if chunks:
         );
       });
       if (ok && os.platform() === 'win32') {
-        const escaped = mp3Path.replace(/'/g, "''");
+        const escaped = psSingleQuoteEscape(mp3Path);
         await new Promise<void>((resolve) => {
           const ps = `Add-Type -AssemblyName presentationCore; $m = New-Object System.Windows.Media.MediaPlayer; $m.Open([uri]'${escaped}'); $m.Play(); Start-Sleep -Milliseconds 350; while($m.NaturalDuration.HasTimeSpan -and $m.Position -lt $m.NaturalDuration.TimeSpan){ Start-Sleep -Milliseconds 120 }; $m.Close()`;
           const proc = spawn('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true });
@@ -584,9 +585,9 @@ if chunks:
 
     // SAPI rate is -10..10 (map 0.5..2.0 roughly to -4..6)
     const sapiRate = Math.max(-6, Math.min(8, Math.round((rate - 1.0) * 6)));
-    const safeText = text.replace(/[`"$\r\n]/g, ' ').replace(/'/g, "''").slice(0, 1400);
+    const safeText = psSingleQuoteEscape(text.replace(/[`"$\r\n]/g, ' ').slice(0, 1400));
     const voiceCmd = voiceName
-      ? `try { $s.SelectVoice('${voiceName.replace(/'/g, "''")}') } catch {}`
+      ? `try { $s.SelectVoice('${psSingleQuoteEscape(voiceName)}') } catch {}`
       : '';
 
     const script = `

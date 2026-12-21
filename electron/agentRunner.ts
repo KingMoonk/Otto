@@ -2324,7 +2324,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         const rawToolOut = rec.result || '';
         const wasCompressed =
           config.intelligence.compressToolOutputs !== false && rawToolOut.length > toolCap;
-        const spillPath = wasCompressed
+        // Collab guests read files on the host, which cannot see a spill file saved on this machine.
+        const spillPath = wasCompressed && !config.collabRemote
           ? spillToolOutputToFile(getDefaultSpillDir(), call.name, rawToolOut)
           : null;
         const compressedOut =
@@ -2667,7 +2668,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         turnId,
         score: recordedCard?.score,
         model: stepModel,
-        systemPrompt: staticSystemPrompt,
+        systemPrompt: [staticSystemPrompt, turnSystemText].filter(Boolean).join('\n\n'),
         userPrompt,
         assistantReply: finalContent.trim(),
         ...this.buildTraceTrajectory(ollamaMessages.slice(turnStartIdx), ollamaTools),

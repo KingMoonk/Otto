@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runNativeOs } from './nativeHelper';
+import { psSingleQuoteEscape } from './psQuote';
 
 /** Lazy Electron `shell.openExternal` with a plain-Node fallback so packaged Otto CLI (`ELECTRON_RUN_AS_NODE=1`) never crashes on `import 'electron'`. */
 async function openExternalSafe(target: string): Promise<void> {
@@ -21,7 +22,7 @@ async function openExternalSafe(target: string): Promise<void> {
     // Reject CR/LF/NUL and use PowerShell single-quoted Start-Process so URLs containing `&` or `|`
     // are never truncated or interpreted as cmd.exe command separators.
     if (/[\r\n\0]/.test(target)) return;
-    const safe = target.replace(/'/g, "''");
+    const safe = psSingleQuoteEscape(target);
     const child = spawn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', `Start-Process -FilePath '${safe}'`],
@@ -508,8 +509,8 @@ export async function launchWindowsApp(appInput: string, extraArgs?: string): Pr
   }
 
   // 3. Direct safe Start-Process launch via PowerShell
-  const safeTarget = target.replace(/'/g, "''");
-  const safeArgs = (extraArgs || '').replace(/'/g, "''");
+  const safeTarget = psSingleQuoteEscape(target);
+  const safeArgs = psSingleQuoteEscape(extraArgs || '');
   const psCmd = safeArgs
     ? `Start-Process -FilePath '${safeTarget}' -ArgumentList '${safeArgs}'`
     : `Start-Process -FilePath '${safeTarget}'`;
@@ -634,7 +635,7 @@ export async function manageWindowsDesktop(
     return trimmed === 'NOT_FOUND' ? `No open window matching "${q}".` : trimmed || `No open window matching "${q}".`;
   }
 
-  const safeQ = q.replace(/'/g, "''").replace(/`/g, '``');
+  const safeQ = psSingleQuoteEscape(q).replace(/`/g, '``');
 
   if (action === 'close') {
     const ps = `$p = Get-Process | Where-Object { $_.MainWindowTitle -like '*${safeQ}*' -or $_.ProcessName -like '*${safeQ}*' } | Select-Object -First 1; if (-not $p) { Write-Output 'NOT_FOUND'; exit 0 }; $null = $p.CloseMainWindow(); Write-Output "Closed $($p.ProcessName) ($($p.MainWindowTitle))"`;

@@ -16,8 +16,8 @@ import path from 'node:path';
  *
  * Each command gets the event as JSON on stdin and in env vars (OTTO_EVENT, OTTO_TOOL, OTTO_FILE,
  * OTTO_WORKSPACE). Exit 0 = fine (stdout is shown to the agent for PostToolUse, UserPromptSubmit
- * and Stop). Exit 2 = block: stderr (or stdout) is the reason the agent sees. Any other exit is
- * logged and ignored.
+ * and Stop). Exit 2 = block: stderr (or stdout) is the reason the agent sees. For PreToolUse, any other
+ * exit, a timeout or an invalid matcher also blocks; for the other events it is logged and ignored.
  */
 export type HookEvent = 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop';
 export const HOOK_EVENTS: HookEvent[] = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'];
@@ -134,6 +134,12 @@ export class HooksEngine {
             re = new RegExp(`^(?:${hook.matcher})$`);
           } catch {
             this.log(`[hooks] bad matcher "${hook.matcher}" in ${src.file}`);
+            if (event === 'PreToolUse') {
+              return {
+                block: `PreToolUse hook has an invalid matcher "${hook.matcher}" in ${src.file} — blocked (fail-closed).`,
+                context: contexts.join('\n') || undefined,
+              };
+            }
             continue;
           }
           if (!re.test(payload.tool)) continue;

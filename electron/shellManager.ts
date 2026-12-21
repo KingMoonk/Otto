@@ -292,7 +292,12 @@ export function translateForPowerShell(command: string): string {
   let cmd = translateBashisms(command);
   // A quoted program path on its own is just a string in PowerShell: it needs the call operator.
   if (/^\s*(["'])[^"']+\.(exe|cmd|bat|com|ps1)\1/i.test(cmd)) cmd = `& ${cmd.trimStart()}`;
-  return translateChainForPowerShell(cmd);
+  const chained = translateChainForPowerShell(cmd);
+  // A 3+ step chain ends on an assignment, which always succeeds, so PowerShell would exit 0 even when
+  // a step failed. Only for one-shot commands: in the interactive terminal `exit` would close the shell.
+  return chained !== cmd && chained.includes('$__otto_ok')
+    ? `${chained}; if (-not $__otto_ok) { exit 1 }`
+    : chained;
 }
 
 export function translateChainForPowerShell(command: string): string {

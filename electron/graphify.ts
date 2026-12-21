@@ -124,7 +124,8 @@ export class GraphifyEngine {
 
     if (workspacePath && fs.existsSync(workspacePath)) {
       // Multi-threaded Rust file discovery when bundled `otto-helper` is available; JS walker fallback otherwise.
-      const nativeIndexed = runNativeIndexSync(workspacePath, { maxFiles: 220, maxBytes: 180_000 });
+      // It also counts types the graph skips (.java, .cs, .cpp...), so ask for more than the 220 kept below.
+      const nativeIndexed = runNativeIndexSync(workspacePath, { maxFiles: 900, maxBytes: 180_000 });
       if (nativeIndexed) {
         for (const nf of nativeIndexed) {
           if (filePaths.length >= 220) break;
