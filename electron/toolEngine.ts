@@ -9,7 +9,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { clipboard, desktopCapturer, Notification, shell } from 'electron';
+
+type ElectronRuntime = typeof import('electron');
+
+/** Lazy Electron API accessor so packaged Otto CLI (`ELECTRON_RUN_AS_NODE=1`) never crashes on top-level `import 'electron'`. */
+function getElectronRuntime(): Partial<ElectronRuntime> | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('electron') as unknown;
+    return mod && typeof mod === 'object' ? (mod as Partial<ElectronRuntime>) : null;
+  } catch {
+    return null;
+  }
+}
 import type {
   AgentAwarenessEvent,
   ChatImageAttachment,
@@ -612,6 +624,7 @@ export class ToolEngine {
 
   private async captureWindow(title: string): Promise<ChatImageAttachment | null> {
     try {
+      const desktopCapturer = getElectronRuntime()?.desktopCapturer;
       if (!desktopCapturer?.getSources) return null;
       const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1024, height: 768 } });
       const t = title.toLowerCase();
@@ -1499,12 +1512,18 @@ export class ToolEngine {
         return `Stored Graphify memory node "${node.label}" (id: ${node.id}).`;
       }
 
-      case 'clipboard_read':
+      case 'clipboard_read': {
+        const clipboard = getElectronRuntime()?.clipboard;
+        if (!clipboard) return 'Clipboard access requires the Otto desktop window.';
         return clipboard.readText() || '(clipboard is empty)';
+      }
 
-      case 'clipboard_write':
+      case 'clipboard_write': {
+        const clipboard = getElectronRuntime()?.clipboard;
+        if (!clipboard) return 'Clipboard access requires the Otto desktop window.';
         clipboard.writeText(String(args.text || ''));
         return 'Copied text to system clipboard.';
+      }
 
       case 'system_info': {
         const [metrics, ollamaStatus] = await Promise.all([
@@ -2515,8 +2534,9 @@ export class ToolEngine {
         const handle = setTimeout(() => {
           record.completed = true;
           try {
-            if (Notification.isSupported()) {
-              new Notification({ title: `Timer Complete — ${label}`, body: `${seconds}s countdown finished.` }).show();
+            const NotificationCtor = getElectronRuntime()?.Notification;
+            if (NotificationCtor?.isSupported()) {
+              new NotificationCtor({ title: `Timer Complete — ${label}`, body: `${seconds}s countdown finished.` }).show();
             }
           } catch {
             // ignore notification errors
@@ -2652,8 +2672,9 @@ export class ToolEngine {
       case 'send_notification': {
         const title = String(args.title || 'Otto');
         const body = String(args.body || '');
-        if (Notification.isSupported()) {
-          new Notification({ title, body }).show();
+        const NotificationCtor = getElectronRuntime()?.Notification;
+        if (NotificationCtor?.isSupported()) {
+          new NotificationCtor({ title, body }).show();
           return `Sent desktop notification: "${title}".`;
         }
         return 'Desktop notifications not supported on this host.';
@@ -2662,13 +2683,16 @@ export class ToolEngine {
       case 'open_url_or_app': {
         const target = String(args.target || '').trim();
         if (!target) return 'Provide a target URL or path.';
+        const electronShell = getElectronRuntime()?.shell;
         if (/^https?:\/\//i.test(target)) {
-          await shell.openExternal(target);
+          if (!electronShell) return 'Opening external URLs requires the Otto desktop window.';
+          await electronShell.openExternal(target);
           return `Opened ${target} in default browser.`;
         }
         const resolved = this.resolveSafePath(config, target);
         if (fs.existsSync(resolved)) {
-          shell.showItemInFolder(resolved);
+          if (!electronShell) return `Path exists: ${resolved}`;
+          electronShell.showItemInFolder(resolved);
           return `Revealed ${resolved} in Explorer.`;
         }
         return `Target not found: ${target}`;
@@ -2729,6 +2753,7 @@ export class ToolEngine {
       }
 
       case 'take_screenshot': {
+        const desktopCapturer = getElectronRuntime()?.desktopCapturer;
         if (!desktopCapturer?.getSources) return 'Screenshots need the Otto app window (not available here).';
         const sources = await desktopCapturer.getSources({
           types: ['screen'],

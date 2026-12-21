@@ -2,8 +2,32 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { shell } from 'electron';
 import { runNativeOs } from './nativeHelper';
+
+/** Lazy Electron `shell.openExternal` with a plain-Node fallback so packaged Otto CLI (`ELECTRON_RUN_AS_NODE=1`) never crashes on `import 'electron'`. */
+async function openExternalSafe(target: string): Promise<void> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as { shell?: { openExternal?: (url: string) => Promise<void> } } | string;
+    if (electron && typeof electron === 'object' && typeof electron.shell?.openExternal === 'function') {
+      await electron.shell.openExternal(target);
+      return;
+    }
+  } catch {
+    // Plain Node / packaged CLI mode: fall back to OS launcher below.
+  }
+  const plat = os.platform();
+  if (plat === 'win32') {
+    const child = spawn('cmd.exe', ['/d', '/c', 'start', '', target], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+  } else if (plat === 'darwin') {
+    const child = spawn('open', [target], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } else {
+    const child = spawn('xdg-open', [target], { detached: true, stdio: 'ignore' });
+    child.unref();
+  }
+}
 
 export const WINDOWS_CONTROL_TOOL_NAMES = new Set([
   'windows_browser_open',
@@ -252,11 +276,11 @@ export async function openInWindowsBrowser(params: {
       return `Opened ${label} in a new ${prettyName} tab.`;
     }
     // Requested browser not found locally: fall back to default browser with helpful note
-    await shell.openExternal(targetUrl);
+    await openExternalSafe(targetUrl);
     return `Could not find ${requestedBrowser}.exe installed locally — opened ${label} in your default browser instead.`;
   }
 
-  await shell.openExternal(targetUrl);
+  await openExternalSafe(targetUrl);
   return `Opened ${label} in your default browser.`;
 }
 
@@ -471,7 +495,7 @@ export async function launchWindowsApp(appInput: string, extraArgs?: string): Pr
     return `Refused to launch "${raw}": that link type can run untrusted code.`;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) && !/^[a-z]:\\/i.test(target)) {
-    await shell.openExternal(target);
+    await openExternalSafe(target);
     return `Opened ${raw}.`;
   }
 
@@ -647,6 +671,6 @@ export async function runWindowsSystemSettings(page: string): Promise<string> {
     return res.stdout || 'Unable to query battery status.';
   }
   const uri = SETTINGS_URI_MAP[key] || 'ms-settings:';
-  await shell.openExternal(uri);
+  await openExternalSafe(uri);
   return `Opened Windows Settings (${key}).`;
 }

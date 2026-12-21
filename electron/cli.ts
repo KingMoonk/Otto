@@ -497,6 +497,7 @@ export async function main(argv: string[]): Promise<number> {
     persist();
 
     busy = true;
+    turnAborted = false;
     let streamedChars = 0;
     let inThinking = false;
     let atLineStart = true;
@@ -632,12 +633,16 @@ export async function main(argv: string[]): Promise<number> {
 
   // ---- /goal: keep working across turns until the goal is checked and met ----
   let goal: GoalState | null = null;
+  let turnAborted = false;
   const goalCommand = (cmd: GoalCommand): string => {
     if (cmd.kind === 'status') return goalStatusLine(goal);
     if (cmd.kind === 'stop') {
       if (!goal || goal.status !== 'active') return 'No goal is running.';
       goal = { ...goal, status: 'stopped', note: 'stopped by you' };
-      if (busy) agentRunner.abort();
+      if (busy) {
+        turnAborted = true;
+        agentRunner.abort();
+      }
       return 'Goal stopped. /goal resume picks it up again.';
     }
     if (cmd.kind === 'resume') {
@@ -657,7 +662,7 @@ export async function main(argv: string[]): Promise<number> {
       id: msg?.id || `failed-${Date.now()}`,
       content: msg?.content || '',
       toolCalls: msg?.toolCalls?.length || 0,
-      aborted: !msg,
+      aborted: !msg || turnAborted,
     });
     if (step.action === 'none') return;
     goal = step.goal;
@@ -831,6 +836,10 @@ export async function main(argv: string[]): Promise<number> {
   let lastSigint = 0;
   rl.on('SIGINT', () => {
     if (busy) {
+      turnAborted = true;
+      if (goal && goal.status === 'active') {
+        goal = { ...goal, status: 'stopped', note: 'stopped by you' };
+      }
       agentRunner.abort();
       process.stdout.write(yellow('\n(stopping…)\n'));
       return;
@@ -847,6 +856,24 @@ export async function main(argv: string[]): Promise<number> {
     if (waiter) return waiter(line);
     if (!line) return void (busy || rl?.prompt());
     if (busy) {
+      // Allow immediate stop / goal control even while a turn is actively running.
+      const lower = line.toLowerCase();
+      if (lower === '/stop') {
+        turnAborted = true;
+        if (goal && goal.status === 'active') {
+          goal = { ...goal, status: 'stopped', note: 'stopped by you' };
+        }
+        agentRunner.abort();
+        process.stdout.write(yellow('\n(stopping…)\n'));
+        return;
+      }
+      if (/^\/goal(?:\s+(?:stop|status))?$/i.test(line)) {
+        const parsed = parseSlash(line);
+        if (parsed) {
+          process.stdout.write(`\n${goalCommand(parseGoalArgs(parsed.args))}\n`);
+          return;
+        }
+      }
       // Typing while Otto works steers the running turn.
       if (agentRunner.steer(line)) {
         session.messages.push({ id: `msg-u-steer-${Date.now()}`, role: 'user', content: line, timestamp: Date.now(), steer: true });
