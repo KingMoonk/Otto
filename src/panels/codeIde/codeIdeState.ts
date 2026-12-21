@@ -1,6 +1,6 @@
 import type { CollabPeer } from '../../../shared/types';
 import { getApi } from '../../lib/ipc';
-import { setUnsavedSource } from '../../lib/unsavedRegistry';
+import { registerCollabEndCleanup, setUnsavedSource } from '../../lib/unsavedRegistry';
 import { getCollabDoc } from '../../lib/collabDocs';
 
 export interface OpenTabFile {
@@ -45,6 +45,60 @@ export function publishCodeIdeUnsaved(): void {
       dirtyBufferCache.clear();
     },
   });
+}
+
+/** Purges guest-Collab dirty entries (e.g. when leaving/losing a room while CodeIdeView is unmounted). */
+export function clearCollabDirtyBuffers(): void {
+  let removed = false;
+  for (const [k, b] of Array.from(dirtyBufferCache.entries())) {
+    if (b.collab) {
+      dirtyBufferCache.delete(k);
+      removed = true;
+    }
+  }
+  if (removed) publishCodeIdeUnsaved();
+}
+registerCollabEndCleanup(clearCollabDirtyBuffers);
+
+/**
+ * Merges early-opened / handoff tabs (`prevTabs`) with asynchronously restored tabs (`restoredTabs`).
+ * On normalized-path (`dirtyKey`) collisions, preserves `prevTabs`'s tab (keeping in-flight edits)
+ * and resolves `activeFilePath` to the exact `path` present in the merged list so mixed-slash
+ * handoff paths never blank `activeTab`.
+ */
+export function mergeHydratedTabs(
+  prevTabs: OpenTabFile[],
+  restoredTabs: OpenTabFile[],
+  prevActivePath: string,
+  savedActivePath?: string
+): { tabs: OpenTabFile[]; activeFilePath: string } {
+  const prevByKey = new Map(prevTabs.map((t) => [dirtyKey(t.path), t]));
+  const merged: OpenTabFile[] = [];
+  const seen = new Set<string>();
+  for (const r of restoredTabs) {
+    const k = dirtyKey(r.path);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(prevByKey.get(k) ?? r);
+  }
+  for (const p of prevTabs) {
+    const k = dirtyKey(p.path);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(p);
+  }
+
+  let activeFilePath = '';
+  if (prevActivePath) {
+    const hit = merged.find((t) => dirtyKey(t.path) === dirtyKey(prevActivePath));
+    activeFilePath = hit ? hit.path : prevActivePath;
+  } else if (merged.length > 0) {
+    const savedHit = savedActivePath
+      ? merged.find((t) => dirtyKey(t.path) === dirtyKey(savedActivePath))
+      : undefined;
+    activeFilePath = savedHit ? savedHit.path : merged[0].path;
+  }
+  return { tabs: merged, activeFilePath };
 }
 
 async function saveCachedDirtyBuffers(): Promise<boolean> {

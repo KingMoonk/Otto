@@ -129,6 +129,7 @@ import {
   dirtyBufferCache,
   dirtyKey,
   getFileColorClass,
+  mergeHydratedTabs,
   publishCodeIdeUnsaved,
   setOnDirtyCacheSaved,
   sharedRelOf,
@@ -345,6 +346,8 @@ export const CodeIdeView: React.FC = () => {
   const hydratedWorkspaceRef = useRef<string>('');
   /** Set only AFTER async getIdeState + readFile hydration finishes, guarding dirty-mirror & auto-save. */
   const hydratedCompleteWsRef = useRef<string>('');
+  /** Bumped when hydration finishes so dirty-mirror & auto-save re-run for early-opened/handoff tabs. */
+  const [hydrationTick, setHydrationTick] = useState(0);
   /** False until this mount has restored tabs, so the empty initial tab list can't wipe the dirty cache. */
   const dirtyCacheReadyRef = useRef(false);
 
@@ -600,7 +603,7 @@ export const CodeIdeView: React.FC = () => {
     }
     const modeCollab = Boolean(isCollabGuest);
     for (const [k, b] of Array.from(dirtyBufferCache.entries())) {
-      if (b.collab === modeCollab) dirtyBufferCache.delete(k);
+      if (b.collab === modeCollab || (!modeCollab && b.collab)) dirtyBufferCache.delete(k);
     }
     for (const t of openTabs) {
       if (t.content === t.savedContent) continue;
@@ -614,7 +617,7 @@ export const CodeIdeView: React.FC = () => {
       });
     }
     publishCodeIdeUnsaved();
-  }, [openTabs, isCollabGuest, collabState.mode, config?.workspacePath]);
+  }, [openTabs, isCollabGuest, collabState.mode, config?.workspacePath, hydrationTick]);
 
   // "Save all and quit" may save while this view is mounted: reflect it in the tabs.
   useEffect(() => {
@@ -881,6 +884,7 @@ export const CodeIdeView: React.FC = () => {
       if (tabPaths.length === 0) {
         hydratedCompleteWsRef.current = ws;
         dirtyCacheReadyRef.current = true;
+        setHydrationTick((n) => n + 1);
         // Preserve any tab opened early (e.g. pendingCodeHandoff / explorer click) while getIdeState() was in flight.
       } else {
         const restoredTabs: OpenTabFile[] = [];
@@ -920,25 +924,22 @@ export const CodeIdeView: React.FC = () => {
         hydratedCompleteWsRef.current = ws;
         dirtyCacheReadyRef.current = true;
         if (restoredTabs.length > 0) {
-          setOpenTabs((prev) => {
-            if (prev.length === 0) return restoredTabs;
-            const merged = [...restoredTabs];
-            for (const t of prev) {
-              if (!merged.some((x) => dirtyKey(x.path) === dirtyKey(t.path))) merged.push(t);
-            }
-            return merged;
-          });
-          const matchActive = restoredTabs.find(
-            (t) => t.path.toLowerCase() === (saved.activeFilePath || '').toLowerCase()
+          const mergedRes = mergeHydratedTabs(
+            openTabsRef.current,
+            restoredTabs,
+            activeFilePathRef.current,
+            saved.activeFilePath
           );
-          const fallbackActive = matchActive ? matchActive.path : restoredTabs[0].path;
-          setActiveFilePath((prev) => prev || fallbackActive);
+          setOpenTabs(mergedRes.tabs);
+          setActiveFilePath(mergedRes.activeFilePath);
         }
+        setHydrationTick((n) => n + 1);
       }
     }).catch(() => {
       if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
       hydratedCompleteWsRef.current = ws;
       dirtyCacheReadyRef.current = true;
+      setHydrationTick((n) => n + 1);
     });
   }, [api, config?.workspacePath, isCollabGuest]);
 
@@ -957,7 +958,7 @@ export const CodeIdeView: React.FC = () => {
       });
     }, 450);
     return () => clearTimeout(t);
-  }, [api, config?.workspacePath, isCollabGuest, openTabs, activeFilePath, copilotMode, bubbleMessages]);
+  }, [api, config?.workspacePath, isCollabGuest, openTabs, activeFilePath, copilotMode, bubbleMessages, hydrationTick]);
 
   // Close file tree right-click menu on outside click
   useEffect(() => {

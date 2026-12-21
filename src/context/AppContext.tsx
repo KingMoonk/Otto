@@ -53,7 +53,11 @@ import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shar
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
-import { confirmDiscardUnsavedChanges, discardAllUnsavedChanges } from '../lib/unsavedRegistry';
+import {
+  confirmDiscardUnsavedChanges,
+  discardAllUnsavedChanges,
+  notifyCollabSessionEnded,
+} from '../lib/unsavedRegistry';
 import { pulseAura } from '../lib/auraPulse';
 import { CODE_BUBBLE_SESSION, goalKickoffPrompt, goalContinuePrompt, goalStatusLine, newGoal, nextGoalStep, resumeGoal, type GoalCommand, type GoalState } from '../../shared/goal';
 import {
@@ -440,8 +444,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     const api = getApi();
-    void api.collabGetState().then(setCollabState).catch(() => {});
-    const unsub = api.onCollabState((st) => setCollabState(st));
+    const applyCollabState = (st: CollabRoomState) => {
+      setCollabState(st);
+      if (st.mode !== 'joined') notifyCollabSessionEnded();
+    };
+    void api.collabGetState().then(applyCollabState).catch(() => {});
+    const unsub = api.onCollabState(applyCollabState);
     return () => unsub();
   }, []);
   const [memoryState, setMemoryState] = useState<MemoryState | null>(null);

@@ -99,3 +99,21 @@ export function discardAllUnsavedChanges(): void {
   }
   report();
 }
+
+const collabEndListeners = new Set<() => void>();
+
+/** Registers a cleanup hook invoked when a guest Collab session ends (keeps CodeIde/Yjs lazy-split). */
+export function registerCollabEndCleanup(fn: () => void): void {
+  collabEndListeners.add(fn);
+}
+
+/** Notifies registered editors that guest Collab mode is off so orphaned remote dirty buffers are purged. */
+export function notifyCollabSessionEnded(): void {
+  for (const fn of collabEndListeners) {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  }
+}

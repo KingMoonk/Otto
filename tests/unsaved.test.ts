@@ -45,4 +45,81 @@ describe('unsaved-edits registry (close/quit guard)', () => {
       (globalThis as unknown as { window?: unknown }).window = prevWindow;
     }
   }, 15_000);
+
+  it('clears orphaned guest-Collab dirty buffers while preserving local edits and merges mixed-slash handoff tabs', async () => {
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window: unknown }).window = {};
+    try {
+      const {
+        clearCollabDirtyBuffers,
+        dirtyBufferCache,
+        dirtyKey,
+        mergeHydratedTabs,
+        publishCodeIdeUnsaved,
+      } = await import('../src/panels/codeIde/codeIdeState');
+      const { getUnsavedNamesForTest } = await import('../src/lib/unsavedRegistry');
+
+      dirtyBufferCache.clear();
+      dirtyBufferCache.set(dirtyKey('C:\\repo\\local.ts'), {
+        path: 'C:\\repo\\local.ts',
+        relativePath: 'local.ts',
+        name: 'local.ts',
+        content: 'local edit',
+        savedContent: 'orig',
+        collab: false,
+      });
+      dirtyBufferCache.set(dirtyKey('remote/shared.ts'), {
+        path: 'remote/shared.ts',
+        relativePath: 'shared.ts',
+        name: 'shared.ts',
+        content: 'remote edit',
+        savedContent: 'orig',
+        collab: true,
+      });
+      publishCodeIdeUnsaved();
+      expect(getUnsavedNamesForTest()).toEqual(['local.ts', 'shared.ts']);
+
+      clearCollabDirtyBuffers();
+      expect(getUnsavedNamesForTest()).toEqual(['local.ts']);
+      expect(dirtyBufferCache.size).toBe(1);
+      dirtyBufferCache.clear();
+      publishCodeIdeUnsaved();
+
+      const merged = mergeHydratedTabs(
+        [
+          {
+            path: 'C:\\repo/src/foo.ts',
+            relativePath: 'src/foo.ts',
+            name: 'foo.ts',
+            content: 'edited handoff',
+            savedContent: 'orig',
+          },
+        ],
+        [
+          {
+            path: 'C:\\repo\\src\\foo.ts',
+            relativePath: 'src/foo.ts',
+            name: 'foo.ts',
+            content: 'orig',
+            savedContent: 'orig',
+          },
+          {
+            path: 'C:\\repo\\src\\bar.ts',
+            relativePath: 'src/bar.ts',
+            name: 'bar.ts',
+            content: 'bar',
+            savedContent: 'bar',
+          },
+        ],
+        'C:\\repo/src/foo.ts',
+        'C:\\repo\\src\\bar.ts'
+      );
+      expect(merged.tabs.map((t) => t.name)).toEqual(['foo.ts', 'bar.ts']);
+      expect(merged.tabs[0].content).toBe('edited handoff');
+      expect(merged.tabs.some((t) => t.path === merged.activeFilePath)).toBe(true);
+      expect(merged.activeFilePath).toBe('C:\\repo/src/foo.ts');
+    } finally {
+      (globalThis as unknown as { window?: unknown }).window = prevWindow;
+    }
+  });
 });
