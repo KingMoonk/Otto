@@ -143,9 +143,15 @@ const BUBBLE_STREAM_FLUSH_MS = 40;
  * Pub/sub for completed Code bubble turns when the originating `CodeIdeView` unmounted mid-turn
  * (e.g. user switched Code -> Chat -> Code). Appends only the finished message so steers survive.
  */
-const bubbleSyncListeners = new Set<(wsNorm: string, finishedMsg: ChatMessage) => void>();
-const notifyBubbleMessageFinished = (wsNorm: string, finishedMsg: ChatMessage) => {
-  for (const fn of bubbleSyncListeners) fn(wsNorm, finishedMsg);
+const bubbleSyncListeners = new Set<
+  (wsNorm: string, finishedMsg: ChatMessage, unconsumedSteers?: string[]) => void
+>();
+const notifyBubbleMessageFinished = (
+  wsNorm: string,
+  finishedMsg: ChatMessage,
+  unconsumedSteers?: string[]
+) => {
+  for (const fn of bubbleSyncListeners) fn(wsNorm, finishedMsg, unconsumedSteers);
 };
 
 /** Tracks which normalized workspace path currently owns local entries in `dirtyBufferCache`. */
@@ -832,14 +838,24 @@ export const CodeIdeView: React.FC = () => {
     }
     lastDirtyCacheWorkspace = wsNorm;
     const isGuestNow = () => collabStateRef.current.mode === 'joined';
+    // Clear stale messages from any previous workspace before async hydration starts.
+    setBubbleMessages([]);
     void api.getIdeState().then(async (saved) => {
       if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
       if (saved.copilotMode) setCopilotMode(saved.copilotMode);
-      if (saved.bubbleMessages && saved.bubbleMessages.length > 0) {
-        setBubbleMessages(saved.bubbleMessages);
-      } else {
-        setBubbleMessages([]);
-      }
+      setBubbleMessages((prev) => {
+        const savedList =
+          Array.isArray(saved.bubbleMessages) && saved.bubbleMessages.length > 0
+            ? saved.bubbleMessages
+            : [];
+        if (prev.length === 0) return savedList;
+        // Preserve replies that completed via bubbleSyncListeners while getIdeState() was in flight.
+        const merged = [...savedList];
+        for (const m of prev) {
+          if (!merged.some((x) => x.id === m.id)) merged.push(m);
+        }
+        return merged.slice(-40);
+      });
       // Always reopen files that still hold unsaved edits from before this view was unmounted,
       // scoped strictly to the current workspace.
       const cachedDirty = Array.from(dirtyBufferCache.values()).filter(
@@ -1949,11 +1965,25 @@ export const CodeIdeView: React.FC = () => {
 
   useEffect(() => {
     mountedRef.current = true;
-    const onBubbleFinished = (wsNorm: string, finishedMsg: ChatMessage) => {
+    const onBubbleFinished = (
+      wsNorm: string,
+      finishedMsg: ChatMessage,
+      unconsumedSteers?: string[]
+    ) => {
       if (wsNorm && activeWsNormRef.current === wsNorm) {
         setBubbleMessages((prev) =>
           prev.some((m) => m.id === finishedMsg.id) ? prev : [...prev, finishedMsg]
         );
+        if (unconsumedSteers?.length) {
+          const steerText = unconsumedSteers.join('\n\n');
+          if (autoContinueTimerRef.current) clearTimeout(autoContinueTimerRef.current);
+          autoContinueTimerRef.current = setTimeout(() => {
+            autoContinueTimerRef.current = null;
+            if (mountedRef.current && activeWsNormRef.current === wsNorm) {
+              sendBubblePromptRef.current?.(steerText, false);
+            }
+          }, 0);
+        }
       }
     };
     bubbleSyncListeners.add(onBubbleFinished);
@@ -2164,8 +2194,12 @@ export const CodeIdeView: React.FC = () => {
         }
       : undefined;
 
-    const persistDetachedReply = (finishedMsg: ChatMessage, fallbackHistory: ChatMessage[]) => {
-      notifyBubbleMessageFinished(turnWsNorm, finishedMsg);
+    const persistDetachedReply = (
+      finishedMsg: ChatMessage,
+      fallbackHistory: ChatMessage[],
+      unconsumedSteers?: string[]
+    ) => {
+      notifyBubbleMessageFinished(turnWsNorm, finishedMsg, unconsumedSteers);
       if (!isCollabGuest) {
         void api
           .getIdeState()
@@ -2200,7 +2234,7 @@ export const CodeIdeView: React.FC = () => {
       if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
         setBubbleMessages((prev) => (prev.some((m) => m.id === reply.id) ? prev : [...prev, reply]));
       } else {
-        persistDetachedReply(reply, nextHistory);
+        persistDetachedReply(reply, nextHistory, reply.unconsumedSteers);
       }
       // Late steers that arrived after the final step go out as the next Code turn (matching ChatPanel).
       if (reply.unconsumedSteers?.length && mountedRef.current && activeWsNormRef.current === turnWsNorm) {
@@ -3412,8 +3446,15 @@ export const CodeIdeView: React.FC = () => {
                           <ErrorFixBar
                             compact
                             raw={m.error}
+                            onNewChat={() => {
+                              setBubbleMessages([]);
+                              lastBubblePromptRef.current = null;
+                            }}
                             onRetry={
-                              mi === bubbleMessages.length - 1 && !bubbleBusy && lastBubblePromptRef.current
+                              mi === bubbleMessages.length - 1 &&
+                              !isCodeTurnBusy &&
+                              !streaming.active &&
+                              lastBubblePromptRef.current
                                 ? () => {
                                     const last = lastBubblePromptRef.current!;
                                     void sendBubblePrompt(last.text, last.mode, last.stride);
@@ -3429,7 +3470,11 @@ export const CodeIdeView: React.FC = () => {
                             }}
                           />
                         )}
-                        {m.role === 'assistant' && m.unfinished && mi === bubbleMessages.length - 1 && !bubbleBusy && (
+                        {m.role === 'assistant' &&
+                          m.unfinished &&
+                          mi === bubbleMessages.length - 1 &&
+                          !isCodeTurnBusy &&
+                          !streaming.active && (
                           <button
                             type="button"
                             onClick={() => void sendBubblePrompt(CONTINUE_PROMPT)}

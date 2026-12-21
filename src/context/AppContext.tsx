@@ -1652,8 +1652,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const res = await api.mergeGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
     if (res.ok && curId) {
-      const updated = sessionsRef.current.map((s) =>
-        s.id === curId
+      const removedNorm = cur.workspacePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const updated = sessionsRef.current.map((s) => {
+        const sNorm = (s.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const sameWorktree = s.id === curId || (s.workspaceKind === 'git-worktree' && sNorm === removedNorm);
+        return sameWorktree
           ? {
               ...s,
               workspacePath: cur.gitSourceRepo,
@@ -1662,8 +1665,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               gitSourceRepo: undefined,
               updatedAt: Date.now(),
             }
-          : s
-      );
+          : s;
+      });
       sessionsRef.current = updated;
       setSessions(updated);
       await api.saveSessions(updated);
@@ -1680,8 +1683,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const res = await api.discardGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
     if (curId) {
-      const updated = sessionsRef.current.map((s) =>
-        s.id === curId
+      const removedNorm = cur.workspacePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const updated = sessionsRef.current.map((s) => {
+        const sNorm = (s.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const sameWorktree = s.id === curId || (s.workspaceKind === 'git-worktree' && sNorm === removedNorm);
+        return sameWorktree
           ? {
               ...s,
               workspacePath: cur.gitSourceRepo,
@@ -1690,8 +1696,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               gitSourceRepo: undefined,
               updatedAt: Date.now(),
             }
-          : s
-      );
+          : s;
+      });
       sessionsRef.current = updated;
       setSessions(updated);
       await api.saveSessions(updated);

@@ -1266,10 +1266,17 @@ export const ChatPanel: React.FC = () => {
       }
       const text = input.trim();
       if (!text) return;
-      setInput('');
       const steered = await steerChat(text);
-      if (!steered) {
-        await sendChatMessage(text, { strideMode });
+      if (steered) {
+        setInput('');
+      } else {
+        // Turn may have just finished/aborted right before steer arrived; wait briefly for unwind before sending.
+        const sent = await sendChatMessage(text, { strideMode });
+        if (sent) {
+          setInput('');
+        } else {
+          setBusyNotice('Previous turn is still wrapping up — press Enter again in a moment to send.');
+        }
       }
       inputRef.current?.focus();
       return;

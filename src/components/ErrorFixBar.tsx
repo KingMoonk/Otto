@@ -8,12 +8,26 @@ import { explainError, FIX_LABELS, pickSmallerModel, type ErrorFix } from '../..
  * A failed turn in plain words, with one-click fixes. Rendered only on error replies, so its context
  * subscription does not touch the other (memoized) bubbles.
  */
-export default function ErrorFixBar({ raw, onRetry, compact = false }: { raw: string; onRetry?: () => void; compact?: boolean }) {
-  const { config, updateConfig, focusPanel, createNewSession, refreshOllama } = useApp();
+export default function ErrorFixBar({
+  raw,
+  onRetry,
+  onNewChat,
+  compact = false,
+}: {
+  raw: string;
+  onRetry?: () => void;
+  onNewChat?: () => void | Promise<void>;
+  compact?: boolean;
+}) {
+  const { config, updateConfig, focusPanel, setViewMode, createNewSession, refreshOllama } = useApp();
   const [busy, setBusy] = useState<ErrorFix | null>(null);
   const [note, setNote] = useState('');
   const help = explainError(raw);
   const api = getApi();
+  const openModelsPanel = () => {
+    setViewMode('chat');
+    focusPanel('models');
+  };
 
   const run = async (fix: ErrorFix) => {
     setBusy(fix);
@@ -33,7 +47,7 @@ export default function ErrorFixBar({ raw, onRetry, compact = false }: { raw: st
         const next = pickSmallerModel(config?.activeModel || '', status.installedModels);
         if (!next) {
           setNote('No smaller model is installed. Open Models to download one.');
-          focusPanel('models');
+          openModelsPanel();
         } else {
           await updateConfig((prev) => ({ ...prev, activeModel: next }));
           setNote(`Switched to ${next}.`);
@@ -41,12 +55,15 @@ export default function ErrorFixBar({ raw, onRetry, compact = false }: { raw: st
         }
       } else if (fix === 'pull_model' && help.model) {
         setNote(`Downloading ${help.model}… (progress is in Models)`);
-        focusPanel('models');
+        openModelsPanel();
         const r = await api.ollamaPull(help.model);
         setNote(r.ok ? `${help.model} is ready.` : `Download failed: ${r.error || 'unknown error'}`);
         if (r.ok) onRetry?.();
-      } else if (fix === 'pick_model') focusPanel('models');
-      else if (fix === 'new_chat') await createNewSession();
+      } else if (fix === 'pick_model') openModelsPanel();
+      else if (fix === 'new_chat') {
+        if (onNewChat) await onNewChat();
+        else await createNewSession();
+      }
     } finally {
       setBusy(null);
     }
