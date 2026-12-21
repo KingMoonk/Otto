@@ -141,11 +141,11 @@ const BUBBLE_STREAM_FLUSH_MS = 40;
 
 /**
  * Pub/sub for completed Code bubble turns when the originating `CodeIdeView` unmounted mid-turn
- * (e.g. user switched Code -> Chat -> Code). Guarantees finished replies persist and appear live.
+ * (e.g. user switched Code -> Chat -> Code). Appends only the finished message so steers survive.
  */
-const bubbleSyncListeners = new Set<(wsNorm: string, msgs: ChatMessage[]) => void>();
-const notifyBubbleMessagesSynced = (wsNorm: string, msgs: ChatMessage[]) => {
-  for (const fn of bubbleSyncListeners) fn(wsNorm, msgs);
+const bubbleSyncListeners = new Set<(wsNorm: string, finishedMsg: ChatMessage) => void>();
+const notifyBubbleMessageFinished = (wsNorm: string, finishedMsg: ChatMessage) => {
+  for (const fn of bubbleSyncListeners) fn(wsNorm, finishedMsg);
 };
 
 /** Tracks which normalized workspace path currently owns local entries in `dirtyBufferCache`. */
@@ -1936,22 +1936,25 @@ export const CodeIdeView: React.FC = () => {
   const goalRef = useRef(goal);
   goalRef.current = goal;
   const mountedRef = useRef(true);
+  const activeWsNormRef = useRef('');
+  activeWsNormRef.current = dirtyKey(config?.workspacePath || '');
   const autoContinueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const isCodeTurnBusy = bubbleBusy || externalTurnActive;
 
   useEffect(() => {
     mountedRef.current = true;
-    const onBubbleSync = (wsNorm: string, msgs: ChatMessage[]) => {
-      const curWs = dirtyKey(config?.workspacePath || '');
-      if (wsNorm && curWs && wsNorm === curWs) {
-        setBubbleMessages(msgs);
+    const onBubbleFinished = (wsNorm: string, finishedMsg: ChatMessage) => {
+      if (wsNorm && activeWsNormRef.current === wsNorm) {
+        setBubbleMessages((prev) =>
+          prev.some((m) => m.id === finishedMsg.id) ? prev : [...prev, finishedMsg]
+        );
       }
     };
-    bubbleSyncListeners.add(onBubbleSync);
+    bubbleSyncListeners.add(onBubbleFinished);
     return () => {
       mountedRef.current = false;
-      bubbleSyncListeners.delete(onBubbleSync);
+      bubbleSyncListeners.delete(onBubbleFinished);
       if (autoContinueTimerRef.current) {
         clearTimeout(autoContinueTimerRef.current);
         autoContinueTimerRef.current = null;
@@ -1959,7 +1962,7 @@ export const CodeIdeView: React.FC = () => {
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
     };
-  }, [config?.workspacePath]);
+  }, []);
   /** Unfinished turns continued automatically since the user's last own message. */
   const autoContinueCountRef = useRef(0);
   const bubbleStartedAtRef = useRef(Date.now());
@@ -2031,6 +2034,11 @@ export const CodeIdeView: React.FC = () => {
     const btwMatch = trimmed.match(/^\/btw(?:\s+([\s\S]+))?$/i);
     if (btwMatch) {
       const sideQuestion = (btwMatch[1] || '').trim();
+      if (sideQuestion && (streamingActiveRef.current || isCodeTurnBusy)) {
+        if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
+        setBubbleStreamStatus('Otto is currently busy — wait for the active turn to finish or click Stop before sending a /btw question.');
+        return;
+      }
       setBubbleOpen(false);
       await openSideChatSplit('right');
       if (sideQuestion) {
@@ -2131,13 +2139,23 @@ export const CodeIdeView: React.FC = () => {
       : undefined;
 
     const turnWsNorm = dirtyKey(config?.workspacePath || '');
-    const persistDetachedReply = (finalMsgs: ChatMessage[]) => {
-      const capped = finalMsgs.slice(-40);
-      notifyBubbleMessagesSynced(turnWsNorm, capped);
+    const persistDetachedReply = (finishedMsg: ChatMessage, fallbackHistory: ChatMessage[]) => {
+      notifyBubbleMessageFinished(turnWsNorm, finishedMsg);
       if (!isCollabGuest) {
         void api
           .getIdeState()
-          .then((st) => api.saveIdeState({ ...st, bubbleMessages: capped }))
+          .then((st) => {
+            // Never overwrite a different workspace's saved IDE state if workspace changed mid-turn.
+            if (dirtyKey(st.workspacePath || '') !== turnWsNorm) return;
+            const base =
+              Array.isArray(st.bubbleMessages) && st.bubbleMessages.length > 0
+                ? st.bubbleMessages
+                : fallbackHistory;
+            const merged = base.some((m) => m.id === finishedMsg.id)
+              ? base
+              : [...base, finishedMsg];
+            return api.saveIdeState({ ...st, bubbleMessages: merged.slice(-40) });
+          })
           .catch(() => {});
       }
     };
@@ -2153,24 +2171,26 @@ export const CodeIdeView: React.FC = () => {
         activeFile: activeFileCtx,
         collabRemote: ownOttoOnHost || undefined,
       });
-      const finalMsgs = [...nextHistory, reply];
-      if (mountedRef.current) {
-        setBubbleMessages((prev) => [...prev, reply]);
+      if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
+        setBubbleMessages((prev) => (prev.some((m) => m.id === reply.id) ? prev : [...prev, reply]));
       } else {
-        persistDetachedReply(finalMsgs);
+        persistDetachedReply(reply, nextHistory);
       }
       {
         const n = autoContinueCountRef.current;
         const curGoal = goalRef.current;
         if (
           mountedRef.current &&
+          activeWsNormRef.current === turnWsNorm &&
           shouldAutoContinue(reply, n, Boolean(curGoal && curGoal.status === 'active' && curGoal.sessionId === bubbleSessionId))
         ) {
           autoContinueCountRef.current = n + 1;
           if (autoContinueTimerRef.current) clearTimeout(autoContinueTimerRef.current);
           autoContinueTimerRef.current = setTimeout(() => {
             autoContinueTimerRef.current = null;
-            if (mountedRef.current) sendBubblePromptRef.current?.(CONTINUE_PROMPT, true);
+            if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
+              sendBubblePromptRef.current?.(CONTINUE_PROMPT, true);
+            }
           }, 800);
         }
       }
@@ -2200,10 +2220,10 @@ export const CodeIdeView: React.FC = () => {
         error: cleanErr,
         timestamp: Date.now(),
       };
-      if (mountedRef.current) {
-        setBubbleMessages((prev) => [...prev, errMsg]);
+      if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
+        setBubbleMessages((prev) => (prev.some((m) => m.id === errMsg.id) ? prev : [...prev, errMsg]));
       } else {
-        persistDetachedReply([...nextHistory, errMsg]);
+        persistDetachedReply(errMsg, nextHistory);
       }
       lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
       goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
@@ -2485,7 +2505,7 @@ export const CodeIdeView: React.FC = () => {
   }, [awareness, liveEditHighlight, activeTab]);
 
   const showMagmaThinking = Boolean(
-    (bubbleBusy && bubbleStreamThinking && !bubbleStreamText) ||
+    (isCodeTurnBusy && bubbleStreamThinking && !bubbleStreamText) ||
       (awareness?.active && awareness.action === 'thinking')
   );
   const showGreenGlimmer = Boolean(!showMagmaThinking && (awareness?.active || liveEditHighlight));
@@ -3267,7 +3287,7 @@ export const CodeIdeView: React.FC = () => {
                       />
                     )}
                   </>
-                ) : bubbleMessages.length === 0 && !bubbleBusy ? (
+                ) : bubbleMessages.length === 0 && !isCodeTurnBusy ? (
                   <div className="space-y-2 py-1">
                     <p className="text-[11px] text-slate-400 leading-relaxed">
                       <span className="text-emerald-300 font-medium">
@@ -4633,7 +4653,7 @@ export const CodeIdeView: React.FC = () => {
               className={`absolute bottom-9 right-4 z-30 pl-2 pr-3 py-1 rounded-full backdrop-blur-xl shadow-xl flex items-center gap-2 text-xs font-medium cursor-pointer transition ${
                 showMagmaThinking
                   ? 'thinking-magma-aura bg-[#1a0b07]/95 text-orange-100'
-                  : bubbleBusy || awareness?.active
+                  : isCodeTurnBusy || awareness?.active
                     ? 'action-emerald-aura bg-[#0a1914]/95 text-emerald-100'
                     : 'composer-idle-breathe bg-[var(--sa-panel)]/95 text-zinc-200 hover:border-[var(--sa-border-strong)]'
               }`}
@@ -4645,7 +4665,7 @@ export const CodeIdeView: React.FC = () => {
                     ? 'asking'
                     : showMagmaThinking
                       ? 'thinking'
-                      : bubbleBusy || awareness?.active
+                      : isCodeTurnBusy || awareness?.active
                         ? 'working'
                         : 'idle'
                 }

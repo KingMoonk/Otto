@@ -1196,6 +1196,14 @@ export const ChatPanel: React.FC = () => {
     const btwMatch = input.trim().match(/^\/btw(?:\s+([\s\S]+))?$/i);
     if (btwMatch) {
       const sideQuestion = (btwMatch[1] || '').trim();
+      if (sideQuestion && (streaming.active || externalTurnActive)) {
+        setBusyNotice(
+          externalTurnActive
+            ? 'Otto is currently busy in Code mode — wait for that turn to finish or stop it before asking a /btw question.'
+            : 'Otto is currently busy with a turn — wait for it to finish or stop it before asking a /btw question.'
+        );
+        return;
+      }
       await takeComposer(async (_raw, imgs, mentionCtx) => {
         await openSideChatSplit('right');
         if (sideQuestion) {

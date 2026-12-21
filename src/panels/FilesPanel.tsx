@@ -40,16 +40,26 @@ export const FilesPanel: React.FC = () => {
   const editorContentRef = useRef(editorContent);
   editorContentRef.current = editorContent;
 
-  // Report unsaved edits to the close/quit guard. Left registered on unmount (the buffer would
-  // otherwise be lost silently), so "Save all and quit" can still write it.
+  // Report unsaved edits to the close/quit guard. Clear on unmount or workspace switch so a
+  // stale unmounted buffer closure can never overwrite newer edits saved in Code mode on quit.
   const registeredUnsavedRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (registeredUnsavedRef.current) {
+        registeredUnsavedRef.current = false;
+        clearUnsavedSource('files-panel');
+      }
     };
   }, []);
+  useEffect(() => {
+    if (registeredUnsavedRef.current) {
+      registeredUnsavedRef.current = false;
+      clearUnsavedSource('files-panel');
+    }
+  }, [config?.workspacePath]);
   useEffect(() => {
     if (dirty && selectedFile && !readError) {
       const target = selectedFile;
