@@ -18,6 +18,8 @@
     "build:start": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "vitest run",
+    "bench": "node bench/run.mjs",
+    "bench:check": "node bench/run.mjs check",
     "check:models": "node scripts/check-model-catalog.mjs",
     "eval:models": "node scripts/eval-local-models.mjs",
     "pack": "npm run build && electron-builder --dir",

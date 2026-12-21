@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import type {
+  ActiveFileContext,
   AgentConfig,
   AgentStrideMode,
   ChatImageAttachment,
@@ -61,6 +62,8 @@ export interface CliArgs {
   noThinking: boolean;
   help: boolean;
   version: boolean;
+  /** A file to treat as the one open in the editor (path relative to the work folder). */
+  activeFile?: string;
   /** Hidden: run the interactive chat even without a terminal (scripted tests). */
   repl: boolean;
   error?: string;
@@ -119,6 +122,9 @@ export function parseCliArgs(argv: string[]): CliArgs {
       case '--yes':
         out.yes = true;
         break;
+      case '--active-file':
+        out.activeFile = next();
+        break;
       case '--repl':
         out.repl = true;
         break;
@@ -149,6 +155,7 @@ Options
   -c, --continue        continue the most recent chat in this folder
   -r, --resume [id]     resume a chat by id (or pick from a list)
   -y, --yes             allow tool calls that would ask for approval
+      --active-file <path>  treat this file as open in the editor
       --no-thinking     turn model thinking off for this run
   -v, --version         print the version
   -h, --help            this help
@@ -271,6 +278,22 @@ export async function main(argv: string[]): Promise<number> {
   if (!fs.existsSync(ws) || !fs.statSync(ws).isDirectory()) {
     console.error(`Not a folder: ${ws}`);
     return 2;
+  }
+
+  let activeFile: ActiveFileContext | undefined;
+  if (args.activeFile) {
+    const full = path.resolve(ws, args.activeFile);
+    try {
+      activeFile = {
+        path: full,
+        relativePath: path.relative(ws, full).replace(/\\/g, '/'),
+        language: path.extname(full).slice(1) || 'text',
+        content: fs.readFileSync(full, 'utf8'),
+      };
+    } catch {
+      console.error(`Can't read --active-file: ${full}`);
+      return 2;
+    }
   }
 
   // Piped stdin with -p (or no TTY) supplies the prompt.
@@ -559,6 +582,7 @@ export async function main(argv: string[]): Promise<number> {
         userPrompt: text,
         attachments,
         images: images.length ? images : undefined,
+        activeFile,
         strideMode: stride || cfg.strideMode || 'instinct',
         callbacks: {
           onToken: (t) => {

@@ -42,8 +42,10 @@ export async function startProxy({ upstream, seed }) {
           if (json.messages?.length || json.prompt) {
             const callIndex = index++;
             json.options = { ...json.options, seed: callSeed(seed, callIndex) };
+            const { seed: _seed, ...options } = json.options;
+            const inputHash = crypto.createHash('sha256').update(JSON.stringify({ ...json, options })).digest('hex').slice(0, 16);
             call = {
-              index: callIndex, path: url.pathname, model: json.model, seed: json.options.seed,
+              inputHash, index: callIndex, path: url.pathname, model: json.model, seed: json.options.seed,
               numCtx: json.options.num_ctx ?? null, messages: json.messages?.length ?? 0,
               tools: json.tools?.length ?? 0, status: 0, promptTokens: 0, evalTokens: 0,
               loadMs: 0, promptMs: 0, evalMs: 0, wallMs: 0, doneReason: null, completed: false, error: null,
