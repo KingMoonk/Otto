@@ -79,6 +79,10 @@ export const FilesPanel: React.FC = () => {
             return false;
           }
         },
+        discard: () => {
+          registeredUnsavedRef.current = false;
+          if (mountedRef.current) setDirty(false);
+        },
       });
     } else if (registeredUnsavedRef.current) {
       registeredUnsavedRef.current = false;
@@ -223,9 +227,6 @@ export const FilesPanel: React.FC = () => {
   };
 
   const handlePickFolder = async () => {
-    if (dirtyRef.current && !window.confirm('Discard unsaved changes and switch workspace?')) {
-      return;
-    }
     const chosen = await pickWorkspaceForActiveSession();
     if (chosen) {
       openReqRef.current++;

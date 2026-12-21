@@ -1,3 +1,4 @@
+import { keepUserSafetyChoices } from '../shared/safetyPresets';
 import {
   app,
   BrowserWindow,
@@ -2564,7 +2565,7 @@ function applyAgentPack(pack: AgentPack): { ok: boolean; error?: string } {
       assistantNickname: pack.assistantNickname || cfg.assistantNickname,
       systemPrompt: pack.systemPrompt || cfg.systemPrompt,
       safety: pack.safetyPreset
-        ? { ...buildSafetyPreset(pack.safetyPreset, cfg.workspacePath), alwaysAllowed: cfg.safety.alwaysAllowed }
+        ? { ...buildSafetyPreset(pack.safetyPreset, cfg.workspacePath), ...keepUserSafetyChoices(cfg.safety) }
         : cfg.safety,
       mcpServers:
         pack.mcpServers && pack.mcpServers.length > 0

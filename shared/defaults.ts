@@ -1885,6 +1885,7 @@ export function buildSafetyPreset(preset: SafetyPreset, workspacePath: string): 
     requireApprovalForWrite: preset === 'strict',
     requireApprovalForShell: preset !== 'autonomous',
     requireApprovalForNetwork: preset === 'strict',
+    allowInlineCode: true,
     maxToolStepsPerTurn: preset === 'strict' ? 4 : preset === 'balanced' ? 10 : 14,
     writesAllowedByDefault: true,
     powerConfirmDefaulted: true,

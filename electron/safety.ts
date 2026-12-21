@@ -1,6 +1,8 @@
 import { slashHelpText } from '../shared/slashCommands';
 import fs from 'node:fs';
 import path from 'node:path';
+import { keepUserSafetyChoices } from '../shared/safetyPresets';
+import { runsInlineCode } from './inlineCode';
 import { getDefaultSpillDir } from './toolOutputCompressor';
 import type {
   AgentConfig,
@@ -302,6 +304,16 @@ export class SafetyEngine {
         };
       }
 
+      // The user turned one-line code off, so allowlists such as `python ` must not let it through.
+      if (safety.allowInlineCode === false && runsInlineCode(cmd)) {
+        return {
+          decision: 'ask',
+          riskLevel: 'medium',
+          forceAsk: true,
+          reason: `This runs one-line code: "${cmd.slice(0, 80)}". You chose to be asked first (Permissions & Safety).`,
+        };
+      }
+
       const userPrefixes = allowOverrides
         ? userAllowed.filter((a) => a.startsWith('shell:')).map((a) => a.slice(6))
         : [];
@@ -411,7 +423,7 @@ export class SafetyEngine {
           const preset: SafetyPreset = arg === 'yolo' ? 'autonomous' : (arg as SafetyPreset);
           const next: AgentConfig = {
             ...cfg,
-            safety: { ...buildSafetyPreset(preset, cfg.workspacePath), alwaysAllowed: cfg.safety.alwaysAllowed },
+            safety: { ...buildSafetyPreset(preset, cfg.workspacePath), ...keepUserSafetyChoices(cfg.safety) },
           };
           this.store.saveConfig(next);
           this.recordAudit('/safety', preset, 'allowed', `Preset switched to ${preset} via shell`);

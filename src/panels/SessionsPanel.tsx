@@ -113,10 +113,11 @@ export const SessionsPanel: React.FC = () => {
       return;
     }
     setSubBusyError(null);
+    const newId = await createNewSession({ parentId, brief: brief || undefined });
+    if (!newId) return;
     setAddingUnder(null);
     setBriefDraft('');
     expandParent(parentId);
-    await createNewSession({ parentId, brief: brief || undefined });
     focusPanel('chat');
     // With a task, the sub-session starts on it right away.
     if (brief) void sendChatMessage(brief, { strideMode: config?.strideMode });

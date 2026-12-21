@@ -1,4 +1,4 @@
-import { SAFETY_PRESET_INFO } from '../../shared/safetyPresets';
+import { keepUserSafetyChoices, SAFETY_PRESET_INFO } from '../../shared/safetyPresets';
 import React, { useState } from 'react';
 import {
   Brain,
@@ -95,7 +95,7 @@ export const PermissionsPanel: React.FC = () => {
   const handlePreset = async (preset: SafetyPreset) => {
     await updateConfig((c) => ({
       ...c,
-      safety: { ...buildSafetyPreset(preset, c.workspacePath), alwaysAllowed: c.safety.alwaysAllowed },
+      safety: { ...buildSafetyPreset(preset, c.workspacePath), ...keepUserSafetyChoices(c.safety) },
     }));
   };
 
@@ -391,6 +391,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 { key: 'requireApprovalForWrite', label: 'Require approval before editing/writing files' },
                 { key: 'requireApprovalForShell', label: 'Require approval for non-allowlisted shell commands' },
                 { key: 'requireApprovalForNetwork', label: 'Require approval for web_fetch / HTTP requests' },
+                { key: 'allowInlineCode', label: 'Run one-line code without asking (python -c, node -e)' },
               ].map((item) => (
                 <label key={item.key} className="flex items-center gap-2 cursor-pointer text-slate-200">
                   <input

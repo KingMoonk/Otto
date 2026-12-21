@@ -166,12 +166,21 @@ export const GitSidebarView: React.FC<Props> = ({
                       <span className="font-mono text-[11px] text-zinc-200 truncate">{rel}</span>
                     </button>
                     <button
+                      disabled={gitBusy}
                       onClick={async () => {
-                        if (isStaged) await api.gitUnstage([rel]);
-                        else await api.gitStage([rel]);
-                        setGitStatus(await api.getGitStatus());
+                        setGitBusy(true);
+                        setGitNotice('');
+                        try {
+                          if (isStaged) await api.gitUnstage([rel]);
+                          else await api.gitStage([rel]);
+                          setGitStatus(await api.getGitStatus());
+                        } catch (err) {
+                          setGitNotice(err instanceof Error ? err.message : 'Unable to update file staging.');
+                        } finally {
+                          setGitBusy(false);
+                        }
                       }}
-                      className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 disabled:opacity-40 ${
                         isStaged
                           ? 'bg-emerald-500/20 text-emerald-300'
                           : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'

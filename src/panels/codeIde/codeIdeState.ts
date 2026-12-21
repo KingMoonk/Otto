@@ -41,6 +41,9 @@ export function publishCodeIdeUnsaved(): void {
   setUnsavedSource('code-ide', {
     names: Array.from(dirtyBufferCache.values()).map((b) => b.relativePath || b.name),
     save: saveCachedDirtyBuffers,
+    discard: () => {
+      dirtyBufferCache.clear();
+    },
   });
 }
 
