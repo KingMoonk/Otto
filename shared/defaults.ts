@@ -327,7 +327,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'system_info',
     name: 'system_info',
-    description: 'Get live GPU VRAM (RTX 4060), RAM, CPU, and active Ollama model status.',
+    description: 'Get live GPU VRAM, RAM, CPU, and active Ollama model status.',
     category: 'system',
     builtin: true,
     enabled: true,
@@ -341,7 +341,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'note_save',
     name: 'note_save',
-    description: 'Save a persistent named note into SimpleAgent scratchpad memory.',
+    description: 'Save a persistent named note into Otto scratchpad memory.',
     category: 'memory',
     builtin: true,
     enabled: true,
@@ -1077,7 +1077,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
     id: 'app_switch_mode',
     name: 'app_switch_mode',
     description:
-      'Switch SimpleAgent between Chat Mode and Code IDE Mode (and optionally open a specific file/line or carry context into Code Mode).',
+      'Switch Otto between Chat Mode and Code IDE Mode (and optionally open a specific file/line or carry context into Code Mode).',
     category: 'system',
     builtin: true,
     enabled: true,
@@ -1129,7 +1129,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'app_set_model',
     name: 'app_set_model',
-    description: 'Change the active Ollama model, context window size (numCtx), or Thinking toggle live in SimpleAgent.',
+    description: 'Change the active Ollama model, context window size (numCtx), or Thinking toggle live in Otto.',
     category: 'system',
     builtin: true,
     enabled: true,
@@ -1147,7 +1147,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'app_open_panel',
     name: 'app_open_panel',
-    description: 'Open or focus a SimpleAgent workspace panel or Settings section (models, tools, graphify, files, shell, voice, permissions, settings).',
+    description: 'Open or focus an Otto workspace panel or Settings section (models, tools, graphify, files, shell, voice, permissions, settings).',
     category: 'system',
     builtin: true,
     enabled: true,
@@ -1168,7 +1168,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'app_open_file',
     name: 'app_open_file',
-    description: 'Open any workspace file directly inside SimpleAgent Code Canvas at an optional line number.',
+    description: 'Open any workspace file directly inside Otto Code Canvas at an optional line number.',
     category: 'filesystem',
     builtin: true,
     enabled: true,
@@ -2039,12 +2039,12 @@ export const BUILTIN_AGENT_PACKS: AgentPack[] = [
     id: 'pack-python-data',
     name: 'Python & Data Science Studio',
     description: 'Tuned for Python scripts, pandas/PyTorch debugging, and quick CSV/JSON inspection tools.',
-    author: 'SimpleAgent',
-    assistantName: 'PyRabbit',
+    author: 'Otto',
+    assistantName: 'Otto Py',
     assistantNickname: 'Py',
     recommendedModel: 'qwen3.5:9b',
     safetyPreset: 'balanced',
-    systemPrompt: `You are PyRabbit, a sharp local Python & Data Science companion.
+    systemPrompt: `You are Otto Py, a sharp local Python & Data Science companion.
 - Inspect datasets, virtual environments, and tracebacks before proposing surgical fixes.
 - Prefer vectorized numpy/pandas and clean type hints. Always cite exact file:line numbers.`,
     customTools: [
@@ -2077,7 +2077,7 @@ return { totalLines: lines.length, header: lines[0] || '', preview: lines.slice(
     id: 'pack-security-auditor',
     name: 'Local Security & Code Auditor',
     description: 'Read-only strict audit preset focused on secrets, injection risks, and auth checks.',
-    author: 'SimpleAgent',
+    author: 'Otto',
     assistantName: 'Sentinel',
     assistantNickname: 'Sentinel',
     recommendedModel: 'qwen3.5:9b',

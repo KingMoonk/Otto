@@ -7,6 +7,7 @@ import {
   StreamingSpeechQueue,
   VoiceRecorder,
 } from '../lib/voiceClient';
+import { formatVoiceHotkey } from './SettingsModal';
 
 type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'error';
 
@@ -18,7 +19,7 @@ export const VoiceHud: React.FC = () => {
   const [level, setLevel] = useState(0);
   const [transcript, setTranscript] = useState('');
   const [replyText, setReplyText] = useState('');
-  const hotkeyLabel = config?.voice.hotkey || 'Ctrl+Shift+Space';
+  const hotkeyLabel = formatVoiceHotkey(config?.voice.hotkey);
   const [metaText, setMetaText] = useState('');
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
@@ -98,7 +99,7 @@ export const VoiceHud: React.FC = () => {
         const text = res.text.trim();
         if (!text) {
           setPhaseNow('idle');
-          setMetaText(`No speech detected. Press ${configRef.current?.voice.hotkey || 'Ctrl+Shift+Space'} to try again.`);
+          setMetaText(`No speech detected. Press ${formatVoiceHotkey(configRef.current?.voice.hotkey)} to try again.`);
           return;
         }
         setTranscript(text);
@@ -224,7 +225,7 @@ export const VoiceHud: React.FC = () => {
         <div className="drag-region px-3.5 py-2 border-b border-slate-800/80 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="text-xs font-semibold text-white">SimpleAgent Voice Companion</span>
+            <span className="text-xs font-semibold text-white">Otto Voice Companion</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-indigo-300">
               {config?.intelligence.dualModelRouting
                 ? config.intelligence.fastModel

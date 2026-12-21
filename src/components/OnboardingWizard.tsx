@@ -88,11 +88,15 @@ export const OnboardingWizard: React.FC = () => {
   const canTrySample = ollamaStatus.online && activeInstalled && Boolean(config?.workspacePath);
 
   const handleStartOllama = async () => {
+    if (startingOllama) return;
     setStartingOllama(true);
     setOllamaError(null);
     try {
-      await api.ollamaStart();
+      const res = await api.ollamaStart();
       await refreshOllama();
+      if (!res.started) {
+        setOllamaError(res.message || 'Could not start Ollama.');
+      }
     } catch (err) {
       setOllamaError(err instanceof Error ? err.message : String(err));
     } finally {

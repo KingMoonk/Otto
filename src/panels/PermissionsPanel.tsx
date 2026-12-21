@@ -286,7 +286,7 @@ prompt = ChatPromptTemplate.from_messages([
 ])
 
 chain = prompt | llm
-print(chain.invoke({"input": "Hello from SimpleAgent + LangChain!"}).content)
+print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
 `;
 
   return (
@@ -735,7 +735,7 @@ print(chain.invoke({"input": "Hello from SimpleAgent + LangChain!"}).content)
                     )}
                     <option value={2048}>2048 (2K — Ultra-low VRAM / fastest)</option>
                     <option value={4096}>4096 (4K — Great for 8GB + Whisper CUDA)</option>
-                    <option value={8192}>8192 (8K — Recommended RTX 4060 8GB sweet spot)</option>
+                    <option value={8192}>8192 (8K — Recommended 8GB VRAM sweet spot)</option>
                     <option value={12288}>12288 (12K — Extended 8GB / 4B-8B)</option>
                     <option value={16384}>16384 (16K — Best for 3B/4B models)</option>
                     <option value={32768}>32768 (32K — May spill KV cache to 32GB RAM)</option>
@@ -782,7 +782,7 @@ print(chain.invoke({"input": "Hello from SimpleAgent + LangChain!"}).content)
             {/* Dual-Model Routing & Intelligence Modulators */}
             <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 space-y-3 text-xs">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-fuchsia-300">
-                Small-Model Intelligence Modulators (RTX 4060 8GB Optimization)
+                Small-Model Intelligence Modulators (8GB VRAM Optimization)
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <label className="space-y-1">
@@ -1374,7 +1374,7 @@ print(chain.invoke({"input": "Hello from SimpleAgent + LangChain!"}).content)
                 <div>
                   <h3 className="text-sm font-semibold text-white">LangChain & LangServe Bridge</h3>
                   <p className="text-[11px] text-slate-400">
-                    Connect a local LangServe runnable as an agent tool or export your active SimpleAgent brain to LangChain Python.
+                    Connect a local LangServe runnable as an agent tool or export your active Otto brain to LangChain Python.
                   </p>
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer">

@@ -27,6 +27,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { OmniMechMascot } from './OmniMechMascot';
+import { formatVoiceHotkey } from './SettingsModal';
 
 export const Titlebar: React.FC = () => {
   const {
@@ -119,14 +120,21 @@ export const Titlebar: React.FC = () => {
     };
   }, [rabbitsMenuOpen]);
 
+  useEffect(() => {
+    if (ollamaStatus.online) setOllamaStartError(null);
+  }, [ollamaStatus.online]);
+
   // Starting Ollama takes a few seconds; show progress and surface failures instead of a dead button.
   const handleStartOllama = async () => {
     if (startingOllama) return;
     setStartingOllama(true);
     setOllamaStartError(null);
     try {
-      await api.ollamaStart();
+      const res = await api.ollamaStart();
       await refreshOllama();
+      if (!res.started) {
+        setOllamaStartError(res.message || 'Could not start Ollama.');
+      }
     } catch (err) {
       setOllamaStartError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -407,7 +415,7 @@ export const Titlebar: React.FC = () => {
 
       {/* Right: Top-Right Thread Nav + Ottobots + Telemetry + Window Controls */}
       <div className="no-drag flex items-center gap-1 shrink-0">
-        {/* Top-Right Thread Navigation: Instant Back-to-Jack & Prev/Next Thread Swap */}
+        {/* Top-Right Thread Navigation: Instant Back-to-Otto & Prev/Next Thread Swap */}
         {activeRabbit && (
           <button
             type="button"
@@ -689,28 +697,48 @@ export const Titlebar: React.FC = () => {
         </div>
 
         {!ollamaStatus.online && (
-          <button
-            type="button"
-            onClick={() => void handleStartOllama()}
-            disabled={startingOllama}
-            className={`flex items-center gap-1.5 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-70 disabled:cursor-wait border text-[11px] transition ${
-              ollamaStartError ? 'border-rose-500/50 text-rose-200' : 'border-zinc-700 text-amber-200'
-            }`}
-            title={
-              ollamaStartError
-                ? `Couldn't start Ollama: ${ollamaStartError}. Is Ollama installed? Click to retry.`
-                : 'Ollama is offline — click to start the local Ollama server'
-            }
-          >
-            {startingOllama ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <Play className="w-3 h-3 fill-current" />
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => void handleStartOllama()}
+              disabled={startingOllama}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-70 disabled:cursor-wait border text-[11px] transition ${
+                ollamaStartError ? 'border-rose-500/50 text-rose-200' : 'border-zinc-700 text-amber-200'
+              }`}
+              title={
+                ollamaStartError
+                  ? `Couldn't start Ollama: ${ollamaStartError}. Click to retry.`
+                  : 'Ollama is offline — click to start the local Ollama server'
+              }
+            >
+              {startingOllama ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Play className="w-3 h-3 fill-current" />
+              )}
+              <span className="hidden md:inline">
+                {startingOllama ? 'Starting…' : ollamaStartError ? 'Retry Ollama' : 'Start Ollama'}
+              </span>
+            </button>
+            {ollamaStartError && (
+              <div
+                role="alert"
+                className="absolute right-0 top-9 z-50 w-72 max-w-[calc(100vw-1rem)] rounded-lg bg-[#161118] border border-rose-500/45 shadow-xl px-2.5 py-2 text-[11px] text-rose-200 flex items-start justify-between gap-2"
+              >
+                <span className="leading-snug break-words min-w-0">
+                  Couldn&apos;t start Ollama: {ollamaStartError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOllamaStartError(null)}
+                  className="p-0.5 rounded hover:bg-rose-500/20 text-rose-300 shrink-0"
+                  aria-label="Dismiss Ollama start error"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
             )}
-            <span className="hidden md:inline">
-              {startingOllama ? 'Starting…' : ollamaStartError ? 'Retry Ollama' : 'Start Ollama'}
-            </span>
-          </button>
+          </div>
         )}
 
         {nextTimer && (
@@ -729,7 +757,7 @@ export const Titlebar: React.FC = () => {
           aria-label="Settings"
           onClick={() => openSettings('general')}
           className="p-1.5 rounded-md bg-[var(--sa-surface)] hover:bg-white/10 border border-[var(--sa-border)] text-[var(--sa-text-muted)] hover:text-[var(--sa-text)] transition"
-          title="Settings, Themes & Docs (Ctrl+, • F1 for Manual • Ctrl+Shift+Space for Voice)"
+          title={`Settings, Themes & Docs (Ctrl+, • F1 for Manual • ${formatVoiceHotkey(config?.voice?.hotkey)} for Voice)`}
         >
           <Settings className="w-3.5 h-3.5" />
         </button>

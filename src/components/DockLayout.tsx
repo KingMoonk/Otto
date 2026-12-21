@@ -248,6 +248,7 @@ const LayoutBranch: React.FC<LayoutBranchProps> = (props) => {
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
       dragCleanupRef.current = null;
     };
     const onUp = () => {
@@ -259,6 +260,7 @@ const LayoutBranch: React.FC<LayoutBranchProps> = (props) => {
     dragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const nudgeDivider = (dividerIndex: number, deltaPct: number) => {

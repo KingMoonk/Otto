@@ -137,6 +137,17 @@ import {
 import { GitSidebarView } from './codeIde/GitSidebarView';
 import { QuickOpenModal } from './codeIde/QuickOpenModal';
 
+const BUBBLE_STREAM_FLUSH_MS = 40;
+
+/** Tracks which normalized workspace path currently owns local entries in `dirtyBufferCache`. */
+let lastDirtyCacheWorkspace = '';
+
+const isPathInWorkspace = (filePath: string, workspaceNorm: string): boolean => {
+  if (!workspaceNorm) return false;
+  const norm = dirtyKey(filePath);
+  return norm === workspaceNorm || norm.startsWith(`${workspaceNorm}/`);
+};
+
 const MODE_META: Record<
   CodeCopilotMode,
   { label: string; desc: string; icon: React.ReactNode; activeCls: string }
@@ -560,6 +571,9 @@ export const CodeIdeView: React.FC = () => {
   useEffect(() => {
     if (isCollabGuest) dirtyCacheReadyRef.current = true;
     if (!dirtyCacheReadyRef.current) return;
+    if (!isCollabGuest && config?.workspacePath) {
+      lastDirtyCacheWorkspace = dirtyKey(config.workspacePath).replace(/\/+$/, '');
+    }
     dirtyBufferCache.clear();
     for (const t of openTabs) {
       if (t.content === t.savedContent) continue;
@@ -573,7 +587,7 @@ export const CodeIdeView: React.FC = () => {
       });
     }
     publishCodeIdeUnsaved();
-  }, [openTabs, isCollabGuest]);
+  }, [openTabs, isCollabGuest, config?.workspacePath]);
 
   // "Save all and quit" may save while this view is mounted: reflect it in the tabs.
   useEffect(() => {
@@ -750,6 +764,11 @@ export const CodeIdeView: React.FC = () => {
       setActiveFilePath('');
       setFollowPeerId(null);
       hydratedWorkspaceRef.current = '';
+      dirtyCacheReadyRef.current = false;
+      for (const [k, b] of Array.from(dirtyBufferCache.entries())) {
+        if (b.collab) dirtyBufferCache.delete(k);
+      }
+      publishCodeIdeUnsaved();
       void loadWorkspaceData();
     } else if (collabState.mode === 'off') {
       setFollowPeerId(null);
@@ -791,30 +810,49 @@ export const CodeIdeView: React.FC = () => {
     const ws = config?.workspacePath || '';
     if (!ws || isCollabGuest || hydratedWorkspaceRef.current === ws) return;
     hydratedWorkspaceRef.current = ws;
+    dirtyCacheReadyRef.current = false;
+    const wsNorm = dirtyKey(ws).replace(/\/+$/, '');
+    // Switching workspaces: drop any dirty buffers cached for a previous repo so paths never collide
+    if (lastDirtyCacheWorkspace && lastDirtyCacheWorkspace !== wsNorm) {
+      dirtyBufferCache.clear();
+      publishCodeIdeUnsaved();
+    }
+    lastDirtyCacheWorkspace = wsNorm;
+    const isGuestNow = () => collabStateRef.current.mode === 'joined';
     void api.getIdeState().then(async (saved) => {
+      if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
       if (saved.copilotMode) setCopilotMode(saved.copilotMode);
       if (saved.bubbleMessages && saved.bubbleMessages.length > 0) {
         setBubbleMessages(saved.bubbleMessages);
       } else {
         setBubbleMessages([]);
       }
-      // Always reopen files that still hold unsaved edits from before this view was unmounted.
-      const cachedDirty = Array.from(dirtyBufferCache.values()).filter((b) => !b.collab);
+      // Always reopen files that still hold unsaved edits from before this view was unmounted,
+      // scoped strictly to the current workspace.
+      const cachedDirty = Array.from(dirtyBufferCache.values()).filter(
+        (b) => !b.collab && isPathInWorkspace(b.path, wsNorm)
+      );
       const tabPaths = [...(saved.openTabPaths || []).slice(0, 12)];
       for (const b of cachedDirty) {
         if (!tabPaths.some((p) => dirtyKey(p) === dirtyKey(b.path))) tabPaths.push(b.path);
       }
       if (tabPaths.length === 0) {
         dirtyCacheReadyRef.current = true;
+        setOpenTabs([]);
+        setActiveFilePath('');
       } else {
         const restoredTabs: OpenTabFile[] = [];
         for (const p of tabPaths) {
           const res = await api.readFile(p);
-          const cached = dirtyBufferCache.get(dirtyKey(p));
+          const rawCached = dirtyBufferCache.get(dirtyKey(p));
+          const cached =
+            rawCached && !rawCached.collab && isPathInWorkspace(rawCached.path, wsNorm)
+              ? rawCached
+              : undefined;
           const rel = p.toLowerCase().startsWith(ws.toLowerCase())
             ? p.slice(ws.length).replace(/^[/\\]+/, '').replace(/\\/g, '/')
             : p.split(/[/\\]/).slice(-2).join('/');
-          if (cached && !cached.collab) {
+          if (cached) {
             // Keep the user's unsaved text; if the file changed on disk meanwhile, show the conflict bar.
             const disk = res.ok ? res.content : undefined;
             restoredTabs.push({
@@ -836,7 +874,7 @@ export const CodeIdeView: React.FC = () => {
           }
         }
         // Workspace switched again while we were reading files: don't restore stale tabs
-        if (hydratedWorkspaceRef.current !== ws) return;
+        if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
         dirtyCacheReadyRef.current = true;
         if (restoredTabs.length > 0) {
           setOpenTabs(restoredTabs);
@@ -844,10 +882,13 @@ export const CodeIdeView: React.FC = () => {
             (t) => t.path.toLowerCase() === (saved.activeFilePath || '').toLowerCase()
           );
           setActiveFilePath(matchActive ? matchActive.path : restoredTabs[0].path);
+        } else {
+          setOpenTabs([]);
+          setActiveFilePath('');
         }
       }
     });
-  }, [api, config?.workspacePath]);
+  }, [api, config?.workspacePath, isCollabGuest]);
 
   // Debounced auto-save of per-workspace IDE state
   useEffect(() => {
@@ -864,7 +905,7 @@ export const CodeIdeView: React.FC = () => {
       });
     }, 450);
     return () => clearTimeout(t);
-  }, [api, config?.workspacePath, openTabs, activeFilePath, copilotMode, bubbleMessages]);
+  }, [api, config?.workspacePath, isCollabGuest, openTabs, activeFilePath, copilotMode, bubbleMessages]);
 
   // Close file tree right-click menu on outside click
   useEffect(() => {
@@ -1011,23 +1052,59 @@ export const CodeIdeView: React.FC = () => {
     return () => clearTimeout(t);
   }, [bubbleOpen]);
 
+  // Batch incoming token/thinking chunks (~40ms) instead of calling setState on every single token.
+  const bubbleStreamBufRef = useRef<{ text: string; thinking: string }>({ text: '', thinking: '' });
+  const bubbleStreamFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearBubbleStreamBuffer = useCallback(() => {
+    if (bubbleStreamFlushTimerRef.current) {
+      clearTimeout(bubbleStreamFlushTimerRef.current);
+      bubbleStreamFlushTimerRef.current = null;
+    }
+    bubbleStreamBufRef.current.text = '';
+    bubbleStreamBufRef.current.thinking = '';
+  }, []);
+
   // Subscribe to bubble-specific streaming events so closing/reopening never loses live output!
   useEffect(() => {
+    let mounted = true;
+    const flushBubbleStream = () => {
+      if (bubbleStreamFlushTimerRef.current) {
+        clearTimeout(bubbleStreamFlushTimerRef.current);
+        bubbleStreamFlushTimerRef.current = null;
+      }
+      if (!mounted) return;
+      const buf = bubbleStreamBufRef.current;
+      const pendingText = buf.text;
+      const pendingThinking = buf.thinking;
+      if (!pendingText && !pendingThinking) return;
+      buf.text = '';
+      buf.thinking = '';
+      if (pendingText) setBubbleStreamText((prev) => prev + pendingText);
+      if (pendingThinking) setBubbleStreamThinking((prev) => prev + pendingThinking);
+    };
+    const scheduleBubbleFlush = () => {
+      if (bubbleStreamFlushTimerRef.current) return;
+      bubbleStreamFlushTimerRef.current = setTimeout(flushBubbleStream, BUBBLE_STREAM_FLUSH_MS);
+    };
+
     const unsubs = [
       api.onAgentToken(({ sessionId, token }) => {
-        if (sessionId === bubbleSessionId) {
-          setBubbleStreamText((prev) => prev + token);
+        if (sessionId === bubbleSessionId && token) {
+          bubbleStreamBufRef.current.text += token;
+          scheduleBubbleFlush();
         }
       }),
       api.onAgentReset(({ sessionId, reason }) => {
         if (sessionId === bubbleSessionId) {
+          bubbleStreamBufRef.current.text = '';
           setBubbleStreamText('');
           if (reason) setBubbleStreamStatus(reason);
         }
       }),
       api.onAgentThinking(({ sessionId, chunk }) => {
-        if (sessionId === bubbleSessionId) {
-          setBubbleStreamThinking((prev) => prev + chunk);
+        if (sessionId === bubbleSessionId && chunk) {
+          bubbleStreamBufRef.current.thinking += chunk;
+          scheduleBubbleFlush();
         }
       }),
       api.onAgentStatus(({ sessionId, status }) => {
@@ -1040,6 +1117,7 @@ export const CodeIdeView: React.FC = () => {
       }),
       api.onAgentTool(({ sessionId, record }) => {
         if (sessionId === bubbleSessionId) {
+          flushBubbleStream();
           setBubbleStreamTools((prev) => {
             const idx = prev.findIndex((t) => t.id === record.id);
             const item = { id: record.id, name: record.name, status: record.status };
@@ -1048,8 +1126,12 @@ export const CodeIdeView: React.FC = () => {
         }
       }),
     ];
-    return () => unsubs.forEach((u) => u());
-  }, [api]);
+    return () => {
+      mounted = false;
+      clearBubbleStreamBuffer();
+      unsubs.forEach((u) => u());
+    };
+  }, [api, clearBubbleStreamBuffer]);
 
   useEffect(() => {
     if (bubbleFeedRef.current) {
@@ -1802,6 +1884,9 @@ export const CodeIdeView: React.FC = () => {
     if (!confirmDiscardDirtyTabs()) return;
     const chosen = await api.pickWorkspaceFolder();
     if (chosen) {
+      dirtyBufferCache.clear();
+      lastDirtyCacheWorkspace = '';
+      publishCodeIdeUnsaved();
       setOpenTabs([]);
       setActiveFilePath('');
       await loadWorkspaceData();
@@ -1817,6 +1902,9 @@ export const CodeIdeView: React.FC = () => {
       setSaveError(`Could not open ${folder}: ${msg || 'folder no longer exists'}`);
       return;
     }
+    dirtyBufferCache.clear();
+    lastDirtyCacheWorkspace = '';
+    publishCodeIdeUnsaved();
     setOpenTabs([]);
     setActiveFilePath('');
     await loadWorkspaceData();
@@ -1828,6 +1916,10 @@ export const CodeIdeView: React.FC = () => {
    */
   // /goal in Code mode: the goal driver sends its next turn through this assistant.
   const sendBubblePromptRef = useRef<(p: string, autoContinue?: boolean) => void>(() => {});
+  const streamingActiveRef = useRef(streaming.active);
+  streamingActiveRef.current = streaming.active;
+  const goalRef = useRef(goal);
+  goalRef.current = goal;
   /** Unfinished turns continued automatically since the user's last own message. */
   const autoContinueCountRef = useRef(0);
   const bubbleStartedAtRef = useRef(Date.now());
@@ -1939,6 +2031,25 @@ export const CodeIdeView: React.FC = () => {
       return;
     }
 
+    if (streamingActiveRef.current) {
+      // Do not silently clobber an active Chat turn on the shared main-process agentRunner.
+      if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
+      const now = Date.now();
+      const notice = 'Chat is currently running — wait for it to finish or click Stop before prompting in Code.';
+      setBubbleStreamStatus(notice);
+      setBubbleMessages((prev) => [
+        ...prev,
+        {
+          id: `cb-chat-busy-${now}`,
+          role: 'assistant',
+          content: notice,
+          timestamp: now,
+          model: 'Otto',
+        },
+      ]);
+      return;
+    }
+
     const modeToUse = modeOverride || copilotMode;
 
     const attachedImgs = [...bubbleImages];
@@ -1961,6 +2072,7 @@ export const CodeIdeView: React.FC = () => {
     setBubbleMessages(nextHistory);
     setBubbleBusy(true);
     bubbleStartedAtRef.current = Date.now();
+    clearBubbleStreamBuffer();
     setBubbleStreamText('');
     setBubbleStreamThinking('');
     setBubbleStreamTools([]);
@@ -1991,7 +2103,8 @@ export const CodeIdeView: React.FC = () => {
       setBubbleMessages((prev) => [...prev, reply]);
       {
         const n = autoContinueCountRef.current;
-        if (shouldAutoContinue(reply, n, Boolean(goal && goal.status === 'active' && goal.sessionId === bubbleSessionId))) {
+        const curGoal = goalRef.current;
+        if (shouldAutoContinue(reply, n, Boolean(curGoal && curGoal.status === 'active' && curGoal.sessionId === bubbleSessionId))) {
           autoContinueCountRef.current = n + 1;
           setTimeout(() => sendBubblePromptRef.current?.(CONTINUE_PROMPT, true), 800);
         }
@@ -2028,6 +2141,7 @@ export const CodeIdeView: React.FC = () => {
       lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
       goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
     } finally {
+      clearBubbleStreamBuffer();
       setBubbleBusy(false);
       setBubbleStreamText('');
       setBubbleStreamThinking('');
@@ -2860,7 +2974,8 @@ export const CodeIdeView: React.FC = () => {
                         ).toLowerCase()
                     ) && (
                       <option value={config?.activeModel || 'qwen3.5:9b'}>
-                        {config?.activeModel || 'qwen3.5:9b'} (not installed)
+                        {config?.activeModel || 'qwen3.5:9b'}
+                        {ollamaStatus?.online === true ? ' (not installed)' : ''}
                       </option>
                     )}
                     {ollamaStatus.installedModels.map((m) => (
@@ -3057,7 +3172,7 @@ export const CodeIdeView: React.FC = () => {
                           <div
                             className="md-body text-xs"
                             dangerouslySetInnerHTML={{
-                              __html: renderSafeMarkdown(collabState.streamContent),
+                              __html: renderSafeMarkdown(collabState.streamContent, { cache: false }),
                             }}
                           />
                         )}
@@ -3220,7 +3335,7 @@ export const CodeIdeView: React.FC = () => {
                           <div
                             className="md-body text-xs"
                             dangerouslySetInnerHTML={{
-                              __html: renderSafeMarkdown(bubbleStreamText),
+                              __html: renderSafeMarkdown(bubbleStreamText, { cache: false }),
                             }}
                           />
                         )}
@@ -3296,7 +3411,7 @@ export const CodeIdeView: React.FC = () => {
                       ? `Context: ${activeTab.name}${selection ? ` (L${selection.startLine}–${selection.endLine})` : ''}`
                       : 'Context: Whole RepoMap'}
                   </span>
-                  <span>@ to pin • Esc to code</span>
+                  <span>{ottoDocked ? '@ to pin' : '@ to pin • Esc to code'}</span>
                 </div>
                 {bubbleImages.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 px-1 pb-1">
@@ -3376,7 +3491,8 @@ export const CodeIdeView: React.FC = () => {
                         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                           e.preventDefault();
                           submitComposer();
-                        } else if (e.key === 'Escape') {
+                        } else if (e.key === 'Escape' && dockRef.current.place.otto === 'float') {
+                          e.preventDefault();
                           setBubbleOpen(false);
                         }
                       }}

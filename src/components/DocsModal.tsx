@@ -14,7 +14,7 @@ import {
   Bot,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { useDialogA11y } from './SettingsModal';
+import { formatVoiceHotkey, useDialogA11y } from './SettingsModal';
 
 type DocSectionId =
   | 'overview'
@@ -36,7 +36,7 @@ const DOC_SECTIONS: {
     id: 'overview',
     label: 'Overview & Philosophy',
     icon: Sparkles,
-    keywords: 'jack otto companion voice vision vram local resize',
+    keywords: 'otto companion voice vision vram local resize',
   },
   {
     id: 'stride',
@@ -46,7 +46,7 @@ const DOC_SECTIONS: {
   },
   {
     id: 'ide',
-    label: 'Zed-Fast Code IDE',
+    label: 'Ultra-Fast Code IDE',
     icon: Code2,
     keywords: 'editor codemirror tabs minimap multi-cursor autocomplete fim checkpoint undo',
   },
@@ -92,7 +92,7 @@ export const DocsModal: React.FC = () => {
 
   if (!docsOpen) return null;
 
-  const voiceHotkey = config?.voice.hotkey || 'Ctrl + Space';
+  const voiceHotkey = formatVoiceHotkey(config?.voice.hotkey);
   const q = search.trim().toLowerCase();
   const visibleSections = DOC_SECTIONS.filter(
     (s) =>
@@ -227,7 +227,7 @@ export const DocsModal: React.FC = () => {
                   </h2>
                   <p className="text-zinc-400">
                     Engineered from the ground up so 4B–9B local models running inside{' '}
-                    <span className="text-cyan-300 font-medium">8GB VRAM (RTX 4060) + 32GB RAM</span>{' '}
+                    <span className="text-cyan-300 font-medium">8GB VRAM local GPUs + system RAM</span>{' '}
                     punch like frontier cloud systems — without burning tokens, losing context, or
                     one-shotting messy code.
                   </p>
@@ -236,12 +236,12 @@ export const DocsModal: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
                     {
-                      title: 'Lead Companion: Jack Rabbit',
-                      desc: 'Persistent assistant across Chat & Code modes. Double-click his name or ask him to rename himself anytime.',
+                      title: 'Lead Companion: Otto',
+                      desc: 'Persistent assistant across Chat & Code modes. Double-click the name or ask Otto to rename itself anytime.',
                     },
                     {
                       title: 'Agent-Native Desktop',
-                      desc: 'Jack can switch Chat/Code modes, change UI themes, swap Ollama models/ctx, set OS timers, plot inline SVG charts, or ask you structured questions inline.',
+                      desc: 'Otto can switch Chat/Code modes, change UI themes, swap Ollama models/ctx, set OS timers, plot inline SVG charts, or ask you structured questions inline.',
                     },
                     {
                       title: 'Universal Resizeability',
@@ -267,11 +267,11 @@ export const DocsModal: React.FC = () => {
             {activeSection === 'stride' && (
               <>
                 <h2 className="text-base font-semibold text-white">
-                  Jack Stride Modes &amp; Situational Reactive UI
+                  Otto Stride Modes &amp; Situational Reactive UI
                 </h2>
                 <p className="text-zinc-400">
                   Switch Stride modes in the Chat composer bar, in Settings (<kbd>Ctrl+,</kbd>), or
-                  simply ask Jack to switch modes for you via <code className="text-cyan-300">app_set_agent_mode</code>.
+                  simply ask Otto to switch modes for you via <code className="text-cyan-300">app_set_agent_mode</code>.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
@@ -312,10 +312,10 @@ export const DocsModal: React.FC = () => {
                       <span className="text-orange-300 font-medium">Magma-Flow Flames Dotted Aura</span>: Appears around live thinking traces, Plan mode, and Code Canvas reasoning phases.
                     </li>
                     <li>
-                      <span className="text-emerald-300 font-medium">Emerald Dotted Awareness Aura</span>: Appears around live tool executions, active streaming replies, and files Jack is reading or editing in real time.
+                      <span className="text-emerald-300 font-medium">Emerald Dotted Awareness Aura</span>: Appears around live tool executions, active streaming replies, and files Otto is reading or editing in real time.
                     </li>
                     <li>
-                      <span className="text-cyan-300 font-medium">Continue in Code →</span>: Click the button in Chat (or ask Jack) to hand off your conversation directly into Code Mode&apos;s <kbd>Shift+Space</kbd> bubble.
+                      <span className="text-cyan-300 font-medium">Continue in Code →</span>: Click the button in Chat (or ask Otto) to hand off your conversation directly into Code Mode&apos;s <kbd>Shift+Space</kbd> bubble.
                     </li>
                   </ul>
                 </div>
@@ -325,12 +325,12 @@ export const DocsModal: React.FC = () => {
             {activeSection === 'ide' && (
               <>
                 <h2 className="text-base font-semibold text-white">
-                  Zed-Inspired Ultra-Fast Code Environment
+                  GPU-Accelerated Ultra-Fast Code Environment
                 </h2>
                 <p className="text-zinc-400">
                   Built on a persistent GPU-composited CodeMirror 6 engine with zero-teardown{' '}
                   <code className="text-cyan-300">EditorState</code> tab caching (24-tab LRU pool),
-                  bespoke Carbon-Zed syntax highlighting, and live AI co-editing.
+                  bespoke Carbon Studio syntax highlighting, and live AI co-editing.
                 </p>
                 <ul className="list-disc pl-5 space-y-1.5 text-[11px] text-zinc-300">
                   <li>
@@ -349,7 +349,7 @@ export const DocsModal: React.FC = () => {
                     <strong>Local Ollama FIM Autocomplete:</strong> Gray ghost-text completions right at your cursor — press <kbd>Tab</kbd> to accept or <kbd>Esc</kbd> to dismiss.
                   </li>
                   <li>
-                    <strong>Follow AI &amp; 1-Click Undo Checkpoints:</strong> Watch Jack stream edits line-by-line into the canvas with automatic pre-edit snapshots.
+                    <strong>Follow AI &amp; 1-Click Undo Checkpoints:</strong> Watch Otto stream edits line-by-line into the canvas with automatic pre-edit snapshots.
                   </li>
                 </ul>
               </>
@@ -382,7 +382,7 @@ export const DocsModal: React.FC = () => {
                   <div className="p-3 rounded-xl bg-[var(--sa-surface)] border border-[var(--sa-border)]">
                     <div className="font-semibold text-fuchsia-300">4. 4-Tier Meta-Memory &amp; QLoRA Trace Recorder</div>
                     <p className="text-zinc-400 mt-0.5">
-                      Pinned Core blocks + rolling compaction + episodic vector recall + Graphify knowledge graph. Thumbs-up replies record secret-scrubbed JSONL traces ready for 1-time RTX 4060 Unsloth QLoRA fine-tuning in <code className="text-zinc-200">scripts/finetune-jack/</code>.
+                      Pinned Core blocks + rolling compaction + episodic vector recall + Graphify knowledge graph. Thumbs-up replies record secret-scrubbed JSONL traces ready for 1-time local 8GB GPU Unsloth QLoRA fine-tuning in <code className="text-zinc-200">scripts/finetune-jack/</code>.
                     </p>
                   </div>
                 </div>
@@ -395,16 +395,16 @@ export const DocsModal: React.FC = () => {
                   Ottobots — Disciplined Ollama Subagent Orchestration
                 </h2>
                 <p className="text-zinc-400">
-                  Jack Rabbit stays lean and single-threaded for routine tasks. He spawns focused
+                  Otto stays lean and single-threaded for routine tasks. It spawns focused
                   subagents called <strong>Ottobots</strong> only when you explicitly request one or
-                  send a parallel side-steer while Jack is mid-task (<kbd>Ctrl+Enter</kbd> or the{' '}
+                  send a parallel side-steer while Otto is mid-task (<kbd>Ctrl+Enter</kbd> or the{' '}
                   <code className="text-emerald-300">→ Ottobot</code> button).
                 </p>
                 <ul className="list-disc pl-5 space-y-1.5 text-[11px] text-zinc-300">
                   <li>Always-visible counter &amp; roster in the top-right Titlebar and Chat header strip.</li>
                   <li>Click any Ottobot to take over the main Chat view and talk to it directly with text, images, and @mentions.</li>
-                  <li>Use the top-right <strong>Back to Jack</strong> or <strong>Prev/Next (&lt; &gt;)</strong> arrows to swap threads instantaneously.</li>
-                  <li>Click <strong>Report to Jack</strong> to push an Ottobot&apos;s findings straight into Jack&apos;s Lead Inbox.</li>
+                  <li>Use the top-right <strong>Back to Otto</strong> or <strong>Prev/Next (&lt; &gt;)</strong> arrows to swap threads instantaneously.</li>
+                  <li>Click <strong>Report to Otto</strong> to push an Ottobot&apos;s findings straight into Otto&apos;s Lead Inbox.</li>
                 </ul>
               </>
             )}
@@ -415,7 +415,7 @@ export const DocsModal: React.FC = () => {
                   56+ Homemade Deferred Tools &amp; 1-Click GitHub MCP Hub
                 </h2>
                 <p className="text-zinc-400">
-                  SimpleAgent ships zero-setup local tools for files, AST outline, git blame/log,
+                  Otto ships zero-setup local tools for files, AST outline, git blame/log,
                   diagnostics, live OS timers, SVG charts, documents, OpenStreetMap geocoding,
                   desktop screenshots, and agent-native app controls — plus 17 verified open-source
                   GitHub MCP templates inside <strong>Settings → GitHub MCP Hub</strong>:
@@ -461,9 +461,9 @@ export const DocsModal: React.FC = () => {
                     <tbody className="divide-y divide-[var(--sa-border)]">
                       {[
                         [voiceHotkey, 'Toggle Global Real-Time Voice HUD (Whisper/Speech → Ollama → TTS)'],
-                        ['Shift + Space', 'Toggle Jack Rabbit Floating Bubble in Code Mode'],
+                        ['Shift + Space', 'Toggle Otto Floating Assistant Bubble in Code Mode'],
                         ['Ctrl + K', 'Open Global Command Palette'],
-                        ['Ctrl + ,', 'Open Orca-Style Settings, Themes & GitHub MCP Hub'],
+                        ['Ctrl + ,', 'Open Settings, Themes & GitHub MCP Hub'],
                         ['Ctrl + Shift + M', 'Switch between Chat Mode and Code IDE Mode'],
                         ['F1', 'Open this Field Manual & Architecture Guide'],
                         ['Ctrl + P', 'Fuzzy Quick Open any workspace file (Code Mode)'],

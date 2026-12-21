@@ -168,6 +168,66 @@ export function acceleratorError(raw: string): string | null {
     : 'Use modifiers + one key, e.g. CommandOrControl+Shift+Space or Ctrl+Shift+V.';
 }
 
+/** Formats Electron accelerator strings (e.g. CommandOrControl+Shift+Space) for display. */
+export function formatVoiceHotkey(raw?: string | null): string {
+  const value = (raw || '').trim();
+  if (!value) return 'Ctrl+Shift+Space';
+  return value
+    .replace(/\bCommandOrControl\b/gi, 'Ctrl')
+    .replace(/\bCmdOrCtrl\b/gi, 'Ctrl')
+    .replace(/\bControl\b/gi, 'Ctrl');
+}
+
+/**
+ * Local numeric draft state for range sliders so dragging stays instant while
+ * config IPC writes are debounced (250ms) and flushed on release/blur/unmount.
+ */
+function useDebouncedRange(
+  value: number,
+  onCommit: (next: number) => void,
+  debounceMs = 250
+): [number, (next: number) => void, () => void] {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const committedRef = useRef(value);
+  const timerRef = useRef<number | null>(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    committedRef.current = value;
+    if (timerRef.current === null) {
+      draftRef.current = value;
+      setDraft(value);
+    }
+  }, [value]);
+
+  const flush = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const next = draftRef.current;
+    if (next === committedRef.current) return;
+    committedRef.current = next;
+    onCommitRef.current(next);
+  }, []);
+
+  useEffect(() => () => flush(), [flush]);
+
+  const update = useCallback(
+    (next: number) => {
+      draftRef.current = next;
+      setDraft(next);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(flush, debounceMs);
+    },
+    [debounceMs, flush]
+  );
+
+  return [draft, update, flush];
+}
+
 /**
  * Text field that edits a local draft and only commits to config after a short pause,
  * on blur, or on Enter. Committing every keystroke made each character an IPC save +
@@ -421,7 +481,7 @@ export function resolveSettingsSection(raw: string | undefined | null): Settings
 
 const NUM_CTX_OPTIONS: [number, string][] = [
   [4096, '4K'],
-  [8192, '8K (RTX 4060 Sweet Spot)'],
+  [8192, '8K (8GB VRAM Sweet Spot)'],
   [16384, '16K'],
   [32768, '32K'],
   [65536, '64K'],
@@ -470,11 +530,35 @@ export const SettingsModal: React.FC = () => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mountedRef = useRef(true);
+  const sidebarDragCleanupRef = useRef<(() => void) | null>(null);
+
+  const [fontSizeDraft, setFontSizeDraft, flushFontSize] = useDebouncedRange(
+    Math.round(config?.uiFontSize ?? 14),
+    (next) => {
+      void updateConfig((c) => ({ ...c, uiFontSize: next }));
+    }
+  );
+  const [spiderHealDraft, setSpiderHealDraft, flushSpiderHeal] = useDebouncedRange(
+    config?.spiderHealSeconds ?? 2.5,
+    (next) => {
+      void updateConfig((c) => ({ ...c, spiderHealSeconds: next }));
+    }
+  );
+  const [vadThresholdDraft, setVadThresholdDraft, flushVadThreshold] = useDebouncedRange(
+    config?.voice?.vadThreshold ?? 0.018,
+    (next) => {
+      void updateConfig((c) => ({
+        ...c,
+        voice: { ...c.voice, vadThreshold: next },
+      }));
+    }
+  );
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      sidebarDragCleanupRef.current?.();
     };
   }, []);
 
@@ -495,9 +579,10 @@ export const SettingsModal: React.FC = () => {
     };
   }, [api, settingsOpen, settingsSection]);
 
-  // Leaving the dialog always disarms the factory-reset confirmation.
+  // Leaving the dialog always disarms the factory-reset confirmation and drops any active drag.
   useEffect(() => {
     if (!settingsOpen) {
+      sidebarDragCleanupRef.current?.();
       setResetConfirmOpen(false);
       setResetStatus('');
     } else {
@@ -520,14 +605,22 @@ export const SettingsModal: React.FC = () => {
     const onMove = (ev: MouseEvent) => {
       setSidebarWidth(Math.max(165, Math.min(310, init + (ev.clientX - startX))));
     };
-    const onUp = () => {
+    const cleanup = () => {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      sidebarDragCleanupRef.current = null;
     };
+    const onUp = () => {
+      cleanup();
+    };
+    sidebarDragCleanupRef.current?.();
+    sidebarDragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const handleInstallMcp = async (tpl: (typeof MCP_TEMPLATES)[number]) => {
@@ -658,12 +751,12 @@ export const SettingsModal: React.FC = () => {
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="settings-dialog-title"
+        aria-label="Otto Settings"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-4xl h-[82vh] min-h-[320px] rounded-2xl bg-[var(--sa-surface)] border border-cyan-500/25 shadow-2xl shadow-black/90 flex overflow-hidden sa-cyber-grid focus:outline-none"
       >
-        {/* Orca-Style Left Category Sidebar (Resizable!) */}
+        {/* Left Category Sidebar (Resizable!) */}
         <aside
           style={{ width: `${sidebarWidth}px` }}
           className="shrink-0 bg-[var(--sa-bg)]/95 border-r border-zinc-800/90 flex flex-col overflow-hidden"
@@ -873,7 +966,7 @@ export const SettingsModal: React.FC = () => {
                     }}
                     className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
                   >
-                    Export .simpleagent.json Pack
+                    Export Otto Pack (.simpleagent.json)
                   </button>
                   {packNote && (
                     <span
@@ -976,18 +1069,19 @@ export const SettingsModal: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="text-zinc-400 shrink-0">Local repo (optional):</span>
-                    <input
-                      type="text"
+                    <DraftField
                       value={config.updates?.sourceRepoPath || ''}
+                      debounceMs={250}
                       placeholder="Auto-detected when running from repo or open workspace"
-                      onChange={(e) =>
+                      aria-label="Local repository path"
+                      onCommit={(v) =>
                         void updateConfig((prev) => ({
                           ...prev,
                           updates: {
                             autoCheck: prev.updates?.autoCheck !== false,
                             autoUpdate: prev.updates?.autoUpdate ?? false,
                             branch: prev.updates?.branch ?? '',
-                            sourceRepoPath: e.target.value,
+                            sourceRepoPath: v,
                           },
                         }))
                       }
@@ -1238,17 +1332,17 @@ export const SettingsModal: React.FC = () => {
                   <label className="block space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-medium text-zinc-300">Base Text Size</span>
-                      <span className="font-mono text-cyan-300">{Math.round(config.uiFontSize ?? 14)}px</span>
+                      <span className="font-mono text-cyan-300">{Math.round(fontSizeDraft)}px</span>
                     </div>
                     <input
                       type="range"
                       min={12}
                       max={18}
                       step={1}
-                      value={Math.round(config.uiFontSize ?? 14)}
-                      onChange={(e) =>
-                        void updateConfig((c) => ({ ...c, uiFontSize: Number(e.target.value) }))
-                      }
+                      value={Math.round(fontSizeDraft)}
+                      onChange={(e) => setFontSizeDraft(Number(e.target.value))}
+                      onPointerUp={flushFontSize}
+                      onBlur={flushFontSize}
                       className="w-full accent-cyan-400 cursor-pointer"
                     />
                     <div className="flex justify-between text-[10px] text-zinc-500">
@@ -1265,7 +1359,7 @@ export const SettingsModal: React.FC = () => {
               <>
                 <div className="space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Default Jack Stride Mode (Adaptive Dynamic Routing)
+                    Default Otto Stride Mode (Adaptive Dynamic Routing)
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {(
@@ -1322,7 +1416,7 @@ export const SettingsModal: React.FC = () => {
                         UI Fracture Self-Heal Time
                       </div>
                       <div className="text-[10px] text-zinc-500">
-                        How fast laser &amp; web-yank cell fractures stitch back to clean ({(config.spiderHealSeconds ?? 2.5).toFixed(1)}s)
+                        How fast laser &amp; web-yank cell fractures stitch back to clean ({spiderHealDraft.toFixed(1)}s)
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1332,14 +1426,14 @@ export const SettingsModal: React.FC = () => {
                         min={1.0}
                         max={6.0}
                         step={0.5}
-                        value={config.spiderHealSeconds ?? 2.5}
-                        onChange={(e) =>
-                          void updateConfig((c) => ({ ...c, spiderHealSeconds: Number(e.target.value) }))
-                        }
+                        value={spiderHealDraft}
+                        onChange={(e) => setSpiderHealDraft(Number(e.target.value))}
+                        onPointerUp={flushSpiderHeal}
+                        onBlur={flushSpiderHeal}
                         className="w-24 accent-cyan-400"
                       />
                       <span className="font-mono text-[11px] text-cyan-300 w-9 text-right">
-                        {(config.spiderHealSeconds ?? 2.5).toFixed(1)}s
+                        {spiderHealDraft.toFixed(1)}s
                       </span>
                     </div>
                   </div>
@@ -1824,7 +1918,7 @@ export const SettingsModal: React.FC = () => {
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-zinc-400">Mic Sensitivity (VAD Threshold)</span>
                           <span className="font-mono text-cyan-300">
-                            {(config.voice.vadThreshold ?? 0.018).toFixed(3)}
+                            {vadThresholdDraft.toFixed(3)}
                           </span>
                         </div>
                         <input
@@ -1832,13 +1926,10 @@ export const SettingsModal: React.FC = () => {
                           min={0.008}
                           max={0.06}
                           step={0.002}
-                          value={config.voice.vadThreshold ?? 0.018}
-                          onChange={(e) =>
-                            void updateConfig((c) => ({
-                              ...c,
-                              voice: { ...c.voice, vadThreshold: Number(e.target.value) },
-                            }))
-                          }
+                          value={vadThresholdDraft}
+                          onChange={(e) => setVadThresholdDraft(Number(e.target.value))}
+                          onPointerUp={flushVadThreshold}
+                          onBlur={flushVadThreshold}
                           className="w-full accent-cyan-400"
                         />
                       </label>
@@ -1877,7 +1968,7 @@ export const SettingsModal: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
                     <div className="text-zinc-400">Voice Companion HUD (edit in Voice Studio)</div>
-                    <div className="text-cyan-300">{config.voice.hotkey}</div>
+                    <div className="text-cyan-300">{formatVoiceHotkey(config.voice.hotkey)}</div>
                     <div className="text-zinc-400">Code Mode Otto Bubble</div>
                     <div className="text-cyan-300">Shift + Space</div>
                     <div className="text-zinc-400">Command Palette</div>

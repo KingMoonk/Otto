@@ -485,7 +485,7 @@ export const MemoryInspectorDrawer: React.FC<MemoryInspectorDrawerProps> = ({
                 </div>
                 <pre className="text-[11px] text-slate-300 bg-[#080b12] rounded-lg p-2.5 whitespace-pre-wrap max-h-36 overflow-y-auto m-0 font-sans leading-relaxed">
                   {memoryState?.rollingSummary ||
-                    'No turns compacted yet. SimpleAgent automatically distills older turns when your conversation approaches the 8GB VRAM context threshold.'}
+                    'No turns compacted yet. Otto automatically distills older turns when your conversation approaches the 8GB VRAM context threshold.'}
                 </pre>
               </section>
 
@@ -1043,7 +1043,7 @@ export const MemoryInspectorDrawer: React.FC<MemoryInspectorDrawerProps> = ({
                 <div className="space-y-1.5 max-h-48 overflow-y-auto">
                   {playbookRules.length === 0 ? (
                     <div className="text-zinc-500 text-center py-4">
-                      No playbook rules yet. Jack automatically learns rules whenever it recovers from a compiler/edit error or you state a preference.
+                      No playbook rules yet. Otto automatically learns rules whenever it recovers from a compiler/edit error or you state a preference.
                     </div>
                   ) : (
                     playbookRules.map((r) => (

@@ -810,8 +810,20 @@ export const ChatPanel: React.FC = () => {
     if (input === '' && inputRef.current) inputRef.current.style.height = '';
   }, [input]);
 
+  const composerResizeCleanupRef = useRef<(() => void) | null>(null);
+  const [startingOllama, setStartingOllama] = useState(false);
+  const [ollamaStartError, setOllamaStartError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      composerResizeCleanupRef.current?.();
+      composerResizeCleanupRef.current = null;
+    };
+  }, []);
+
   const startComposerResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    composerResizeCleanupRef.current?.();
     const startY = e.clientY;
     const startH = composerHeight;
     let latest = startH;
@@ -819,14 +831,21 @@ export const ChatPanel: React.FC = () => {
       latest = Math.max(40, Math.min(240, startH + (startY - mv.clientY)));
       setComposerHeight(latest);
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      composerResizeCleanupRef.current = null;
+    };
+    const onUp = () => {
+      cleanup();
       // Persist once at the end of the drag instead of on every mousemove.
       localStorage.setItem('sa.chat.composerH', String(Math.round(latest)));
     };
+    composerResizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const handleUploadImageFiles = (files: FileList | null) => {
@@ -1198,9 +1217,16 @@ export const ChatPanel: React.FC = () => {
       return;
     }
 
-    // Mid-turn: steer the running turn itself (Otto decides whether to fold it in, switch, or
-    // answer a side question and carry on). Falls back to a normal send if the turn just ended.
+    // Mid-turn: steer the running turn ONLY when it belongs to this session.
+    // If another chat is currently streaming, tell the user instead of silently steering the wrong chat.
     if (streaming.active) {
+      if (streaming.sessionId !== activeSession?.id) {
+        appendChatNote(
+          'Notice',
+          'Another chat session is currently running. Switch back to it to steer or stop it, or wait for it to finish.'
+        );
+        return;
+      }
       const text = input.trim();
       if (!text) return;
       setInput('');
@@ -1322,14 +1348,20 @@ export const ChatPanel: React.FC = () => {
     continueInCodeMode({ summary: recent || undefined });
   };
 
+  const isThisSessionStreaming = streaming.active && streaming.sessionId === activeSession?.id;
+  const isOtherSessionStreaming = streaming.active && !isThisSessionStreaming;
+  const voiceHotkeyLabel = (config?.voice.hotkey || 'CommandOrControl+Shift+Space')
+    .replace(/CommandOrControl/gi, 'Ctrl')
+    .replace(/Control/gi, 'Ctrl');
+
   // Determine reactive situational aura state for live UI!
   const isThinkingPhase =
-    streaming.active &&
+    isThisSessionStreaming &&
     ((Boolean(streaming.thinking) && !streaming.content) ||
       strideMode === 'plan' ||
       /think|plan|reason|critiqu|compress/i.test(streaming.status));
   const isActionPhase =
-    streaming.active &&
+    isThisSessionStreaming &&
     !isThinkingPhase &&
     (streaming.toolCalls.some((t) => t.status === 'running') ||
       strideMode === 'sprint' ||
@@ -1610,14 +1642,16 @@ export const ChatPanel: React.FC = () => {
               void updateConfig((c) => ({ ...c, activeModel: e.target.value }));
             }}
             className={`bg-[#151821] border rounded-lg px-2 py-1 text-xs font-mono max-w-[165px] focus:outline-none focus:border-zinc-500 ${
-              matchedInstalledModel
+              matchedInstalledModel || !ollamaStatus.online
                 ? 'border-zinc-800 text-zinc-200'
                 : 'border-amber-500/40 text-amber-200'
             }`}
             title="Active Ollama model"
           >
             {!matchedInstalledModel && (
-              <option value={selectValue}>{selectValue} (not installed)</option>
+              <option value={selectValue}>
+                {ollamaStatus.online ? `${selectValue} (not installed)` : selectValue}
+              </option>
             )}
             {ollamaStatus.installedModels.map((m) => (
               <option key={m.name} value={m.name}>
@@ -1741,7 +1775,35 @@ export const ChatPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Always-Visible Ottobots Roster Strip (Lead Jack + Every Spawned Ottobot) */}
+      {/* Inline Ollama Offline Notice */}
+      {!ollamaStatus.online && !(config?.cloud.enabled && config?.cloud.hasApiKey) && (
+        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0">
+          <span className="truncate">
+            {ollamaStartError || 'Ollama is offline — start it to chat locally with your installed models.'}
+          </span>
+          <button
+            type="button"
+            disabled={startingOllama}
+            onClick={async () => {
+              setStartingOllama(true);
+              setOllamaStartError(null);
+              try {
+                const res = await getApi().ollamaStart();
+                if (!res.started) setOllamaStartError(res.message || 'Could not start Ollama.');
+              } catch (err) {
+                setOllamaStartError(err instanceof Error ? err.message : 'Could not start Ollama.');
+              } finally {
+                setStartingOllama(false);
+              }
+            }}
+            className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-medium shrink-0 disabled:opacity-50 transition"
+          >
+            {startingOllama ? 'Starting…' : 'Start Ollama'}
+          </button>
+        </div>
+      )}
+
+      {/* Always-Visible Ottobots Roster Strip (Lead Otto + Every Spawned Ottobot) */}
       {rabbits.length > 0 && (
         <div className="px-3 py-1.5 bg-[#0e1118] border-b border-zinc-800/80 flex items-center gap-1.5 overflow-x-auto shrink-0">
           <button
@@ -2846,15 +2908,20 @@ export const ChatPanel: React.FC = () => {
                 type="button"
                 onClick={() => void getApi().toggleVoiceHud(true).catch(() => {})}
                 className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-zinc-100 transition shrink-0"
-                title="Voice (Ctrl+Shift+Space)"
+                title={`Voice (${voiceHotkeyLabel})`}
                 aria-label="Open voice companion"
               >
                 <Mic className="w-4 h-4" />
               </button>
 
-              {!activeRabbit && streaming.active && (
+              {!activeRabbit && isThisSessionStreaming && (
                 <span className="hidden sm:inline text-[11px] text-zinc-400 ml-1 truncate">
                   {isThinkingPhase ? 'Reasoning...' : 'Working...'}
+                </span>
+              )}
+              {!activeRabbit && isOtherSessionStreaming && (
+                <span className="hidden sm:inline text-[11px] text-amber-300/80 ml-1 truncate">
+                  Another chat is running…
                 </span>
               )}
             </div>
@@ -2882,7 +2949,7 @@ export const ChatPanel: React.FC = () => {
                     <Send className="w-4 h-4" />
                   </button>
                 )
-              ) : streaming.active ? (
+              ) : isThisSessionStreaming ? (
                 <div className="flex items-center gap-1 shrink-0">
                   {input.trim() && (
                     <button

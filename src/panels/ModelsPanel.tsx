@@ -519,13 +519,15 @@ export const ModelsPanel: React.FC = () => {
             <div>
               <div className="text-[10px] text-slate-400 uppercase">GPU Hardware</div>
               <div className="font-medium text-slate-200 truncate max-w-[180px]">
-                {metrics?.gpuName || 'RTX 4060 (8GB VRAM)'}
+                {metrics ? metrics.gpuName || 'CPU / Integrated GPU' : 'Detecting GPU...'}
               </div>
             </div>
             <span className="font-mono text-emerald-400 text-[11px]">
               {metrics
-                ? `${(metrics.vramUsedMB / 1024).toFixed(1)}/${(metrics.vramTotalMB / 1024).toFixed(1)}GB`
-                : '8.0GB'}
+                ? metrics.vramTotalMB > 0
+                  ? `${(metrics.vramUsedMB / 1024).toFixed(1)}/${(metrics.vramTotalMB / 1024).toFixed(1)}GB`
+                  : 'CPU'
+                : '—'}
             </span>
           </div>
 
@@ -598,7 +600,7 @@ export const ModelsPanel: React.FC = () => {
             <div>
               <div className="text-[10px] text-slate-400 uppercase">System RAM Headroom</div>
               <div className="font-medium text-slate-200">
-                {metrics ? `${metrics.ramUsedGB} / ${metrics.ramTotalGB} GB` : '32 GB'}
+                {metrics ? `${metrics.ramUsedGB} / ${metrics.ramTotalGB} GB` : 'Detecting RAM...'}
               </div>
             </div>
             <Gauge className="w-4 h-4 text-cyan-400" />
@@ -935,7 +937,7 @@ export const ModelsPanel: React.FC = () => {
               <div className="text-xs text-amber-100 space-y-0.5">
                 <div className="font-semibold">No models installed in Ollama yet</div>
                 <div className="text-amber-200/80">
-                  Install a model below to start chatting. Recommended fast starter for RTX 4060 8GB: <span className="font-mono">qwen3.5:4b</span> (3.3 GB).
+                  Install a model below to start chatting. Recommended fast starter for 8GB GPUs: <span className="font-mono">qwen3.5:4b</span> (3.3 GB).
                 </div>
               </div>
               <button

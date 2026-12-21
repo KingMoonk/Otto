@@ -14,7 +14,7 @@
 
 | Shortcut | Action |
 | --- | --- |
-| `Shift + Space` | Open / minimize Otto Floating Copilot Bubble |
+| `Shift + Space` | Open / minimize Otto Floating Assistant Bubble |
 | `Ctrl + P` | Fuzzy Quick Open any file in the workspace |
 | `Ctrl + G` | Go to exact line number |
 | `Ctrl + D` | Select next occurrence (Multi-cursor editing) |
@@ -23,7 +23,7 @@
 | `Ctrl + F` | Find & Replace in active file |
 | `Ctrl + =` / `Ctrl + -` / `Ctrl + 0` | Increase, decrease, or reset editor font size (13px) |
 | `Tab` | Accept inline Ollama FIM ghost-text completion (when visible) |
-| `Esc` | Dismiss ghost text, modals, or minimize the Copilot Bubble |
+| `Esc` | Dismiss ghost text, modals, or minimize the Assistant Bubble |
 
 ## Chat & Ottobots Shortcuts
 

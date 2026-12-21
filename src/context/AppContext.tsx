@@ -962,8 +962,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setLayoutState(lay);
         }
         setSessions(savedSessions);
-        activeSessionRef.current = savedSessions[0]?.id || '';
-        setActiveSessionIdState(savedSessions[0]?.id || '');
+        const firstSession = savedSessions[0];
+        activeSessionRef.current = firstSession?.id || '';
+        setActiveSessionIdState(firstSession?.id || '');
+        if (
+          firstSession?.workspacePath &&
+          cfg.workspacePath &&
+          firstSession.workspacePath.toLowerCase() !== cfg.workspacePath.toLowerCase()
+        ) {
+          void api.switchWorkspace(firstSession.workspacePath).catch(() => {});
+        }
         setTools(allTools);
         setGraph(savedGraph);
         setAuditLogs(logs);
@@ -1009,6 +1017,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Status poll. Skips the state update when nothing changed, because every update re-renders the
     // entire shell; a failed probe must not surface as an unhandled rejection every 6 seconds.
     let lastOllamaJson = '';
+    let lastMetricsJson = '';
     let pollInFlight = false;
     const poll = setInterval(async () => {
       if (pollInFlight) return;
@@ -1026,7 +1035,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setOllamaStatus(st);
           }
         }
-        if (sys) setMetrics(sys);
+        if (sys) {
+          const mJson = JSON.stringify(sys);
+          if (mJson !== lastMetricsJson) {
+            lastMetricsJson = mJson;
+            setMetrics(sys);
+          }
+        }
       } finally {
         pollInFlight = false;
       }
@@ -1099,9 +1114,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const unsubs = [
       api.onConfigUpdated((nextCfg) => {
+        const prevCfg = configRef.current;
         configRef.current = nextCfg;
         setConfig(nextCfg);
-        void api.getTools().then(setTools);
+        const toolsAffected =
+          !prevCfg ||
+          prevCfg.windowsControlEnabled !== nextCfg.windowsControlEnabled ||
+          prevCfg.workspacePath !== nextCfg.workspacePath ||
+          JSON.stringify(prevCfg.mcpServers) !== JSON.stringify(nextCfg.mcpServers) ||
+          JSON.stringify(prevCfg.langchain) !== JSON.stringify(nextCfg.langchain);
+        if (toolsAffected) {
+          void api.getTools().then(setTools);
+        }
       }),
       api.onLogEntry((entry) => {
         setLogs((prev) => [entry, ...prev].slice(0, 300));
@@ -1160,7 +1184,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }),
       api.onGraphUpdated((g) => setGraph(g)),
-      api.onSessionsUpdated((s) => setSessions(s)),
+      api.onSessionsUpdated((s) => {
+        sessionsRef.current = s;
+        setSessions(s);
+        if (s.length > 0 && !s.some((sess) => sess.id === activeSessionRef.current)) {
+          activeSessionRef.current = s[0].id;
+          setActiveSessionIdState(s[0].id);
+        }
+      }),
       api.onPanelDocked((pid) => {
         setDetachedPanels((prev) => prev.filter((p) => p !== pid));
       }),
@@ -1291,6 +1322,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (streamFlushTimerRef.current) {
         clearTimeout(streamFlushTimerRef.current);
         streamFlushTimerRef.current = null;
+      }
+      if (wakeTimerRef.current) {
+        clearTimeout(wakeTimerRef.current);
+        wakeTimerRef.current = null;
       }
       agentTokenBufRef.current.clear();
       rabbitTokenBufRef.current.clear();
@@ -1838,6 +1873,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteSession = useCallback(
     async (id: string) => {
+      if (streamingRef.current.active && streamingRef.current.sessionId === id) {
+        void api.agentAbort().catch(() => {});
+      }
       const doomed = sessionsRef.current.find((s) => s.id === id);
       if (doomed?.workspaceKind === 'scratch' && doomed.workspacePath) {
         void api.pruneScratchWorktree(doomed.workspacePath).catch(() => {});
@@ -2415,131 +2453,251 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, pendingApproval, refreshAuditLogs]
   );
 
+  const contextValue = useMemo<AppContextValue>(
+    () => ({
+      viewMode,
+      setViewMode,
+      commandPaletteOpen,
+      setCommandPaletteOpen,
+      settingsOpen,
+      settingsSection,
+      openSettings,
+      closeSettings,
+      docsOpen,
+      openDocs,
+      closeDocs,
+      pendingQuestion,
+      resolveQuestion,
+      activeTimers,
+      pendingCodeHandoff,
+      clearCodeHandoff,
+      continueInCodeMode,
+      spiderCommand,
+      dispatchSpiderCommand,
+      clearSpiderCommand,
+      collabModalOpen,
+      setCollabModalOpen,
+      collabState,
+      config,
+      updateConfig,
+      layout,
+      setLayout,
+      bootError,
+      applyLayoutPreset,
+      codeLayoutResetNonce,
+      resetActiveModeLayout,
+      focusPanel,
+      openSideChatSplit,
+      detachedPanels,
+      detachPanel,
+      ollamaStatus,
+      refreshOllama,
+      modelMemoryState,
+      notifyUserTyping,
+      metrics,
+      pullProgress,
+      startModelPull,
+      dismissPullProgress,
+      logs,
+      clearLogs,
+      sessions,
+      activeSessionId,
+      setActiveSessionId,
+      createNewSession,
+      recentWorkAreas,
+      refreshRecentWorkAreas,
+      setSessionWorkspace,
+      startScratchWorkspaceForActiveSession,
+      pickWorkspaceForActiveSession,
+      createGitWorktreeForActiveSession,
+      mergeActiveGitWorktree,
+      discardActiveGitWorktree,
+      promoteActiveScratchWorkspace,
+      renameSession,
+      reportToParent,
+      appendChatNote,
+      clearActiveChat,
+      truncateChatAt,
+      forkChatAt,
+      deleteSession,
+      streaming,
+      lastBudget,
+      awareness,
+      sendChatMessage,
+      abortChat,
+      goal,
+      goalCommand,
+      registerGoalSender,
+      goalTurnEnded,
+      steerChat,
+      proposedEdits,
+      acceptProposedEdit,
+      rejectProposedEdit,
+      checkpoints,
+      restoreCheckpoint,
+      diagnostics,
+      runDiagnostics,
+      onboardingOpen,
+      setOnboardingOpen,
+      memoryState,
+      refreshMemory,
+      repoStats,
+      rebuildCodeIndex,
+      scriptStatus,
+      attachedFiles,
+      attachFileToChat,
+      removeAttachment,
+      tools,
+      refreshTools,
+      graph,
+      refreshGraph,
+      rebuildGraph,
+      pendingApproval,
+      pendingApprovalCount: approvalQueue.length,
+      resolveApproval,
+      auditLogs,
+      refreshAuditLogs,
+      voiceCaps,
+      refreshVoiceCaps,
+      wakeWordState,
+      shellLines,
+      appendShellLine,
+      clearShellLines,
+      rabbits: sessionRabbits,
+      rabbitStreams,
+      rabbitReports,
+      activeThreadId,
+      selectThread,
+      cycleThread,
+      spawnRabbit,
+      sendRabbitMessage,
+      stopRabbit,
+      deleteRabbit,
+      forwardRabbitToLead,
+      clearFinishedRabbits,
+    }),
+    [
+      viewMode,
+      commandPaletteOpen,
+      settingsOpen,
+      settingsSection,
+      openSettings,
+      closeSettings,
+      docsOpen,
+      openDocs,
+      closeDocs,
+      pendingQuestion,
+      resolveQuestion,
+      activeTimers,
+      pendingCodeHandoff,
+      clearCodeHandoff,
+      continueInCodeMode,
+      spiderCommand,
+      dispatchSpiderCommand,
+      clearSpiderCommand,
+      collabModalOpen,
+      collabState,
+      config,
+      updateConfig,
+      layout,
+      setLayout,
+      bootError,
+      applyLayoutPreset,
+      codeLayoutResetNonce,
+      resetActiveModeLayout,
+      focusPanel,
+      openSideChatSplit,
+      detachedPanels,
+      detachPanel,
+      ollamaStatus,
+      refreshOllama,
+      modelMemoryState,
+      notifyUserTyping,
+      metrics,
+      pullProgress,
+      startModelPull,
+      dismissPullProgress,
+      logs,
+      clearLogs,
+      sessions,
+      activeSessionId,
+      setActiveSessionId,
+      createNewSession,
+      recentWorkAreas,
+      refreshRecentWorkAreas,
+      setSessionWorkspace,
+      startScratchWorkspaceForActiveSession,
+      pickWorkspaceForActiveSession,
+      createGitWorktreeForActiveSession,
+      mergeActiveGitWorktree,
+      discardActiveGitWorktree,
+      promoteActiveScratchWorkspace,
+      renameSession,
+      reportToParent,
+      appendChatNote,
+      clearActiveChat,
+      truncateChatAt,
+      forkChatAt,
+      deleteSession,
+      streaming,
+      lastBudget,
+      awareness,
+      sendChatMessage,
+      abortChat,
+      goal,
+      goalCommand,
+      registerGoalSender,
+      goalTurnEnded,
+      steerChat,
+      proposedEdits,
+      acceptProposedEdit,
+      rejectProposedEdit,
+      checkpoints,
+      restoreCheckpoint,
+      diagnostics,
+      runDiagnostics,
+      onboardingOpen,
+      memoryState,
+      refreshMemory,
+      repoStats,
+      rebuildCodeIndex,
+      scriptStatus,
+      attachedFiles,
+      attachFileToChat,
+      removeAttachment,
+      tools,
+      refreshTools,
+      graph,
+      refreshGraph,
+      rebuildGraph,
+      pendingApproval,
+      approvalQueue.length,
+      resolveApproval,
+      auditLogs,
+      refreshAuditLogs,
+      voiceCaps,
+      refreshVoiceCaps,
+      wakeWordState,
+      shellLines,
+      appendShellLine,
+      clearShellLines,
+      sessionRabbits,
+      rabbitStreams,
+      rabbitReports,
+      activeThreadId,
+      selectThread,
+      cycleThread,
+      spawnRabbit,
+      sendRabbitMessage,
+      stopRabbit,
+      deleteRabbit,
+      forwardRabbitToLead,
+      clearFinishedRabbits,
+    ]
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        viewMode,
-        setViewMode,
-        commandPaletteOpen,
-        setCommandPaletteOpen,
-        settingsOpen,
-        settingsSection,
-        openSettings,
-        closeSettings,
-        docsOpen,
-        openDocs,
-        closeDocs,
-        pendingQuestion,
-        resolveQuestion,
-        activeTimers,
-        pendingCodeHandoff,
-        clearCodeHandoff,
-        continueInCodeMode,
-        spiderCommand,
-        dispatchSpiderCommand,
-        clearSpiderCommand,
-        collabModalOpen,
-        setCollabModalOpen,
-        collabState,
-        config,
-        updateConfig,
-        layout,
-        setLayout,
-        bootError,
-        applyLayoutPreset,
-        codeLayoutResetNonce,
-        resetActiveModeLayout,
-        focusPanel,
-        openSideChatSplit,
-        detachedPanels,
-        detachPanel,
-        ollamaStatus,
-        refreshOllama,
-        modelMemoryState,
-        notifyUserTyping,
-        metrics,
-        pullProgress,
-        startModelPull,
-        dismissPullProgress,
-        logs,
-        clearLogs,
-        sessions,
-        activeSessionId,
-        setActiveSessionId,
-        createNewSession,
-        recentWorkAreas,
-        refreshRecentWorkAreas,
-        setSessionWorkspace,
-        startScratchWorkspaceForActiveSession,
-        pickWorkspaceForActiveSession,
-        createGitWorktreeForActiveSession,
-        mergeActiveGitWorktree,
-        discardActiveGitWorktree,
-        promoteActiveScratchWorkspace,
-        renameSession,
-        reportToParent,
-        appendChatNote,
-        clearActiveChat,
-        truncateChatAt,
-        forkChatAt,
-        deleteSession,
-        streaming,
-        lastBudget,
-        awareness,
-        sendChatMessage,
-        abortChat,
-        goal,
-        goalCommand,
-        registerGoalSender,
-        goalTurnEnded,
-        steerChat,
-        proposedEdits,
-        acceptProposedEdit,
-        rejectProposedEdit,
-        checkpoints,
-        restoreCheckpoint,
-        diagnostics,
-        runDiagnostics,
-        onboardingOpen,
-        setOnboardingOpen,
-        memoryState,
-        refreshMemory,
-        repoStats,
-        rebuildCodeIndex,
-        scriptStatus,
-        attachedFiles,
-        attachFileToChat,
-        removeAttachment,
-        tools,
-        refreshTools,
-        graph,
-        refreshGraph,
-        rebuildGraph,
-        pendingApproval,
-        pendingApprovalCount: approvalQueue.length,
-        resolveApproval,
-        auditLogs,
-        refreshAuditLogs,
-        voiceCaps,
-        refreshVoiceCaps,
-        wakeWordState,
-        shellLines,
-        appendShellLine,
-        clearShellLines,
-        rabbits: sessionRabbits,
-        rabbitStreams,
-        rabbitReports,
-        activeThreadId,
-        selectThread,
-        cycleThread,
-        spawnRabbit,
-        sendRabbitMessage,
-        stopRabbit,
-        deleteRabbit,
-        forwardRabbitToLead,
-        clearFinishedRabbits,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
     </AppContext.Provider>
   );

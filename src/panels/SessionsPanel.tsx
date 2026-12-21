@@ -46,6 +46,21 @@ export const SessionsPanel: React.FC = () => {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const briefRef = useRef<HTMLInputElement>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const expandParent = (parentId: string) => {
+    setCollapsed((prev) => {
+      if (!prev.has(parentId)) return prev;
+      const next = new Set(prev);
+      next.delete(parentId);
+      try {
+        localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const tree = useMemo(() => buildSessionTree(sessions), [sessions]);
   const rows = useMemo(() => {
@@ -82,12 +97,7 @@ export const SessionsPanel: React.FC = () => {
   const startSub = (parentId: string) => {
     setAddingUnder(parentId);
     setBriefDraft('');
-    setCollapsed((prev) => {
-      if (!prev.has(parentId)) return prev;
-      const next = new Set(prev);
-      next.delete(parentId);
-      return next;
-    });
+    expandParent(parentId);
     setTimeout(() => briefRef.current?.focus(), 30);
   };
 
@@ -97,6 +107,7 @@ export const SessionsPanel: React.FC = () => {
     const brief = briefDraft.trim();
     setAddingUnder(null);
     setBriefDraft('');
+    expandParent(parentId);
     await createNewSession({ parentId, brief: brief || undefined });
     focusPanel('chat');
     // With a task, the sub-session starts on it right away.
@@ -223,12 +234,20 @@ export const SessionsPanel: React.FC = () => {
                 {flash === s.id ? (
                   <span className="text-[10px] text-emerald-300 shrink-0">reported</span>
                 ) : (
-                  <span className="text-[10px] text-zinc-600 shrink-0 group-hover:hidden">
+                  <span
+                    className={`text-[10px] text-zinc-600 shrink-0 ${
+                      confirmDelete === s.id ? 'hidden' : 'group-hover:hidden'
+                    }`}
+                  >
                     {s.reportedAt ? '✓ ' : ''}
                     {ago(s.updatedAt)}
                   </span>
                 )}
-                <span className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
+                <span
+                  className={`${
+                    confirmDelete === s.id ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
+                  } items-center gap-0.5 shrink-0`}
+                >
                   <button
                     type="button"
                     title="Add a sub-session for a sub-task"
@@ -271,20 +290,31 @@ export const SessionsPanel: React.FC = () => {
                   <button
                     type="button"
                     title={hasKids ? 'Delete (its sub-sessions move up a level)' : 'Delete'}
-                    aria-label="Delete"
+                    aria-label={confirmDelete === s.id ? 'Confirm delete session' : 'Delete'}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (confirmTimerRef.current) {
+                        clearTimeout(confirmTimerRef.current);
+                        confirmTimerRef.current = null;
+                      }
                       if (confirmDelete === s.id) {
                         setConfirmDelete(null);
                         void deleteSession(s.id);
                       } else {
                         setConfirmDelete(s.id);
-                        setTimeout(() => setConfirmDelete((c) => (c === s.id ? null : c)), 2500);
+                        confirmTimerRef.current = setTimeout(() => {
+                          setConfirmDelete((c) => (c === s.id ? null : c));
+                          confirmTimerRef.current = null;
+                        }, 3000);
                       }
                     }}
-                    className={`p-0.5 rounded hover:bg-zinc-800 ${confirmDelete === s.id ? 'text-rose-400' : 'text-zinc-400 hover:text-rose-300'}`}
+                    className={`p-0.5 rounded hover:bg-zinc-800 ${
+                      confirmDelete === s.id
+                        ? 'text-rose-200 bg-rose-600/25 border border-rose-500/45 px-1'
+                        : 'text-zinc-400 hover:text-rose-300'
+                    }`}
                   >
-                    {confirmDelete === s.id ? <span className="text-[10px] px-0.5">sure?</span> : <Trash2 className="w-3 h-3" />}
+                    {confirmDelete === s.id ? <span className="text-[10px] font-medium">sure?</span> : <Trash2 className="w-3 h-3" />}
                   </button>
                 </span>
               </div>
