@@ -2460,6 +2460,15 @@ export const ChatPanel: React.FC = () => {
                 </button>
               ))}
             </div>
+            {pendingQuestion && (
+              <div className="w-full max-w-md mt-4 text-left">
+                <AskUserQuestionCard
+                  key={pendingQuestion.id}
+                  question={pendingQuestion}
+                  onRespond={(r) => void resolveQuestion(r)}
+                />
+              </div>
+            )}
           </div>
         ) : (
           <>

@@ -1456,6 +1456,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         messages: [],
         ...(curActive?.workspacePath ? { workspacePath: curActive.workspacePath } : {}),
         ...(curActive?.workspaceKind ? { workspaceKind: curActive.workspaceKind } : {}),
+        ...(curActive?.workspaceKind === 'git-worktree' && curActive.gitWorktreeBranch
+          ? { gitWorktreeBranch: curActive.gitWorktreeBranch }
+          : {}),
+        ...(curActive?.workspaceKind === 'git-worktree' && curActive.gitSourceRepo
+          ? { gitSourceRepo: curActive.gitSourceRepo }
+          : {}),
       };
       const updated = [sideSession, ...sessionsRef.current];
       sessionsRef.current = updated;
@@ -1536,7 +1542,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
       if (curId) {
         const updated = sessionsRef.current.map((s) =>
-          s.id === curId ? { ...s, workspacePath: folderPath, workspaceKind: kind, updatedAt: Date.now() } : s
+          s.id === curId
+            ? {
+                ...s,
+                workspacePath: folderPath,
+                workspaceKind: kind,
+                gitWorktreeBranch: undefined,
+                gitSourceRepo: undefined,
+                updatedAt: Date.now(),
+              }
+            : s
         );
         sessionsRef.current = updated;
         setSessions(updated);
@@ -1888,6 +1903,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         messages: idx < 0 ? [...src.messages] : src.messages.slice(0, idx),
         ...(src.workspacePath ? { workspacePath: src.workspacePath } : {}),
         ...(src.workspaceKind ? { workspaceKind: src.workspaceKind } : {}),
+        ...(src.workspaceKind === 'git-worktree' && src.gitWorktreeBranch
+          ? { gitWorktreeBranch: src.gitWorktreeBranch }
+          : {}),
+        ...(src.workspaceKind === 'git-worktree' && src.gitSourceRepo
+          ? { gitSourceRepo: src.gitSourceRepo }
+          : {}),
       };
       const next = [fork, ...sessionsRef.current];
       sessionsRef.current = next;

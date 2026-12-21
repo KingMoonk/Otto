@@ -1989,6 +1989,7 @@ export const CodeIdeView: React.FC = () => {
         slashHit.def.name === 'init' ||
         (['plan', 'ask', 'sprint', 'instinct'].includes(slashHit.def.name) && Boolean(slashHit.args.trim()));
       if (sendsPrompt && (streamingActiveRef.current || isCodeTurnBusy)) {
+        if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
         setBubbleBusyNotice(
           streamingActiveRef.current
             ? 'Chat is currently running — wait for it to finish or click Stop before running this command.'
@@ -2021,6 +2022,7 @@ export const CodeIdeView: React.FC = () => {
         stop: abortChat,
         send: (prompt, stride) => {
           if (streamingActiveRef.current || isCodeTurnBusy) {
+            if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
             setBubbleBusyNotice('Otto is currently busy — wait for the active turn to finish or click Stop first.');
             return;
           }
@@ -3367,6 +3369,13 @@ export const CodeIdeView: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                    {pendingQuestion && (
+                      <AskUserQuestionCard
+                        compact
+                        question={pendingQuestion}
+                        onRespond={(r) => void resolveQuestion(r)}
+                      />
+                    )}
                   </div>
                 ) : (
                   <>
