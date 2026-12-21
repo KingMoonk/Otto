@@ -1549,12 +1549,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const targetWs = (target?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
       if (target?.workspacePath && targetWs !== curWs) {
         if (!confirmDiscardUnsavedChanges('switch to that chat session’s workspace')) return;
-        discardAllUnsavedChanges();
       }
       activeSessionRef.current = id;
       setActiveSessionIdState(id);
       if (target?.workspacePath && targetWs !== curWs) {
-        void api.switchWorkspace(target.workspacePath).catch(() => {});
+        void api
+          .switchWorkspace(target.workspacePath)
+          .then(() => discardAllUnsavedChanges())
+          .catch(() => {});
       }
     },
     [api]
@@ -1805,7 +1807,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (willSwitchWorkspace && !confirmDiscardUnsavedChanges('start a new chat in a different workspace')) {
         return '';
       }
-      if (willSwitchWorkspace) discardAllUnsavedChanges();
       const brief = opts?.brief?.trim() || undefined;
       const siblings = parent ? sessionsRef.current.filter((s) => s.parentId === parent.id).length : 0;
 
@@ -1829,6 +1830,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ) {
           try {
             await api.switchWorkspace(workspacePath);
+            discardAllUnsavedChanges();
           } catch {
             // ignore if unavailable
           }
@@ -1837,6 +1839,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         workspaceKind = workspaceKind || 'folder';
         try {
           await api.switchWorkspace(workspacePath);
+          if (willSwitchWorkspace) discardAllUnsavedChanges();
         } catch {
           // ignore if unavailable
         }
@@ -1845,6 +1848,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const created = await api.createChatWorktree(opts?.title || brief);
           workspacePath = created.path;
           workspaceKind = 'scratch';
+          discardAllUnsavedChanges();
         } catch {
           workspacePath = configRef.current?.workspacePath;
         }
@@ -2004,7 +2008,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (willSwitch && !confirmDiscardUnsavedChanges('delete this session and switch workspaces')) {
           return;
         }
-        if (willSwitch) discardAllUnsavedChanges();
       }
       if (streamingRef.current.active && streamingRef.current.sessionId === id) {
         void api.agentAbort().catch(() => {});
@@ -2020,6 +2023,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const created = await api.createChatWorktree('Companion Session');
           workspacePath = created.path;
           workspaceKind = 'scratch';
+          if (deletingActive) discardAllUnsavedChanges();
         } catch {
           workspacePath = configRef.current?.workspacePath;
         }
@@ -2050,7 +2054,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const curWs = (configRef.current?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
         const nextWs = (nextSession.workspacePath || '').replace(/\\/g, '/').toLowerCase();
         if (nextSession.workspacePath && nextWs !== curWs) {
-          void api.switchWorkspace(nextSession.workspacePath).catch(() => {});
+          void api
+            .switchWorkspace(nextSession.workspacePath)
+            .then(() => discardAllUnsavedChanges())
+            .catch(() => {});
         }
       }
       await api.saveSessions(filtered);

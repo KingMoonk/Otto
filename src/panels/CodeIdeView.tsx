@@ -343,6 +343,8 @@ export const CodeIdeView: React.FC = () => {
   // Bubble @-mention pinned context
   const [bubbleMentions, setBubbleMentions] = useState<PinnedMention[]>([]);
   const hydratedWorkspaceRef = useRef<string>('');
+  /** Set only AFTER async getIdeState + readFile hydration finishes, guarding dirty-mirror & auto-save. */
+  const hydratedCompleteWsRef = useRef<string>('');
   /** False until this mount has restored tabs, so the empty initial tab list can't wipe the dirty cache. */
   const dirtyCacheReadyRef = useRef(false);
 
@@ -590,6 +592,7 @@ export const CodeIdeView: React.FC = () => {
   useEffect(() => {
     if (isCollabGuest) dirtyCacheReadyRef.current = true;
     if (!dirtyCacheReadyRef.current) return;
+    if (!isCollabGuest && hydratedCompleteWsRef.current !== (config?.workspacePath || '')) return;
     if (!isCollabGuest && config?.workspacePath) {
       lastDirtyCacheWorkspace = dirtyKey(config.workspacePath).replace(/\/+$/, '');
     }
@@ -783,6 +786,7 @@ export const CodeIdeView: React.FC = () => {
       setActiveFilePath('');
       setFollowPeerId(null);
       hydratedWorkspaceRef.current = '';
+      hydratedCompleteWsRef.current = '';
       dirtyCacheReadyRef.current = false;
       for (const [k, b] of Array.from(dirtyBufferCache.entries())) {
         if (b.collab) dirtyBufferCache.delete(k);
@@ -829,6 +833,7 @@ export const CodeIdeView: React.FC = () => {
     const ws = config?.workspacePath || '';
     if (!ws || isCollabGuest || hydratedWorkspaceRef.current === ws) return;
     hydratedWorkspaceRef.current = ws;
+    hydratedCompleteWsRef.current = '';
     dirtyCacheReadyRef.current = false;
     const wsNorm = dirtyKey(ws).replace(/\/+$/, '');
     // Switching workspaces: drop any dirty buffers cached for a previous repo so paths never collide
@@ -838,7 +843,9 @@ export const CodeIdeView: React.FC = () => {
     }
     lastDirtyCacheWorkspace = wsNorm;
     const isGuestNow = () => collabStateRef.current.mode === 'joined';
-    // Clear stale messages and retry state from any previous workspace before async hydration starts.
+    // Clear stale tabs, messages, and retry state from any previous workspace before async hydration starts.
+    setOpenTabs([]);
+    setActiveFilePath('');
     setBubbleMessages([]);
     lastBubblePromptRef.current = null;
     void api.getIdeState().then(async (saved) => {
@@ -867,6 +874,7 @@ export const CodeIdeView: React.FC = () => {
         if (!tabPaths.some((p) => dirtyKey(p) === dirtyKey(b.path))) tabPaths.push(b.path);
       }
       if (tabPaths.length === 0) {
+        hydratedCompleteWsRef.current = ws;
         dirtyCacheReadyRef.current = true;
         setOpenTabs([]);
         setActiveFilePath('');
@@ -905,6 +913,7 @@ export const CodeIdeView: React.FC = () => {
         }
         // Workspace switched again while we were reading files: don't restore stale tabs
         if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
+        hydratedCompleteWsRef.current = ws;
         dirtyCacheReadyRef.current = true;
         if (restoredTabs.length > 0) {
           setOpenTabs(restoredTabs);
@@ -917,13 +926,17 @@ export const CodeIdeView: React.FC = () => {
           setActiveFilePath('');
         }
       }
+    }).catch(() => {
+      if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
+      hydratedCompleteWsRef.current = ws;
+      dirtyCacheReadyRef.current = true;
     });
   }, [api, config?.workspacePath, isCollabGuest]);
 
   // Debounced auto-save of per-workspace IDE state
   useEffect(() => {
     const ws = config?.workspacePath || '';
-    if (!ws || isCollabGuest || hydratedWorkspaceRef.current !== ws) return;
+    if (!ws || isCollabGuest || hydratedCompleteWsRef.current !== ws) return;
     const t = setTimeout(() => {
       void api.saveIdeState({
         workspacePath: ws,
@@ -2240,10 +2253,12 @@ export const CodeIdeView: React.FC = () => {
       } else {
         persistDetachedReply(reply, nextHistory, reply.unconsumedSteers);
       }
-      if (reply.error) {
-        lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
-      } else {
-        lastBubblePromptRef.current = null;
+      if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
+        if (reply.error) {
+          lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
+        } else {
+          lastBubblePromptRef.current = null;
+        }
       }
       // Late steers that arrived after the final step go out as the next Code turn (matching ChatPanel).
       if (reply.unconsumedSteers?.length && mountedRef.current && activeWsNormRef.current === turnWsNorm) {
@@ -2301,10 +2316,10 @@ export const CodeIdeView: React.FC = () => {
       };
       if (mountedRef.current && activeWsNormRef.current === turnWsNorm) {
         setBubbleMessages((prev) => (prev.some((m) => m.id === errMsg.id) ? prev : [...prev, errMsg]));
+        lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
       } else {
         persistDetachedReply(errMsg, nextHistory);
       }
-      lastBubblePromptRef.current = { text: trimmed, mode: modeOverride, stride: strideOverride };
       goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
     } finally {
       clearBubbleStreamBuffer();
