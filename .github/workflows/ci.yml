@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    # Pull requests are off for this repo, so working branches are tested on push, before they reach master.
+    branches: [master, main, 'KingMoonk/**']
   pull_request:
     branches: [master, main]
 
