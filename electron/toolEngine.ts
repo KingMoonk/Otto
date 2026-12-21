@@ -46,6 +46,7 @@ import { CheckpointEngine } from './checkpointEngine';
 import type { DiagnosticsEngine } from './diagnosticsEngine';
 import type { RabbitManager } from './rabbitManager';
 import type { AgentComms } from './agentComms';
+import { hiddenVarHint } from './commandEnv';
 import { describeProcess, looksLikeGuiLaunch, ProcessManager, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
 import { parseInputActions, sendWindowInput, warmWindowTools } from './windowInput';
 import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
@@ -185,10 +186,10 @@ export class ToolEngine {
     return `\n[${ids} is still running the code from before this change, so its window does not show it yet. To see the change: stop_process(id="${r0.id}"), then start_process(command=${JSON.stringify(r0.command)}) and look. Until then, do not describe how the window looks now.]`;
   }
 
-  private async startManagedProcess(asked: string, cwd: string, waitSec: number): Promise<string> {
+  private async startManagedProcess(asked: string, cwd: string, waitSec: number, allowedSecrets?: string[]): Promise<string> {
     const command = os.platform() === 'win32' ? withScriptInterpreter(asked, cwd, (p) => fs.existsSync(p)) : asked;
     this.onShellMirror(`\n[Agent -> start_process] $ ${command}\n`);
-    const rec = this.processes.start(command, cwd);
+    const rec = this.processes.start(command, cwd, allowedSecrets);
     // While the program starts, get the window tools ready (their first use costs seconds).
     warmWindowTools([ProcessManager.captureTypes]);
     await this.processes.settle(rec.id, waitSec * 1000);
@@ -1012,13 +1013,13 @@ export class ToolEngine {
         const command = cdCheck.command;
         if (looksLikeGuiLaunch(command, cwd, (p) => fs.existsSync(p), (p) => fs.readFileSync(p, 'utf8'))) {
           // run_shell would block until its timeout and then kill the app: start it as a managed process.
-          const started = await this.startManagedProcess(command, cwd, 8);
+          const started = await this.startManagedProcess(command, cwd, 8, config.safety.commandSecrets);
           return `[Otto ran this with start_process instead: it opens a program window and stays open, which run_shell cannot wait for.]\n${started}`;
         }
         this.onShellMirror(`\n[Agent -> run_shell] $ ${command}\n`);
         // Installs (pip, npm) routinely take minutes; the old fixed 30s killed them half way.
         const timeoutSec = Math.min(900, Math.max(5, Number(args.timeoutSec) || 120));
-        const res = await this.shell.runOneShot(command, cwd, timeoutSec * 1000, signal);
+        const res = await this.shell.runOneShot(command, cwd, timeoutSec * 1000, signal, config.safety.commandSecrets);
         const combined = [
           res.stdout ? res.stdout.trim() : '',
           res.stderr ? `[stderr]\n${cleanPowerShellErrors(res.stderr.trim())}` : '',
@@ -1026,7 +1027,10 @@ export class ToolEngine {
           .filter(Boolean)
           .join('\n');
         this.onShellMirror(`${combined || '(no output)'}\n[exit ${res.exitCode}]\n`);
-        const hint = shellFailureHint(command, res.exitCode, combined, timeoutSec);
+        const hint = [
+          shellFailureHint(command, res.exitCode, combined, timeoutSec),
+          hiddenVarHint(`${command}\n${combined}`, config.safety.commandSecrets),
+        ].filter(Boolean).join('\n');
         return `Exit code: ${res.exitCode}\n${combined || '(no output)'}${hint ? `\n\n[HINT] ${hint}` : ''}`;
       }
 
@@ -1037,7 +1041,7 @@ export class ToolEngine {
         if (cdCheck.error) return `[Otto did not start this] ${cdCheck.error}`;
         const asked = cdCheck.command;
         if (!asked) return 'start_process needs `command`.';
-        return this.startManagedProcess(asked, cwd, Math.min(30, Math.max(1, Number(args.waitSeconds) || 6)));
+        return this.startManagedProcess(asked, cwd, Math.min(30, Math.max(1, Number(args.waitSeconds) || 6)), config.safety.commandSecrets);
       }
 
       case 'check_process': {
@@ -1805,9 +1809,10 @@ export class ToolEngine {
         else {
           return 'run_tests found no test setup here (no package.json, Cargo.toml, go.mod or Python test files). Write the tests first, or run the right test command with run_shell.';
         }
-        const out = await this.shell.runOneShot(cmd, config.workspacePath, 45000, signal);
+        const out = await this.shell.runOneShot(cmd, config.workspacePath, 45000, signal, config.safety.commandSecrets);
         const combined = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`;
-        return `Test command: ${cmd} (exit ${out.exitCode})\n${combined.slice(-5500)}`;
+        const hint = hiddenVarHint(combined, config.safety.commandSecrets);
+        return `Test command: ${cmd} (exit ${out.exitCode})\n${combined.slice(-5500)}${hint ? `\n\n[HINT] ${hint}` : ''}`;
       }
 
       case 'port_inspector': {

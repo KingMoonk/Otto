@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CodeDiagnostic } from '../shared/types';
+import { withoutSecrets } from './commandEnv';
 
 /**
  * Local Diagnostics / LSP-style Compiler Feed:
@@ -263,7 +264,7 @@ export class DiagnosticsEngine {
         execFile(
           cmd,
           args,
-          { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: needsShell, ...(env ? { env: { ...process.env, ...env } } : {}) },
+          { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: needsShell, env: withoutSecrets({ ...process.env, ...env }) },
           (err, stdout, stderr) => {
             // Missing tool (ENOENT) must not be reported as a code diagnostic.
             if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {

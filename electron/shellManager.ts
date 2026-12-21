@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ShellOutputEvent } from '../shared/types';
 import { runNativeOrphans } from './nativeHelper';
+import { withoutSecrets } from './commandEnv';
 
 interface ShellSession {
   id: string;
@@ -537,7 +538,9 @@ export class ShellManager {
     command: string,
     cwd: string,
     timeoutMs = 30000,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /** Names of secrets the user lets commands see. */
+    allowedSecrets: string[] = []
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       if (signal?.aborted) {
@@ -551,7 +554,7 @@ export class ShellManager {
       const spawnedAt = Date.now();
       const proc = spawn(exe, args, {
         cwd: cwd || process.cwd(),
-        env: childEnv(),
+        env: withoutSecrets(childEnv(), allowedSecrets),
         windowsHide: true,
         detached: !isWin,
       });

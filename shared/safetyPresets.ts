@@ -19,8 +19,8 @@ export const SAFETY_PRESET_INFO: Record<SafetyPreset, { title: string; desc: str
 export const SAFETY_PRESET_ORDER: SafetyPreset[] = ['strict', 'balanced', 'autonomous'];
 
 /** Settings the user made themselves, which switching preset or installing a pack must not undo. */
-export function keepUserSafetyChoices(prev: SafetyConfig): Pick<SafetyConfig, 'alwaysAllowed' | 'allowInlineCode'> {
-  return { alwaysAllowed: prev.alwaysAllowed, allowInlineCode: prev.allowInlineCode !== false };
+export function keepUserSafetyChoices(prev: SafetyConfig): Pick<SafetyConfig, 'alwaysAllowed' | 'allowInlineCode' | 'commandSecrets'> {
+  return { alwaysAllowed: prev.alwaysAllowed, allowInlineCode: prev.allowInlineCode !== false, commandSecrets: prev.commandSecrets ?? [] };
 }
 
 /** What Otto may do without asking, what it asks about, and what it never does, under these settings. */

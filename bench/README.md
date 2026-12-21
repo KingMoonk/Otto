@@ -12,6 +12,8 @@ npm run bench -- report --out bench/results/latest.jsonl
 ```
 
 Other options: `--seeds N`, `--task <id>`, `--ctx <tokens>`, `--url <ollama>`, `--out <file>`, `--heldout`.
+Close Otto Desktop first. It frees graphics memory by unloading models it thinks are idle, which slows a run down.
+
 An interrupted run continues where it stopped when you run the same command on the same commit.
 
 ## How a run works

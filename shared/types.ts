@@ -1216,6 +1216,8 @@ export interface SafetyConfig {
   requireApprovalForNetwork: boolean;
   /** Run one-line code (`python -c`, `node -e`, ...) without asking. Default on; off asks every time. */
   allowInlineCode?: boolean;
+  /** Names of environment variables holding secrets that Otto's commands may see. All others are hidden. */
+  commandSecrets?: string[];
   maxToolStepsPerTurn: number;
   /**
    * Actions the user chose "Always allow" for: tool names, or `shell:<command start>` for commands.

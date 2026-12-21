@@ -535,6 +535,32 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
               </div>
             </section>
 
+            {/* Secrets */}
+            <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 space-y-1.5 text-xs">
+              <label htmlFor="command-secrets" className="font-semibold text-slate-200">
+                Secrets commands may use
+              </label>
+              <p className="text-[11px] text-slate-400">
+                Otto hides API keys and passwords in your environment from the commands it runs. List names to share, such as GITHUB_TOKEN.
+              </p>
+              <input
+                id="command-secrets"
+                key={(config.safety.commandSecrets ?? []).join(',')}
+                defaultValue={(config.safety.commandSecrets ?? []).join(', ')}
+                placeholder="None"
+                spellCheck={false}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                onBlur={(e) => {
+                  const names = [...new Set(e.target.value.split(/[\s,;]+/).filter(Boolean))];
+                  if (names.join() === (config.safety.commandSecrets ?? []).join()) return;
+                  void updateConfig((c) => ({ ...c, safety: { ...c.safety, commandSecrets: names } }));
+                }}
+                className="w-full px-2 py-1 rounded bg-[#090d16] border border-slate-700 text-xs font-mono text-slate-100"
+              />
+            </section>
+
             {/* Per-Tool Permission Matrix */}
             <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">

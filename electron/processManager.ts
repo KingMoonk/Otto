@@ -5,6 +5,7 @@ import { buildPowerShellArgs, childEnv, killProcessTree, translateForPowerShell 
 import { psHost } from './psHost';
 import { PROC_TYPES } from './winTypes';
 import { runNativeCapture, runNativeWindows } from './nativeHelper';
+import { withoutSecrets } from './commandEnv';
 
 const CAPTURE_TYPES = `Add-Type -AssemblyName System.Drawing
 if (-not ('OttoWin' -as [type])) { Add-Type @"
@@ -45,13 +46,13 @@ export class ProcessManager {
   private procs = new Map<string, { rec: ManagedProcess; child: ChildProcessWithoutNullStreams }>();
   private seq = 0;
 
-  start(command: string, cwd: string): ManagedProcess {
+  start(command: string, cwd: string, allowedSecrets: string[] = []): ManagedProcess {
     const isWin = os.platform() === 'win32';
     const id = `p${++this.seq}`;
     const exe = isWin ? 'powershell.exe' : '/bin/bash';
     const args = isWin ? buildPowerShellArgs(translateForPowerShell(command)) : ['-lc', command];
     // windowsHide hides only the wrapper's console; the program's own windows show normally.
-    const child = spawn(exe, args, { cwd, env: childEnv({ PYTHONUNBUFFERED: '1', ELECTRON_ENABLE_LOGGING: '1' }), windowsHide: true, detached: !isWin });
+    const child = spawn(exe, args, { cwd, env: withoutSecrets(childEnv({ PYTHONUNBUFFERED: '1', ELECTRON_ENABLE_LOGGING: '1' }), allowedSecrets), windowsHide: true, detached: !isWin });
     const rec: ManagedProcess = { id, pid: child.pid, command, cwd, startedAt: Date.now(), exitCode: null, output: '' };
     const append = (buf: Buffer) => {
       rec.output = (rec.output + buf.toString('utf8')).slice(-MAX_OUTPUT);
