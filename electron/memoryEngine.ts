@@ -192,7 +192,7 @@ export class HierarchicalMemoryEngine {
         },
         {
           key: 'user_preferences',
-          label: 'User Preferences & Copilot Style',
+          label: 'User Preferences & Coding Style',
           content:
             'Prefer clear code explanations, surgical diffs, and verified file:line references rather than rewriting entire files.',
           updatedAt: now,
@@ -206,7 +206,7 @@ export class HierarchicalMemoryEngine {
         {
           key: 'architecture_rules',
           label: 'Architecture & Constraints',
-          content: 'Running locally on 8GB VRAM (RTX 4060) + 32GB RAM. Keep context focused and verify changes.',
+          content: 'Running locally via Ollama. Keep context focused and verify changes.',
           updatedAt: now,
         },
       ],

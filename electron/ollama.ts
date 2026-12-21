@@ -324,6 +324,7 @@ export function isLoopbackOllamaUrl(baseUrl: string): boolean {
 export class OllamaClient {
   private pullRequests = new Map<string, http.ClientRequest>();
   private startingServerPromises = new Map<string, Promise<{ started: boolean; message: string }>>();
+  private thinkUnsupportedModels = new Set<string>();
   private logger?: DiagnosticLogger;
 
   setLogger(logger: DiagnosticLogger): void {
@@ -979,13 +980,14 @@ export class OllamaClient {
     tokensPerSec?: number;
   }> {
     const cleanUrl = (params.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    const modelKey = (params.model || '').trim().toLowerCase().replace(/:latest$/, '');
     const body: Record<string, unknown> = {
       model: params.model,
       messages: params.messages,
       stream: true,
       options: params.options || {},
     };
-    if (params.think !== undefined) {
+    if (params.think !== undefined && !this.thinkUnsupportedModels.has(modelKey)) {
       body.think = params.think;
     }
     if (params.format !== undefined) {
@@ -1131,6 +1133,13 @@ export class OllamaClient {
         if (parsedErr.error) readable = parsedErr.error;
       } catch {
         // raw errorBody
+      }
+      // Ollama rejects `think: false` / `think: true` with HTTP 400 on non-thinking models:
+      // remember the model and retry once cleanly without the `think` field.
+      if (body.think !== undefined && /does not support think/i.test(readable)) {
+        this.thinkUnsupportedModels.add(modelKey);
+        this.logger?.info('ollama:chat', `Model "${params.model}" does not support think parameter — retrying without it`);
+        return this.streamChat({ ...params, think: undefined });
       }
       const errMsg = `Ollama chat error (${statusCode}): ${readable || 'Unknown error'}`;
       this.logger?.error('ollama:chat', errMsg, { model: params.model, num_ctx: params.options?.num_ctx });

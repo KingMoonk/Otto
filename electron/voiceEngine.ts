@@ -124,7 +124,7 @@ export class VoiceEngine {
    */
   installFasterWhisper(onLog: (msg: string) => void): Promise<{ ok: boolean; error?: string }> {
     return new Promise((resolve) => {
-      onLog('Installing faster-whisper via pip (for fast local RTX 4060 / CPU transcription)...\n');
+      onLog('Installing faster-whisper via pip (for fast local GPU / CPU transcription)...\n');
       const proc = spawn('python', ['-m', 'pip', 'install', '--upgrade', 'faster-whisper'], {
         windowsHide: true,
       });

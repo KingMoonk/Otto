@@ -2378,7 +2378,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
                 '[HARNESS]: Tool step budget for this turn is used up. Do NOT call any more tools. Briefly summarize what you did, the results of the last tool calls, and what (if anything) remains for the user to do next. Only say something works if a tool result above showed it working.',
             },
           ],
-          think: false,
+          think: thinkUnsupported ? undefined : false,
           keepAlive: resolveOllamaKeepAlive(config.intelligence.idleUnloadMinutes),
           options: {
             ...resolveSampling(config, stepModel, false),

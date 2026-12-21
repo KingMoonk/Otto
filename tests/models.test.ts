@@ -181,4 +181,54 @@ describe('cross-platform CLI lookup & fast factory reset', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('automatically retries and caches models that reject the think parameter in streamChat', async () => {
+    const seenBodies: Record<string, unknown>[] = [];
+    const srv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}') as Record<string, unknown>;
+        seenBodies.push(parsed);
+        if ('think' in parsed) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: '"ministral-3:8b" does not support thinking' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        res.end(JSON.stringify({ done: true, message: { content: 'hello ok' } }) + '\n');
+      });
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    const addr = srv.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      const client = new OllamaClient();
+      const url = `http://127.0.0.1:${port}`;
+      const r1 = await client.streamChat({
+        baseUrl: url,
+        model: 'ministral-3:8b',
+        messages: [{ role: 'user', content: 'hi' }],
+        think: false,
+      });
+      expect(r1.content).toBe('hello ok');
+      expect(seenBodies.length).toBe(2);
+      expect('think' in seenBodies[0]).toBe(true);
+      expect('think' in seenBodies[1]).toBe(false);
+
+      // Second call should skip sending `think` immediately from cache (only 1 HTTP request)
+      const r2 = await client.streamChat({
+        baseUrl: url,
+        model: 'ministral-3:8b',
+        messages: [{ role: 'user', content: 'hi again' }],
+        think: false,
+      });
+      expect(r2.content).toBe('hello ok');
+      expect(seenBodies.length).toBe(3);
+      expect('think' in seenBodies[2]).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });

@@ -926,13 +926,21 @@ export class CollabEngine {
     if (!query) return 'Provide a `query` to search for.';
     const ws = this.cb.getConfig().workspacePath;
     if (!ws) return 'Host has no workspace open.';
+    // Guard host main thread against catastrophic ReDoS from untrusted/malformed regex queries,
+    // while still supporting simple regex queries such as `answer|TOKEN`.
+    const hasNestedQuantifier = /\([^)]*[+*?][^)]*\)\s*[+*?{]|\\[1-9]/.test(query);
     let matcher: (line: string) => boolean;
-    try {
-      const re = new RegExp(query, 'i');
-      matcher = (line) => re.test(line);
-    } catch {
+    if (query.length > 160 || hasNestedQuantifier) {
       const q = query.toLowerCase();
       matcher = (line) => line.toLowerCase().includes(q);
+    } else {
+      try {
+        const re = new RegExp(query, 'i');
+        matcher = (line) => re.test(line);
+      } catch {
+        const q = query.toLowerCase();
+        matcher = (line) => line.toLowerCase().includes(q);
+      }
     }
     const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'release', 'out', '.next', 'coverage', '__pycache__', '.venv']);
     const hits: string[] = [];
