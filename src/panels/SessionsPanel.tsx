@@ -193,7 +193,11 @@ export const SessionsPanel: React.FC = () => {
                 ) : (
                   <span
                     className="flex-1 min-w-0 truncate"
-                    title={s.brief ? `Task: ${s.brief}` : s.title}
+                    title={
+                      [s.brief ? `Task: ${s.brief}` : s.title, s.workspacePath ? `Folder: ${s.workspacePath}` : '']
+                        .filter(Boolean)
+                        .join('\n')
+                    }
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       setRenaming(s.id);
@@ -201,6 +205,13 @@ export const SessionsPanel: React.FC = () => {
                     }}
                   >
                     {s.title}
+                    {s.workspacePath && (
+                      <span className="ml-1.5 text-[9.5px] font-mono text-zinc-500">
+                        {s.workspaceKind === 'scratch' || /[\\/]otto_worktrees([\\/]|$)/i.test(s.workspacePath)
+                          ? 'scratch'
+                          : s.workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}
+                      </span>
+                    )}
                   </span>
                 )}
                 {flash === s.id ? (

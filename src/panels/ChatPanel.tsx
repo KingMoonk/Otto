@@ -24,6 +24,10 @@ import {
   Copy,
   Cpu,
   Download,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
   HelpCircle,
   Image as ImageIcon,
   Loader2,
@@ -687,6 +691,10 @@ export const ChatPanel: React.FC = () => {
     setActiveSessionId,
     createNewSession,
     deleteSession,
+    recentWorkAreas,
+    setSessionWorkspace,
+    startScratchWorkspaceForActiveSession,
+    pickWorkspaceForActiveSession,
     streaming,
     lastBudget,
     sendChatMessage,
@@ -732,6 +740,7 @@ export const ChatPanel: React.FC = () => {
   const [pinnedMentions, setPinnedMentions] = useState<PinnedMention[]>([]);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const [chatHeaderMenuOpen, setChatHeaderMenuOpen] = useState(false);
+  const [workAreaMenuOpen, setWorkAreaMenuOpen] = useState(false);
   const [strideMenuOpen, setStrideMenuOpen] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const teamAutoOpenedRef = useRef(new Set<string>());
@@ -750,6 +759,7 @@ export const ChatPanel: React.FC = () => {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const headerMenuRef = useRef<HTMLDivElement>(null);
+  const workAreaMenuRef = useRef<HTMLDivElement>(null);
   const strideMenuRef = useRef<HTMLDivElement>(null);
   const attachMenuRef = useRef<HTMLDivElement>(null);
   const lightboxCloseRef = useRef<HTMLButtonElement>(null);
@@ -761,9 +771,11 @@ export const ChatPanel: React.FC = () => {
   const strideMode: AgentStrideMode = config?.strideMode || 'instinct';
 
   const closeHeaderMenu = useCallback(() => setChatHeaderMenuOpen(false), []);
+  const closeWorkAreaMenu = useCallback(() => setWorkAreaMenuOpen(false), []);
   const closeStrideMenu = useCallback(() => setStrideMenuOpen(false), []);
   const closeAttachMenu = useCallback(() => setAttachMenuOpen(false), []);
   useDismiss(chatHeaderMenuOpen, closeHeaderMenu, headerMenuRef);
+  useDismiss(workAreaMenuOpen, closeWorkAreaMenu, workAreaMenuRef);
   useDismiss(strideMenuOpen, closeStrideMenu, strideMenuRef);
   useDismiss(attachMenuOpen, closeAttachMenu, attachMenuRef);
 
@@ -1268,6 +1280,24 @@ export const ChatPanel: React.FC = () => {
     ? matchedInstalledModel.name
     : config?.activeModel || 'qwen3.5:9b';
 
+  const activeWorkPath = activeSession?.workspacePath || config?.workspacePath || '';
+  const activeWorkKind: 'scratch' | 'folder' =
+    activeSession?.workspaceKind ||
+    (/[\\/]otto_worktrees[\\/]/i.test(activeWorkPath) ? 'scratch' : 'folder');
+  const activeWorkName = useMemo(() => {
+    const clean = activeWorkPath.replace(/[\\/]+$/, '');
+    if (!clean) return 'No folder';
+    const parts = clean.split(/[\\/]/);
+    return parts[parts.length - 1] || clean;
+  }, [activeWorkPath]);
+  const activeWorkIsGit = useMemo(
+    () =>
+      recentWorkAreas.some(
+        (r) => r.path.replace(/\\/g, '/').toLowerCase() === activeWorkPath.replace(/\\/g, '/').toLowerCase() && r.isGitRepo
+      ),
+    [recentWorkAreas, activeWorkPath]
+  );
+
   const handleContinueSessionInCode = () => {
     const recent = (activeSession?.messages || [])
       .slice(-3)
@@ -1321,11 +1351,149 @@ export const ChatPanel: React.FC = () => {
             type="button"
             onClick={() => void createNewSession()}
             className="p-1.5 rounded-lg bg-[#151821] hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 border border-zinc-800 transition shrink-0"
-            title="New chat session"
+            title="New chat session (isolated scratch worktree)"
             aria-label="New chat session"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
+
+          {/* Per-Chat Work Area Picker (Scratch Worktree or Repo / Folder) */}
+          <div ref={workAreaMenuRef} className="relative min-w-0 shrink">
+            <button
+              type="button"
+              onClick={() => setWorkAreaMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={workAreaMenuOpen}
+              title={`Work area: ${activeWorkPath || 'Not set'} — click to switch repo/folder or start from scratch`}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] max-w-[165px] transition ${
+                workAreaMenuOpen
+                  ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
+                  : activeWorkKind === 'scratch'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/15'
+                    : 'bg-[#151821] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+              }`}
+            >
+              {activeWorkKind === 'scratch' ? (
+                <FolderPlus className="w-3 h-3 text-emerald-400 shrink-0" />
+              ) : activeWorkIsGit ? (
+                <GitBranch className="w-3 h-3 text-cyan-400 shrink-0" />
+              ) : (
+                <Folder className="w-3 h-3 text-indigo-400 shrink-0" />
+              )}
+              <span className="truncate font-mono">
+                {activeWorkKind === 'scratch' ? 'scratch' : activeWorkName}
+              </span>
+              <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
+            </button>
+
+            {workAreaMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 top-9 z-40 w-72 py-1.5 rounded-xl bg-[#111520] border border-zinc-700/90 shadow-2xl"
+              >
+                <div className="px-3 py-1.5 border-b border-zinc-800/90">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+                      Chat Work Area
+                    </span>
+                    {activeWorkPath && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWorkAreaMenuOpen(false);
+                          void getApi().openInExplorer(activeWorkPath);
+                        }}
+                        className="text-[10px] text-cyan-400 hover:text-cyan-300 flex items-center gap-1"
+                        title="Open this work area in Explorer"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        Open
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    className="text-[11px] font-mono text-zinc-300 truncate mt-0.5"
+                    title={activeWorkPath}
+                  >
+                    {activeWorkPath || 'Not selected'}
+                  </div>
+                </div>
+
+                <div className="py-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkAreaMenuOpen(false);
+                      void startScratchWorkspaceForActiveSession();
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-xs text-emerald-200 hover:bg-white/10 flex items-center justify-between gap-2 transition"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <FolderPlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">Start from scratch</span>
+                    </span>
+                    <span className="text-[10px] text-zinc-500 shrink-0">new worktree</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkAreaMenuOpen(false);
+                      void pickWorkspaceForActiveSession();
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/10 flex items-center gap-2 transition"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    <span>Choose repo or folder…</span>
+                  </button>
+                </div>
+
+                {recentWorkAreas.length > 0 && (
+                  <>
+                    <div className="my-1 border-t border-zinc-800/90" />
+                    <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+                      Recent repos &amp; folders
+                    </div>
+                    <div className="max-h-48 overflow-y-auto">
+                      {recentWorkAreas.slice(0, 8).map((area) => {
+                        const isCur =
+                          area.path.replace(/\\/g, '/').toLowerCase() ===
+                          activeWorkPath.replace(/\\/g, '/').toLowerCase();
+                        return (
+                          <button
+                            key={area.path}
+                            type="button"
+                            onClick={() => {
+                              setWorkAreaMenuOpen(false);
+                              void setSessionWorkspace(area.path, 'folder');
+                            }}
+                            title={area.path}
+                            className={`w-full px-3 py-1.5 text-left text-xs hover:bg-white/10 flex items-center justify-between gap-2 transition ${
+                              isCur ? 'bg-cyan-500/10 text-cyan-100' : 'text-zinc-200'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              {area.isGitRepo ? (
+                                <GitBranch className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                              ) : (
+                                <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                              )}
+                              <span className="min-w-0">
+                                <span className="block truncate font-medium">{area.name}</span>
+                                <span className="block truncate text-[10px] text-zinc-500 font-mono">
+                                  {area.path}
+                                </span>
+                              </span>
+                            </span>
+                            {isCur && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Inline Model, Context Window & Single Clean More Menu */}
@@ -1932,7 +2100,110 @@ export const ChatPanel: React.FC = () => {
               voice.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-6 w-full max-w-md">
+            {/* Modern New-Chat Work Area Selector */}
+            <div className="mt-5 w-full max-w-md rounded-2xl bg-[#11141c] border border-zinc-800/90 p-3.5 text-left shadow-lg">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      activeWorkKind === 'scratch' ? 'bg-emerald-400' : 'bg-cyan-400'
+                    }`}
+                  />
+                  <span className="text-[11px] font-medium text-zinc-300 shrink-0">Work area</span>
+                  <span
+                    className="text-[11px] font-mono text-zinc-400 truncate"
+                    title={activeWorkPath}
+                  >
+                    · {activeWorkKind === 'scratch' ? `scratch/${activeWorkName}` : activeWorkName}
+                  </span>
+                </div>
+                {activeWorkPath && (
+                  <button
+                    type="button"
+                    onClick={() => void getApi().openInExplorer(activeWorkPath)}
+                    className="text-[10px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1 shrink-0 transition"
+                    title={activeWorkPath}
+                  >
+                    <FolderOpen className="w-3 h-3" />
+                    Open
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void startScratchWorkspaceForActiveSession()}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
+                    activeWorkKind === 'scratch'
+                      ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-100 hover:bg-emerald-500/18'
+                      : 'bg-[#161a24] border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-[#1b202c]'
+                  }`}
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="min-w-0 text-left">
+                    <span className="block font-medium leading-tight">Start from scratch</span>
+                    <span className="block text-[10px] text-zinc-400 truncate">
+                      Isolated worktree
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void pickWorkspaceForActiveSession()}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
+                    activeWorkKind === 'folder'
+                      ? 'bg-cyan-500/12 border-cyan-500/35 text-cyan-100 hover:bg-cyan-500/18'
+                      : 'bg-[#161a24] border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-[#1b202c]'
+                  }`}
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span className="min-w-0 text-left">
+                    <span className="block font-medium leading-tight">Choose repo / folder</span>
+                    <span className="block text-[10px] text-zinc-400 truncate">
+                      Work in existing code
+                    </span>
+                  </span>
+                </button>
+              </div>
+
+              {recentWorkAreas.length > 0 && (
+                <div className="mt-2.5 pt-2.5 border-t border-zinc-800/80">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
+                    Recent repos &amp; folders
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recentWorkAreas.slice(0, 5).map((area) => {
+                      const isCur =
+                        area.path.replace(/\\/g, '/').toLowerCase() ===
+                        activeWorkPath.replace(/\\/g, '/').toLowerCase();
+                      return (
+                        <button
+                          key={area.path}
+                          type="button"
+                          onClick={() => void setSessionWorkspace(area.path, 'folder')}
+                          title={area.path}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] max-w-[180px] transition ${
+                            isCur
+                              ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-100'
+                              : 'bg-[#161a24] border-zinc-800 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
+                          }`}
+                        >
+                          {area.isGitRepo ? (
+                            <GitBranch className="w-3 h-3 text-cyan-400 shrink-0" />
+                          ) : (
+                            <Folder className="w-3 h-3 text-zinc-400 shrink-0" />
+                          )}
+                          <span className="truncate">{area.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4 w-full max-w-md">
               {quickPrompts.slice(0, 2).map((qp) => (
                 <button
                   key={qp}

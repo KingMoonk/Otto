@@ -38,6 +38,7 @@ import type {
   PullProgressEvent,
   RabbitLeadReport,
   RabbitRecord,
+  RecentWorkArea,
   AgentBoard,
   RabbitStreamEvent,
   RepoMapStats,
@@ -191,8 +192,11 @@ const api = {
   }): Promise<{ tool?: Partial<AgentToolDef>; rawReply: string; error?: string }> =>
     ipcRenderer.invoke('tools:generate', payload),
 
-  // Filesystem
+  // Filesystem & Chat Worktrees
   pickWorkspaceFolder: (): Promise<string | null> => ipcRenderer.invoke('fs:pickWorkspace'),
+  createChatWorktree: (label?: string): Promise<{ path: string; name: string; worktreesRoot: string }> =>
+    ipcRenderer.invoke('workspace:createChatWorktree', label),
+  listRecentWorkAreas: (): Promise<RecentWorkArea[]> => ipcRenderer.invoke('workspace:listRecent'),
   listFiles: (dirPath?: string, depth?: number): Promise<FileEntry[]> =>
     ipcRenderer.invoke('fs:list', dirPath, depth),
   readFile: (filePath: string): Promise<{ ok: boolean; content: string; error?: string }> =>

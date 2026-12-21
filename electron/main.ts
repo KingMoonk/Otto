@@ -41,6 +41,7 @@ import type {
   WorkspaceIdeState,
 } from '../shared/types';
 import { buildSafetyPreset } from '../shared/defaults';
+import { createChatWorktreeDir, listRecentWorkAreas, resolveOttoWorktreesRoot } from './chatWorktrees';
 import { AppStore } from './store';
 import { modelsMatch, OllamaClient } from './ollama';
 import { SafetyEngine } from './safety';
@@ -1661,7 +1662,51 @@ function registerIpcHandlers(): void {
       })
   );
 
-  // ---- Filesystem ----
+  const getChatWorktreesRoot = () =>
+    resolveOttoWorktreesRoot({
+      isPackaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      execPath: process.execPath,
+    });
+
+  const applyActiveWorkspace = (folderPath: string): AgentConfig => {
+    const resolved = path.resolve(folderPath);
+    const cfg = store.getConfig();
+    const next: AgentConfig = {
+      ...cfg,
+      workspacePath: resolved,
+      safety: {
+        ...cfg.safety,
+        allowedPaths: Array.from(new Set([resolved, ...cfg.safety.allowedPaths])),
+      },
+    };
+    store.saveConfig(next);
+    broadcast('sync:config', next);
+    const g = graphify.indexWorkspace(resolved);
+    broadcast('sync:graph', g);
+    const stats = codeIndex.indexWorkspace(resolved);
+    broadcast('sync:repoStats', stats);
+    broadcast('sync:memory', memoryEngine.getState(resolved));
+    startWorkspaceWatcher(resolved);
+    return next;
+  };
+
+  // ---- Filesystem & Chat Worktrees ----
+  ipcMain.handle('workspace:createChatWorktree', (_ev, label?: string) => {
+    const worktreesRoot = getChatWorktreesRoot();
+    const created = createChatWorktreeDir({ worktreesRoot, label });
+    applyActiveWorkspace(created.path);
+    return created;
+  });
+  ipcMain.handle('workspace:listRecent', () => {
+    const cfg = store.getConfig();
+    return listRecentWorkAreas({
+      sessions: store.getSessions(),
+      allowedPaths: cfg.safety.allowedPaths,
+      currentWorkspace: cfg.workspacePath,
+      worktreesRoot: getChatWorktreesRoot(),
+    });
+  });
   ipcMain.handle('fs:pickWorkspace', async () => {
     // Open next to the current project. Without a defaultPath Windows falls back to Desktop,
     // which fails ("Location is not available") when the profile has no Desktop folder.
@@ -1680,23 +1725,7 @@ function registerIpcHandlers(): void {
     });
     if (res.canceled || !res.filePaths[0]) return null;
     const chosen = res.filePaths[0];
-    const cfg = store.getConfig();
-    const next: AgentConfig = {
-      ...cfg,
-      workspacePath: chosen,
-      safety: {
-        ...cfg.safety,
-        allowedPaths: Array.from(new Set([chosen, ...cfg.safety.allowedPaths])),
-      },
-    };
-    store.saveConfig(next);
-    broadcast('sync:config', next);
-    const g = graphify.indexWorkspace(chosen);
-    broadcast('sync:graph', g);
-    const stats = codeIndex.indexWorkspace(chosen);
-    broadcast('sync:repoStats', stats);
-    broadcast('sync:memory', memoryEngine.getState(chosen));
-    startWorkspaceWatcher(chosen);
+    applyActiveWorkspace(chosen);
     return chosen;
   });
   ipcMain.handle('fs:list', (_ev, dirPath?: string, depth = 2) => {
@@ -1984,23 +2013,7 @@ function registerIpcHandlers(): void {
       throw new Error(`Workspace folder not found: ${String(folderPath)}`);
     }
     folderPath = path.resolve(folderPath);
-    const cfg = store.getConfig();
-    const next: AgentConfig = {
-      ...cfg,
-      workspacePath: folderPath,
-      safety: {
-        ...cfg.safety,
-        allowedPaths: Array.from(new Set([folderPath, ...cfg.safety.allowedPaths])),
-      },
-    };
-    store.saveConfig(next);
-    broadcast('sync:config', next);
-    const g = graphify.indexWorkspace(folderPath);
-    broadcast('sync:graph', g);
-    const stats = codeIndex.indexWorkspace(folderPath);
-    broadcast('sync:repoStats', stats);
-    broadcast('sync:memory', memoryEngine.getState(folderPath));
-    startWorkspaceWatcher(folderPath);
+    applyActiveWorkspace(folderPath);
     return projectRunner.getProjectInfo(folderPath);
   });
   ipcMain.handle('project:gitStatus', () =>

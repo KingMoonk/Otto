@@ -904,7 +904,7 @@ export interface CuratedModel {
   contextMax: number;
   recommendedCtx8GB: number;
   tokensPerSec4060: string;
-  capabilities: ('chat' | 'code' | 'tools' | 'reasoning' | 'vision' | 'embed' | 'fast')[];
+  capabilities: ('chat' | 'code' | 'tools' | 'reasoning' | 'vision' | 'embed' | 'fast' | 'uncensored')[];
   badge: string;
   description: string;
   fitRating: 'optimal' | 'tight' | 'offload';
@@ -1091,6 +1091,12 @@ export interface ChatMessage {
   error?: string;
 }
 
+export interface RecentWorkArea {
+  path: string;
+  name: string;
+  isGitRepo: boolean;
+}
+
 export interface ChatSession {
   id: string;
   title: string;
@@ -1099,6 +1105,10 @@ export interface ChatSession {
   model: string;
   messages: ChatMessage[];
   summary?: string;
+  /** Dedicated work area folder for this chat (scratch subfolder in otto_worktrees or user-picked repo/folder). */
+  workspacePath?: string;
+  /** Whether this chat uses an isolated scratch subfolder or a chosen repo/folder. */
+  workspaceKind?: 'scratch' | 'folder';
   /** Set on a sub-session: the chat that handed off this sub-task. */
   parentId?: string;
   /** The sub-task the parent gave this sub-session. */

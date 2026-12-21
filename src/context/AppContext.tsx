@@ -34,6 +34,7 @@ import type {
   PullProgressEvent,
   RabbitLeadReport,
   RabbitRecord,
+  RecentWorkArea,
   RepoMapStats,
   SafetyAuditEntry,
   ScriptRunStatus,
@@ -161,8 +162,23 @@ interface AppContextValue {
   sessions: ChatSession[];
   activeSessionId: string;
   setActiveSessionId: (id: string) => void;
-  /** New chat; with parentId it is a sub-session of that chat. Returns the new id. */
-  createNewSession: (opts?: { parentId?: string; title?: string; brief?: string }) => Promise<string>;
+  /** New chat; top-level chats get a fresh scratch subfolder under otto_worktrees unless workspacePath is supplied. */
+  createNewSession: (opts?: {
+    parentId?: string;
+    title?: string;
+    brief?: string;
+    workspacePath?: string;
+    workspaceKind?: 'scratch' | 'folder';
+  }) => Promise<string>;
+  /** Recent user repos/folders (excluding otto_worktrees scratch dirs) for the New Chat work-area picker. */
+  recentWorkAreas: RecentWorkArea[];
+  refreshRecentWorkAreas: () => Promise<void>;
+  /** Assign a repo/folder (or scratch folder) as the active chat session's work area and switch Otto to it. */
+  setSessionWorkspace: (folderPath: string, kind?: 'scratch' | 'folder') => Promise<void>;
+  /** Create a fresh otto_worktrees scratch subfolder for the active chat session. */
+  startScratchWorkspaceForActiveSession: () => Promise<void>;
+  /** Open the OS folder picker and bind the chosen repo/folder to the active chat session. */
+  pickWorkspaceForActiveSession: () => Promise<string | null>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Post a sub-session's latest result into its parent chat. */
   reportToParent: (childId: string) => Promise<boolean>;
@@ -425,7 +441,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [logs, setLogs] = useState<DiagnosticLogEntry[]>([]);
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [activeSessionId, setActiveSessionIdState] = useState<string>('');
+  const [recentWorkAreas, setRecentWorkAreas] = useState<RecentWorkArea[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [tools, setTools] = useState<AgentToolDef[]>([]);
   const [graph, setGraph] = useState<KnowledgeGraph>({
@@ -923,7 +940,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setLayoutState(lay);
         }
         setSessions(savedSessions);
-        setActiveSessionId(savedSessions[0]?.id || '');
+        activeSessionRef.current = savedSessions[0]?.id || '';
+        setActiveSessionIdState(savedSessions[0]?.id || '');
         setTools(allTools);
         setGraph(savedGraph);
         setAuditLogs(logs);
@@ -1356,6 +1374,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Spawn a fresh side chat session connected to Lead Otto's shared 4-Tier Meta-Memory
       const model = configRef.current?.activeModel || 'qwen3.5:9b';
+      const curActive = sessionsRef.current.find((s) => s.id === activeSessionRef.current);
       const sideSession: ChatSession = {
         id: `session-side-${Date.now()}`,
         title: `Side Chat ${sessionsRef.current.length + 1}`,
@@ -1363,12 +1382,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: Date.now(),
         model,
         messages: [],
+        ...(curActive?.workspacePath ? { workspacePath: curActive.workspacePath } : {}),
+        ...(curActive?.workspaceKind ? { workspaceKind: curActive.workspaceKind } : {}),
       };
       const updated = [sideSession, ...sessionsRef.current];
       sessionsRef.current = updated;
       activeSessionRef.current = sideSession.id;
       setSessions(updated);
-      setActiveSessionId(sideSession.id);
+      setActiveSessionIdState(sideSession.id);
       setActiveThreadId('lead');
       await api.saveSessions(updated);
     },
@@ -1383,12 +1404,122 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api]
   );
 
+  const refreshRecentWorkAreas = useCallback(async () => {
+    try {
+      const list = await api.listRecentWorkAreas();
+      setRecentWorkAreas(list);
+    } catch {
+      // ignore
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void refreshRecentWorkAreas();
+  }, [config?.workspacePath, refreshRecentWorkAreas]);
+
+  const setActiveSessionId = useCallback(
+    (id: string) => {
+      activeSessionRef.current = id;
+      setActiveSessionIdState(id);
+      const target = sessionsRef.current.find((s) => s.id === id);
+      const curWs = (configRef.current?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
+      const targetWs = (target?.workspacePath || '').replace(/\\/g, '/').toLowerCase();
+      if (target?.workspacePath && targetWs !== curWs) {
+        void api.switchWorkspace(target.workspacePath).catch(() => {});
+      }
+    },
+    [api]
+  );
+
+  const setSessionWorkspace = useCallback(
+    async (folderPath: string, kind: 'scratch' | 'folder' = 'folder') => {
+      await api.switchWorkspace(folderPath);
+      const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+      if (curId) {
+        const updated = sessionsRef.current.map((s) =>
+          s.id === curId ? { ...s, workspacePath: folderPath, workspaceKind: kind, updatedAt: Date.now() } : s
+        );
+        sessionsRef.current = updated;
+        setSessions(updated);
+        await api.saveSessions(updated);
+      }
+      void refreshRecentWorkAreas();
+    },
+    [api, refreshRecentWorkAreas]
+  );
+
+  const startScratchWorkspaceForActiveSession = useCallback(async () => {
+    const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+    const cur = sessionsRef.current.find((s) => s.id === curId);
+    const created = await api.createChatWorktree(cur?.title);
+    if (curId) {
+      const updated = sessionsRef.current.map((s) =>
+        s.id === curId
+          ? { ...s, workspacePath: created.path, workspaceKind: 'scratch' as const, updatedAt: Date.now() }
+          : s
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+    }
+    void refreshRecentWorkAreas();
+  }, [api, refreshRecentWorkAreas]);
+
+  const pickWorkspaceForActiveSession = useCallback(async (): Promise<string | null> => {
+    const chosen = await api.pickWorkspaceFolder();
+    if (!chosen) return null;
+    const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+    if (curId) {
+      const updated = sessionsRef.current.map((s) =>
+        s.id === curId
+          ? { ...s, workspacePath: chosen, workspaceKind: 'folder' as const, updatedAt: Date.now() }
+          : s
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+    }
+    void refreshRecentWorkAreas();
+    return chosen;
+  }, [api, refreshRecentWorkAreas]);
+
   const createNewSession = useCallback(
-    async (opts?: { parentId?: string; title?: string; brief?: string }) => {
+    async (opts?: {
+      parentId?: string;
+      title?: string;
+      brief?: string;
+      workspacePath?: string;
+      workspaceKind?: 'scratch' | 'folder';
+    }) => {
       const model = configRef.current?.activeModel || 'qwen3.5:9b';
       const parent = opts?.parentId ? sessionsRef.current.find((s) => s.id === opts.parentId) : undefined;
       const brief = opts?.brief?.trim() || undefined;
       const siblings = parent ? sessionsRef.current.filter((s) => s.parentId === parent.id).length : 0;
+
+      // Top-level new chats automatically get an isolated subfolder under <ottoRoot>/otto_worktrees
+      // unless a specific repo/folder was chosen; sub-sessions inherit their parent's workspace.
+      let workspacePath = opts?.workspacePath;
+      let workspaceKind: 'scratch' | 'folder' | undefined = opts?.workspaceKind;
+      if (parent) {
+        workspacePath = workspacePath || parent.workspacePath || configRef.current?.workspacePath;
+        workspaceKind = workspaceKind || parent.workspaceKind;
+      } else if (workspacePath) {
+        workspaceKind = workspaceKind || 'folder';
+        try {
+          await api.switchWorkspace(workspacePath);
+        } catch {
+          // ignore if unavailable
+        }
+      } else {
+        try {
+          const created = await api.createChatWorktree(opts?.title || brief);
+          workspacePath = created.path;
+          workspaceKind = 'scratch';
+        } catch {
+          workspacePath = configRef.current?.workspacePath;
+        }
+      }
+
       const next: ChatSession = {
         id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title:
@@ -1398,6 +1529,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: Date.now(),
         model,
         messages: [],
+        ...(workspacePath ? { workspacePath } : {}),
+        ...(workspaceKind ? { workspaceKind } : {}),
         ...(parent ? { parentId: parent.id } : {}),
         ...(brief ? { brief } : {}),
       };
@@ -1405,11 +1538,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sessionsRef.current = updated;
       activeSessionRef.current = next.id;
       setSessions(updated);
-      setActiveSessionId(next.id);
+      setActiveSessionIdState(next.id);
       await api.saveSessions(updated);
+      void refreshRecentWorkAreas();
       return next.id;
     },
-    [api]
+    [api, refreshRecentWorkAreas]
   );
 
   const renameSession = useCallback(
@@ -1507,12 +1641,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: Date.now(),
         model: src.model,
         messages: idx < 0 ? [...src.messages] : src.messages.slice(0, idx),
+        ...(src.workspacePath ? { workspacePath: src.workspacePath } : {}),
+        ...(src.workspaceKind ? { workspaceKind: src.workspaceKind } : {}),
       };
       const next = [fork, ...sessionsRef.current];
       sessionsRef.current = next;
       setSessions(next);
       activeSessionRef.current = fork.id;
-      setActiveSessionId(fork.id);
+      setActiveSessionIdState(fork.id);
       await api.saveSessions(next);
     },
     [api]
@@ -1523,6 +1659,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Sub-sessions survive: they move up to the deleted chat's parent.
       const filtered = removeSessionKeepChildren(sessionsRef.current, id);
       if (filtered.length === 0) {
+        let workspacePath: string | undefined;
+        let workspaceKind: 'scratch' | 'folder' | undefined;
+        try {
+          const created = await api.createChatWorktree('Companion Session');
+          workspacePath = created.path;
+          workspaceKind = 'scratch';
+        } catch {
+          workspacePath = configRef.current?.workspacePath;
+        }
         const fresh: ChatSession = {
           id: `session-${Date.now()}`,
           title: 'Companion Session',
@@ -1530,17 +1675,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updatedAt: Date.now(),
           model: configRef.current?.activeModel || 'qwen3.5:9b',
           messages: [],
+          ...(workspacePath ? { workspacePath } : {}),
+          ...(workspaceKind ? { workspaceKind } : {}),
         };
+        sessionsRef.current = [fresh];
+        activeSessionRef.current = fresh.id;
         setSessions([fresh]);
-        setActiveSessionId(fresh.id);
+        setActiveSessionIdState(fresh.id);
         await api.saveSessions([fresh]);
+        void refreshRecentWorkAreas();
         return;
       }
+      sessionsRef.current = filtered;
       setSessions(filtered);
       if (activeSessionRef.current === id) setActiveSessionId(filtered[0].id);
       await api.saveSessions(filtered);
     },
-    [api]
+    [api, refreshRecentWorkAreas, setActiveSessionId]
   );
 
   const attachedFilesRef = useRef<AttachedFile[]>(attachedFiles);
@@ -2128,6 +2279,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activeSessionId,
         setActiveSessionId,
         createNewSession,
+        recentWorkAreas,
+        refreshRecentWorkAreas,
+        setSessionWorkspace,
+        startScratchWorkspaceForActiveSession,
+        pickWorkspaceForActiveSession,
         renameSession,
         reportToParent,
         appendChatNote,

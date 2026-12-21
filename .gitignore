@@ -13,3 +13,4 @@ __pycache__/
 native/otto-helper/target/
 build/otto-helper.exe
 build/otto-helper
+otto_worktrees/
