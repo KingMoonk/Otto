@@ -40,7 +40,7 @@ import {
   isValidHttpUrl,
   optionalHttpUrlError,
   useConfirmClick,
-} from '../components/SettingsModal';
+} from '../components/dialogHelpers';
 
 type SettingsTab = 'safety' | 'brain' | 'mcp' | 'connectors';
 
@@ -738,8 +738,8 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                     <option value={8192}>8192 (8K — Recommended 8GB VRAM sweet spot)</option>
                     <option value={12288}>12288 (12K — Extended 8GB / 4B-8B)</option>
                     <option value={16384}>16384 (16K — Best for 3B/4B models)</option>
-                    <option value={32768}>32768 (32K — May spill KV cache to 32GB RAM)</option>
-                    <option value={65536}>65536 (64K — Hybrid GPU + 32GB RAM)</option>
+                    <option value={32768}>32768 (32K — May spill KV cache to system RAM)</option>
+                    <option value={65536}>65536 (64K — Hybrid GPU + system RAM)</option>
                     <option value={131072}>131072 (128K — Large context / RAM offload)</option>
                   </select>
                 </label>

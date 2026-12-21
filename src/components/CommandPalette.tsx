@@ -23,51 +23,7 @@ import {
 import type { AppThemeId } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/**
- * Keeps Tab / Shift+Tab focus inside `containerRef` while `active`, and restores focus to the element
- * that was focused before the dialog opened once it closes. Shared by the shell's modal dialogs.
- */
-export function useFocusTrap(containerRef: React.RefObject<HTMLElement | null>, active: boolean): void {
-  useEffect(() => {
-    if (!active) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
-      const container = containerRef.current;
-      if (!container) return;
-      const focusables = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (el) => el.offsetParent !== null || el === document.activeElement
-      );
-      if (focusables.length === 0) {
-        e.preventDefault();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const current = document.activeElement as HTMLElement | null;
-      const inside = current ? container.contains(current) : false;
-      if (e.shiftKey && (current === first || !inside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (current === last || !inside)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      if (previouslyFocused && previouslyFocused !== document.body && document.contains(previouslyFocused)) {
-        // Deferred so the closing click/keypress finishes before focus moves back.
-        setTimeout(() => previouslyFocused.focus?.(), 0);
-      }
-    };
-  }, [active, containerRef]);
-}
+import { formatVoiceHotkey, useFocusTrap } from './dialogHelpers';
 
 interface PaletteAction {
   id: string;
@@ -101,6 +57,7 @@ export const CommandPalette: React.FC = () => {
     selectThread,
     cycleThread,
     config,
+    pickWorkspaceForActiveSession,
   } = useApp();
   const api = getApi();
   const [query, setQuery] = useState('');
@@ -220,7 +177,7 @@ export const CommandPalette: React.FC = () => {
         subtitle: 'Open a local repository and auto-build the RepoMap + Graphify index',
         icon: <FolderOpen className="w-4 h-4 text-sky-400" />,
         run: async () => {
-          await api.pickWorkspaceFolder();
+          await pickWorkspaceForActiveSession();
         },
       },
       {
@@ -246,7 +203,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'voice-hud',
-        label: 'Launch Voice Companion (Ctrl+Shift+Space)',
+        label: `Launch Voice Companion (${formatVoiceHotkey(config?.voice?.hotkey)})`,
         subtitle: 'Talk to Otto: speech-to-text → Ollama → spoken reply, in a floating overlay',
         icon: <Mic className="w-4 h-4 text-cyan-300" />,
         run: () => api.toggleVoiceHud(true),
@@ -332,12 +289,14 @@ export const CommandPalette: React.FC = () => {
     activeSessionId,
     activeThreadId,
     api,
+    config?.voice?.hotkey,
     continueInCodeMode,
     cycleThread,
     focusPanel,
     leadName,
     openDocs,
     openSettings,
+    pickWorkspaceForActiveSession,
     rabbits.length,
     rebuildCodeIndex,
     rebuildGraph,

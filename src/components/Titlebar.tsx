@@ -27,7 +27,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { OmniMechMascot } from './OmniMechMascot';
-import { formatVoiceHotkey } from './SettingsModal';
+import { formatVoiceHotkey } from './dialogHelpers';
 
 export const Titlebar: React.FC = () => {
   const {

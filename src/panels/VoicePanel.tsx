@@ -18,7 +18,7 @@ import {
   StreamingSpeechQueue,
   VoiceRecorder,
 } from '../lib/voiceClient';
-import { acceleratorError, DraftField } from '../components/SettingsModal';
+import { acceleratorError, DraftField, formatVoiceHotkey } from '../components/dialogHelpers';
 
 type InstallTarget = 'whisper' | 'kokoro' | 'piper' | 'edge-tts';
 
@@ -468,7 +468,7 @@ export const VoicePanel: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25">
             <div className="text-xs text-indigo-200">
               Install <span className="font-mono font-semibold">faster-whisper</span> for sub-250ms
-              offline Whisper transcription on your RTX 4060 / i7.
+              offline Whisper transcription on your local GPU or CPU.
             </div>
             <button
               onClick={() => void runInstall('whisper')}
@@ -705,7 +705,9 @@ export const VoicePanel: React.FC = () => {
               }
               className="accent-cyan-400"
             />
-            <span className="text-slate-200">Pop floating HUD overlay on Ctrl+Shift+Space</span>
+            <span className="text-slate-200">
+              Pop floating HUD overlay on {formatVoiceHotkey(config.voice.hotkey)}
+            </span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input

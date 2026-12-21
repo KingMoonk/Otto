@@ -14,7 +14,7 @@ import {
 import type { GraphNode, GraphNodeType } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick } from '../components/SettingsModal';
+import { useConfirmClick } from '../components/dialogHelpers';
 
 const NODE_COLORS: Record<GraphNodeType, string> = {
   file: '#38bdf8',
@@ -572,7 +572,7 @@ export const GraphifyPanel: React.FC = () => {
                 setMemLabel(e.target.value);
                 setMemError('');
               }}
-              placeholder="Title (e.g. RTX 4060 Hardware Rule)"
+              placeholder="Title (e.g. Local GPU Memory Rule)"
               className="w-full px-2.5 py-1.5 rounded-lg bg-[#080b12] border border-slate-700 text-xs text-slate-100"
             />
             <textarea

@@ -17,7 +17,7 @@ import {
 import type { TailscaleStatusInfo } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick, useDialogA11y } from './SettingsModal';
+import { useConfirmClick, useDialogA11y } from './dialogHelpers';
 
 const errText = (err: unknown, fallback: string): string =>
   err instanceof Error && err.message ? err.message : fallback;

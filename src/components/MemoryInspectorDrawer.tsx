@@ -24,7 +24,7 @@ import type {
 } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick, useDialogA11y } from './SettingsModal';
+import { useConfirmClick, useDialogA11y } from './dialogHelpers';
 
 interface MemoryInspectorDrawerProps {
   open: boolean;

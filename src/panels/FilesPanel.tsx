@@ -18,7 +18,7 @@ import { getApi } from '../lib/ipc';
 import { clearUnsavedSource, setUnsavedSource } from '../lib/unsavedRegistry';
 
 export const FilesPanel: React.FC = () => {
-  const { config, attachFileToChat, rebuildGraph, focusPanel } = useApp();
+  const { config, attachFileToChat, rebuildGraph, focusPanel, pickWorkspaceForActiveSession } = useApp();
   const api = getApi();
 
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -199,7 +199,7 @@ export const FilesPanel: React.FC = () => {
     if (dirtyRef.current && !window.confirm('Discard unsaved changes and switch workspace?')) {
       return;
     }
-    const chosen = await api.pickWorkspaceFolder();
+    const chosen = await pickWorkspaceForActiveSession();
     if (chosen) {
       openReqRef.current++;
       setSelectedFile(null);

@@ -7,7 +7,7 @@ import {
   StreamingSpeechQueue,
   VoiceRecorder,
 } from '../lib/voiceClient';
-import { formatVoiceHotkey } from './SettingsModal';
+import { formatVoiceHotkey } from './dialogHelpers';
 
 type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'error';
 

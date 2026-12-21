@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, Check, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { alwaysAllowEntry, describeAllowEntry } from '../../shared/safetyPresets';
-import { useFocusTrap } from './CommandPalette';
+import { useFocusTrap } from './dialogHelpers';
 
 export const ApprovalModal: React.FC = () => {
   const { pendingApproval, pendingApprovalCount, resolveApproval, updateConfig } = useApp();

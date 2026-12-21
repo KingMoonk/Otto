@@ -14,7 +14,7 @@ import {
   Bot,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatVoiceHotkey, useDialogA11y } from './SettingsModal';
+import { formatVoiceHotkey, useDialogA11y } from './dialogHelpers';
 
 type DocSectionId =
   | 'overview'

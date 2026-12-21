@@ -1041,7 +1041,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~15 tok/s (MoE RAM, est.)',
     capabilities: ['code', 'tools', 'reasoning', 'vision', 'chat'],
     badge: 'Best Large Agent',
-    description: 'April 2026 Qwen MoE (3B active) with vision, tools and thinking. Vendor: SWE-bench Verified 73.4, LiveCodeBench v6 80.4. Best quality-per-speed on 8GB + 32GB RAM.',
+    description: 'April 2026 Qwen MoE (3B active) with vision, tools and thinking. Vendor: SWE-bench Verified 73.4, LiveCodeBench v6 80.4. Best quality-per-speed on 8GB VRAM + 32GB+ system RAM.',
     fitRating: 'offload',
     stability: 'stable',
     source: 'library',
@@ -1164,7 +1164,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~14 tok/s (CPU/GPU split)',
     capabilities: ['chat', 'code', 'tools', 'vision', 'reasoning'],
     badge: '14B Agent',
-    description: 'Strong 14B Mistral agentic model with vision and crisp tool calling via GPU + 32GB RAM split.',
+    description: 'Strong 14B Mistral agentic model with vision and crisp tool calling via GPU + system RAM split.',
     fitRating: 'offload',
   },
   {
@@ -1179,7 +1179,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~14 tok/s (CPU/GPU split)',
     capabilities: ['code', 'tools', 'chat'],
     badge: '14B Top Coder',
-    description: 'Major quality jump over 7B for multi-file refactoring and tricky TypeScript/Python bugs on 32GB RAM.',
+    description: 'Major quality jump over 7B for multi-file refactoring and tricky TypeScript/Python bugs on 32GB+ system RAM.',
     fitRating: 'offload',
   },
   {
@@ -1209,7 +1209,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~14 tok/s (CPU/GPU split)',
     capabilities: ['reasoning', 'code', 'chat'],
     badge: '14B Deep Thinker',
-    description: 'Significantly sharper chain-of-thought architecture & bug analysis than 8B R1 on 32GB RAM.',
+    description: 'Significantly sharper chain-of-thought architecture & bug analysis than 8B R1 on 32GB+ system RAM.',
     fitRating: 'offload',
   },
   {
@@ -1254,7 +1254,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~22 tok/s (MoE RAM)',
     capabilities: ['chat', 'code', 'reasoning', 'tools'],
     badge: '20B Fast MoE',
-    description: 'OpenAI 20B sparse MoE (~3.6B active params) — punches way above 8B while staying surprisingly snappy on 32GB RAM.',
+    description: 'OpenAI 20B sparse MoE (~3.6B active params) — punches way above 8B while staying surprisingly snappy on 32GB+ system RAM.',
     fitRating: 'offload',
   },
   {
@@ -1329,7 +1329,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~18 tok/s (MoE RAM)',
     capabilities: ['chat', 'code', 'reasoning', 'tools'],
     badge: '30B Fast MoE',
-    description: '30B-A3B Mixture-of-Experts with toggleable thinking — runs surprisingly fast on 32GB RAM + RTX 4060.',
+    description: '30B-A3B Mixture-of-Experts with toggleable thinking — runs surprisingly fast on 8GB VRAM + 32GB+ system RAM.',
     fitRating: 'offload',
   },
   {
@@ -1389,7 +1389,7 @@ export const CURATED_MODELS: CuratedModel[] = [
     tokensPerSec4060: '~5 tok/s (CPU/GPU split)',
     capabilities: ['reasoning', 'code', 'chat'],
     badge: '32B Deep Reasoner',
-    description: 'Heavyweight 32B DeepSeek R1 reasoning model for hard architectural & debugging problems on 32GB RAM.',
+    description: 'Heavyweight 32B DeepSeek R1 reasoning model for hard architectural & debugging problems on 32GB+ system RAM.',
     fitRating: 'offload',
   },
   {

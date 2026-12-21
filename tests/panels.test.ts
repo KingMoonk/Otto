@@ -12,8 +12,8 @@ import {
   httpUrlError,
   isValidHttpUrl,
   optionalHttpUrlError,
-  resolveSettingsSection,
-} from '../src/components/SettingsModal';
+} from '../src/components/dialogHelpers';
+import { resolveSettingsSection } from '../src/components/SettingsModal';
 import { collabPortError } from '../src/components/CollabModal';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));

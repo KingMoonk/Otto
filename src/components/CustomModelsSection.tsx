@@ -4,7 +4,7 @@ import type { FineTuneRun, FineTuneState } from '../../shared/types';
 import { baseModelLabel } from '../../shared/fineTune';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick } from './SettingsModal';
+import { useConfirmClick } from './dialogHelpers';
 
 /** Tags of models made by Otto's fine-tuning (current and older naming). */
 export function isOttoTunedTag(name: string): boolean {

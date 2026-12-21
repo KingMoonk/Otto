@@ -16,7 +16,7 @@ import {
 import type { AgentToolDef, PermissionPolicy, ToolParameterSchema } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick } from '../components/SettingsModal';
+import { useConfirmClick } from '../components/dialogHelpers';
 
 const TOOL_NAME_RE = /^[a-z_][a-z0-9_]{1,63}$/;
 

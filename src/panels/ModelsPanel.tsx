@@ -21,7 +21,7 @@ import { CURATED_MODELS, estimateVramUsageGB } from '../../shared/models';
 import { profileForModel, resolveSampling } from '../../shared/modelProfiles';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick } from '../components/SettingsModal';
+import { useConfirmClick } from '../components/dialogHelpers';
 import { CustomModelsSection } from '../components/CustomModelsSection';
 import { ModelArenaView } from '../components/ModelArenaView';
 

@@ -26,7 +26,7 @@ import { DEFAULT_AUTO_TRAIN, MIN_TRAIN_EXAMPLES } from '../../shared/fineTune';
 import { BaseModelPicker } from '../components/BaseModelPicker';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useConfirmClick } from '../components/SettingsModal';
+import { useConfirmClick } from '../components/dialogHelpers';
 
 const BUSY_STAGES = new Set(['checking', 'installing', 'preparing', 'training', 'exporting', 'importing', 'testing']);
 const PAGE = 40;

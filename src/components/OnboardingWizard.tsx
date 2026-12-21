@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useFocusTrap } from './CommandPalette';
+import { useFocusTrap } from './dialogHelpers';
 import { STARTER_MODELS, SAMPLE_TASK_PROMPT, isChatModel, recommendStarterModel } from '../../shared/starterModels';
 
 export const OnboardingWizard: React.FC = () => {
@@ -29,6 +29,7 @@ export const OnboardingWizard: React.FC = () => {
     startModelPull,
     setViewMode,
     sendChatMessage,
+    pickWorkspaceForActiveSession,
   } = useApp();
   const api = getApi();
 
@@ -351,7 +352,7 @@ export const OnboardingWizard: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void api.pickWorkspaceFolder().catch(() => {})}
+                  onClick={() => void pickWorkspaceForActiveSession().catch(() => {})}
                   className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1 shrink-0"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
