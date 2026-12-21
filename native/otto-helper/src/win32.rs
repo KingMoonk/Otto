@@ -1140,15 +1140,20 @@ pub fn cmd_orphans(args: &[String]) -> Result<(), String> {
     let parent_pid: DWORD = args[0]
         .parse()
         .map_err(|_| format!("invalid parent pid: {}", args[0]))?;
-    let since_ft: u64 = args
-        .get(1)
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
+    if parent_pid == 0 {
+        return Err("parent_pid must be > 0".into());
+    }
+    let since_ft: u64 = match args.get(1) {
+        Some(s) => s
+            .parse::<u64>()
+            .map_err(|_| format!("invalid since_filetime_utc: {}", s))?,
+        None => 0,
+    };
 
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE || snap.is_null() {
-            return Ok(());
+            return Err("CreateToolhelp32Snapshot failed".into());
         }
         let mut entry: PROCESSENTRY32W = zeroed();
         entry.dw_size = size_of::<PROCESSENTRY32W>() as DWORD;
@@ -1162,7 +1167,9 @@ pub fn cmd_orphans(args: &[String]) -> Result<(), String> {
                         .unwrap_or(entry.sz_exe_file.len());
                     let exe_name = String::from_utf16_lossy(&entry.sz_exe_file[..nul]);
                     if !exe_name.eq_ignore_ascii_case("conhost.exe") {
-                        let mut ok = true;
+                        // Fail closed when since_ft > 0: only match processes whose creation time
+                        // we could verify is >= since_ft (protects against PID reuse / uninspectable SYSTEM procs).
+                        let mut ok = since_ft == 0;
                         if since_ft > 0 {
                             let h = OpenProcess(
                                 PROCESS_QUERY_LIMITED_INFORMATION,
@@ -1177,8 +1184,8 @@ pub fn cmd_orphans(args: &[String]) -> Result<(), String> {
                                 if GetProcessTimes(h, &mut created, &mut exit_t, &mut kern, &mut user) != 0 {
                                     let ft = ((created.dw_high_date_time as u64) << 32)
                                         | (created.dw_low_date_time as u64);
-                                    if ft < since_ft {
-                                        ok = false;
+                                    if ft >= since_ft {
+                                        ok = true;
                                     }
                                 }
                                 CloseHandle(h);

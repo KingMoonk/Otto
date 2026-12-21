@@ -503,6 +503,7 @@ export class AgentRunner {
     let repoMapTokens = 0;
     const repoMapSkippedForSmallModel =
       !isVoice &&
+      !useCloud &&
       Boolean(config.intelligence.injectWorkspaceTree) &&
       !config.collabRemote &&
       isSmallLocalModel(chosenModel);

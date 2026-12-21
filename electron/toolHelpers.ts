@@ -2,6 +2,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import type { AgentConfig } from '../shared/types';
 import type { SafetyEvaluation } from './safety';
+import { getDefaultSpillDir } from './toolOutputCompressor';
 import { looksLikeQuestion } from './questionDetect';
 
 type ElectronRuntime = typeof import('electron');
@@ -339,7 +340,11 @@ export function applyExtendedSandboxPolicy(
   }
   if (rawPaths.length === 0) return evaluation;
 
-  const roots = [config.workspacePath, ...(safety.allowedPaths || [])];
+  const roots = [
+    config.workspacePath,
+    ...(safety.allowedPaths || []),
+    ...(isStrictRead ? [getDefaultSpillDir()] : []),
+  ];
   const outside = rawPaths
     .map((p) => (path.isAbsolute(p) ? path.normalize(p) : path.resolve(config.workspacePath, p)))
     .find((abs) => !isPathInsideRoots(abs, roots));
