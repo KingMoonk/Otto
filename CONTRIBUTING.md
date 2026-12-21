@@ -7,8 +7,8 @@ Thanks for your interest in contributing to **Otto**! Whether you are fixing a l
 **Prerequisites:** Node.js 20+, [Ollama](https://ollama.com), and optionally [Rust (`cargo`)](https://rustup.rs) if modifying `native/otto-helper/`.
 
 ```bash
-git clone https://github.com/KingMoonk/Otto.git
-cd Otto
+git clone https://github.com/KingMoonk/otto.git
+cd otto
 npm install
 npm run build
 npm start

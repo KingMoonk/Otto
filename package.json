@@ -1,5 +1,5 @@
 {
-  "name": "simpleagent",
+  "name": "otto",
   "version": "1.0.0",
   "description": "Otto — Local-First Ollama AI Companion, Code IDE & CLI",
   "main": "dist-electron/electron/main.js",

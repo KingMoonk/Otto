@@ -4,8 +4,8 @@
   <p><strong>The open-source agent harness, desktop workspace, Code IDE, and CLI engineered to make local Ollama models genuinely reliable.</strong></p>
 
   <p>
-    <a href="https://github.com/KingMoonk/Otto/actions/workflows/ci.yml"><img src="https://github.com/KingMoonk/Otto/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-    <a href="https://github.com/KingMoonk/Otto/releases/latest"><img src="https://img.shields.io/github/v/release/KingMoonk/Otto?color=10b981&label=release" alt="Latest Release" /></a>
+    <a href="https://github.com/KingMoonk/otto/actions/workflows/ci.yml"><img src="https://github.com/KingMoonk/otto/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/KingMoonk/otto/releases/latest"><img src="https://img.shields.io/github/v/release/KingMoonk/otto?color=10b981&label=release" alt="Latest Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3b82f6.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/runtime-Ollama%20(100%25%20local)-059669" alt="100% Local Ollama" />
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-1f2937" alt="Windows and macOS" />
@@ -48,7 +48,7 @@ Cloud harnesses dump 50+ full JSON tool schemas into every turn, expect pixel-pe
 
 ### Option 1 — Download the Desktop App (Recommended)
 
-Grab the latest prebuilt release from **[GitHub Releases](https://github.com/KingMoonk/Otto/releases/latest)**:
+Grab the latest prebuilt release from **[GitHub Releases](https://github.com/KingMoonk/otto/releases/latest)**:
 
 - **Windows**: `Otto-Setup-1.0.0.exe` (per-user installer, **no admin/UAC prompt required**) or `Otto-1.0.0.exe` (portable)
 - **macOS (Apple Silicon)**: `Otto-1.0.0-arm64.dmg`
@@ -60,8 +60,8 @@ Install [Ollama](https://ollama.com) if you haven't already — Otto detects Oll
 **Prerequisites:** Node.js 20+, [Ollama](https://ollama.com), and optionally [Rust](https://rustup.rs) (to rebuild `native/otto-helper` on Windows).
 
 ```powershell
-git clone https://github.com/KingMoonk/Otto.git
-cd Otto
+git clone https://github.com/KingMoonk/otto.git
+cd otto
 npm install
 
 # If npm skips postinstall hooks on your machine, run once:
@@ -211,7 +211,7 @@ If `%USERPROFILE%\.ollama` is a directory junction or symlink to another drive, 
 Contributions, bug reports, harness evals, and model compatibility notes are very welcome!
 
 - Read **[CONTRIBUTING.md](CONTRIBUTING.md)** for setup, testing guidelines, and PR expectations.
-- Open a **[Bug Report](https://github.com/KingMoonk/Otto/issues/new?template=bug_report.md)** or **[Feature Request](https://github.com/KingMoonk/Otto/issues/new?template=feature_request.md)**.
+- Open a **[Bug Report](https://github.com/KingMoonk/otto/issues/new?template=bug_report.md)** or **[Feature Request](https://github.com/KingMoonk/otto/issues/new?template=feature_request.md)**.
 - If Otto makes your local Ollama workflow better, consider giving the repo a ⭐ to help others discover it.
 
 ## License

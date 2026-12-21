@@ -23,7 +23,7 @@ function git(args) {
 
 function parseRepo(remoteUrl) {
   const m = /github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/i.exec(remoteUrl || '');
-  return m ? m[1] : 'KingMoonk/Otto';
+  return m ? m[1] : 'KingMoonk/otto';
 }
 
 function detectDefaultBranch() {

@@ -16,7 +16,7 @@ import type { AgentConfig, UpdateState } from '../shared/types';
  */
 
 const LEGACY_DIRS = [path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Otto')];
-const DEFAULT_REPO = 'KingMoonk/Otto';
+const DEFAULT_REPO = 'KingMoonk/otto';
 const CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 export interface BuildInfo {

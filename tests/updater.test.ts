@@ -30,7 +30,7 @@ describe('checkGithubBranch', () => {
       status: 200,
       json: async () => ({
         ahead_by: 3,
-        html_url: 'https://github.com/KingMoonk/Otto/compare/1111111...master',
+        html_url: 'https://github.com/KingMoonk/otto/compare/1111111...master',
         commits: [
           { sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', commit: { message: 'older\nbody' } },
           {
@@ -41,7 +41,7 @@ describe('checkGithubBranch', () => {
       }),
     }));
     const res = await checkGithubBranch({
-      repo: 'KingMoonk/Otto',
+      repo: 'KingMoonk/otto',
       branch: 'master',
       currentCommit: '1111111000000000000000000000000000000000',
       fetchImpl,
@@ -63,7 +63,7 @@ describe('checkGithubBranch', () => {
       json: async () => ({ ahead_by: 0, commits: [] }),
     }));
     const res = await checkGithubBranch({
-      repo: 'KingMoonk/Otto',
+      repo: 'KingMoonk/otto',
       branch: 'master',
       currentCommit: '1111111000000000000000000000000000000000',
       fetchImpl,
@@ -89,7 +89,7 @@ describe('checkGithubBranch', () => {
       };
     });
     const res = await checkGithubBranch({
-      repo: 'KingMoonk/Otto',
+      repo: 'KingMoonk/otto',
       branch: 'main',
       currentCommit: '1111111000000000000000000000000000000000',
       fetchImpl,
@@ -108,13 +108,13 @@ describe('checkGithubBranch', () => {
         status: 200,
         json: async () => ({
           sha: 'ddddddd999999999999999999999999999999999',
-          html_url: 'https://github.com/KingMoonk/Otto/commit/ddddddd',
+          html_url: 'https://github.com/KingMoonk/otto/commit/ddddddd',
           commit: { message: 'feat: tip' },
         }),
       };
     });
     const res = await checkGithubBranch({
-      repo: 'KingMoonk/Otto',
+      repo: 'KingMoonk/otto',
       branch: 'master',
       currentCommit: '9999999000000000000000000000000000000000',
       fetchImpl,
@@ -131,7 +131,7 @@ describe('readBuildInfo and isOttoRepoDir', () => {
     try {
       fs.writeFileSync(
         path.join(dir, 'build-info.json'),
-        JSON.stringify({ commit: '1234567890abcdef', repo: 'KingMoonk/Otto', branch: 'master' })
+        JSON.stringify({ commit: '1234567890abcdef', repo: 'KingMoonk/otto', branch: 'master' })
       );
       const info = readBuildInfo(dir);
       expect(info.shortCommit).toBe('1234567');
