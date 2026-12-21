@@ -38,7 +38,7 @@ const NUM_CTX_CHOICES: [number, string][] = [
   [131072, '128K'],
 ];
 
-type FilterCap = 'all' | 'code' | 'tools' | 'reasoning' | 'fast' | 'vision' | 'embed';
+type FilterCap = 'all' | 'code' | 'tools' | 'reasoning' | 'fast' | 'vision' | 'uncensored' | 'embed';
 type SizeTier = 'all' | 'tiny' | 'gpu' | 'large';
 type ModelSort = 'recommended' | 'installed' | 'smallest' | 'largest';
 type StabilityFilter = 'all' | 'stable' | 'experimental';
@@ -47,15 +47,20 @@ const FAMILY_PILLS: { id: string; label: string; match: RegExp | null }[] = [
   { id: 'all', label: 'All Families', match: null },
   { id: 'qwen', label: 'Qwen', match: /qwen/ },
   { id: 'gemma', label: 'Gemma', match: /gemma/ },
-  { id: 'mistral', label: 'Mistral', match: /mistral|ministral|devstral|magistral/ },
-  { id: 'nvidia', label: 'NVIDIA', match: /nemotron/ },
-  { id: 'ibm', label: 'IBM', match: /granite/ },
-  { id: 'liquid', label: 'Liquid', match: /lfm/ },
-  { id: 'glm', label: 'GLM', match: /glm/ },
+  { id: 'mistral', label: 'Mistral', match: /mistral|ministral|devstral|magistral|thoxmesh/ },
   { id: 'deepseek', label: 'DeepSeek', match: /deepseek/ },
   { id: 'llama', label: 'Llama', match: /llama|hermes/ },
-  { id: 'openai', label: 'OpenAI', match: /gpt-oss/ },
+  { id: 'dolphin', label: 'Dolphin', match: /dolphin/ },
   { id: 'phi', label: 'Phi', match: /phi/ },
+  { id: 'ibm', label: 'IBM', match: /granite/ },
+  { id: 'nvidia', label: 'NVIDIA', match: /nemotron/ },
+  { id: 'liquid', label: 'Liquid', match: /lfm/ },
+  { id: 'glm', label: 'GLM', match: /glm/ },
+  { id: 'cogito', label: 'Cogito', match: /cogito/ },
+  { id: 'exaone', label: 'EXAONE', match: /exaone/ },
+  { id: 'olmo', label: 'OLMo', match: /olmo/ },
+  { id: 'seed', label: 'Seed', match: /seed-coder/ },
+  { id: 'openai', label: 'OpenAI', match: /gpt-oss/ },
 ];
 type FamilyFilter = string;
 
@@ -150,8 +155,8 @@ export const ModelsPanel: React.FC = () => {
       const isEmbed = m.capabilities.includes('embed') && !m.capabilities.includes('chat');
       const matchesTier =
         sizeTier === 'all' ||
-        (sizeTier === 'tiny' && !isEmbed && m.vramGB <= 3.8) ||
-        (sizeTier === 'gpu' && !isEmbed && m.vramGB > 3.8 && m.fitRating !== 'offload') ||
+        (sizeTier === 'tiny' && !isEmbed && m.vramGB <= 3.35) ||
+        (sizeTier === 'gpu' && !isEmbed && m.vramGB > 3.35 && m.fitRating !== 'offload') ||
         (sizeTier === 'large' && !isEmbed && m.fitRating === 'offload');
       const famStr = `${m.family} ${m.name} ${m.tag}`.toLowerCase();
       const famPill = FAMILY_PILLS.find((f) => f.id === familyFilter);
@@ -1031,7 +1036,7 @@ export const ModelsPanel: React.FC = () => {
                 ))}
               </div>
               <div className="flex flex-wrap gap-1">
-                {(['all', 'code', 'tools', 'reasoning', 'fast', 'vision', 'embed'] as FilterCap[]).map(
+                {(['all', 'code', 'tools', 'reasoning', 'fast', 'vision', 'uncensored', 'embed'] as FilterCap[]).map(
                   (cap) => (
                     <button
                       key={cap}
@@ -1039,8 +1044,12 @@ export const ModelsPanel: React.FC = () => {
                       onClick={() => setFilter(cap)}
                       className={`px-2 py-0.5 rounded-md text-[11px] capitalize transition ${
                         filter === cap
-                          ? 'bg-zinc-200 text-zinc-950 font-medium'
-                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
+                          ? cap === 'uncensored'
+                            ? 'bg-rose-300 text-zinc-950 font-medium'
+                            : 'bg-zinc-200 text-zinc-950 font-medium'
+                          : cap === 'uncensored'
+                            ? 'bg-rose-950/35 text-rose-300 border border-rose-500/35 hover:text-rose-200'
+                            : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200'
                       }`}
                     >
                       {cap}
