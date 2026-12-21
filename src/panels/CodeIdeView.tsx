@@ -202,6 +202,9 @@ export const CodeIdeView: React.FC = () => {
     dispatchSpiderCommand,
     sendChatMessage,
     notifyUserTyping,
+    pickWorkspaceForActiveSession,
+    setSessionWorkspace,
+    setExternalTurnActive,
     collabState,
     setCollabModalOpen,
     setViewMode,
@@ -1882,7 +1885,7 @@ export const CodeIdeView: React.FC = () => {
 
   const handlePickProject = async () => {
     if (!confirmDiscardDirtyTabs()) return;
-    const chosen = await api.pickWorkspaceFolder();
+    const chosen = await pickWorkspaceForActiveSession();
     if (chosen) {
       dirtyBufferCache.clear();
       lastDirtyCacheWorkspace = '';
@@ -1896,7 +1899,7 @@ export const CodeIdeView: React.FC = () => {
   const handleSwitchRecentProject = async (folder: string) => {
     if (!confirmDiscardDirtyTabs()) return;
     try {
-      await api.switchWorkspace(folder);
+      await setSessionWorkspace(folder, 'folder');
     } catch (err) {
       const msg = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err);
       setSaveError(`Could not open ${folder}: ${msg || 'folder no longer exists'}`);
@@ -1920,6 +1923,24 @@ export const CodeIdeView: React.FC = () => {
   streamingActiveRef.current = streaming.active;
   const goalRef = useRef(goal);
   goalRef.current = goal;
+  const autoContinueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    setExternalTurnActive(bubbleBusy);
+    return () => setExternalTurnActive(false);
+  }, [bubbleBusy, setExternalTurnActive]);
+
+  useEffect(() => {
+    return () => {
+      if (autoContinueTimerRef.current) {
+        clearTimeout(autoContinueTimerRef.current);
+        autoContinueTimerRef.current = null;
+      }
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
   /** Unfinished turns continued automatically since the user's last own message. */
   const autoContinueCountRef = useRef(0);
   const bubbleStartedAtRef = useRef(Date.now());
@@ -2106,7 +2127,11 @@ export const CodeIdeView: React.FC = () => {
         const curGoal = goalRef.current;
         if (shouldAutoContinue(reply, n, Boolean(curGoal && curGoal.status === 'active' && curGoal.sessionId === bubbleSessionId))) {
           autoContinueCountRef.current = n + 1;
-          setTimeout(() => sendBubblePromptRef.current?.(CONTINUE_PROMPT, true), 800);
+          if (autoContinueTimerRef.current) clearTimeout(autoContinueTimerRef.current);
+          autoContinueTimerRef.current = setTimeout(() => {
+            autoContinueTimerRef.current = null;
+            sendBubblePromptRef.current?.(CONTINUE_PROMPT, true);
+          }, 800);
         }
       }
       goalTurnEnded(bubbleSessionId, reply, false);
@@ -2180,6 +2205,7 @@ export const CodeIdeView: React.FC = () => {
   const beginDockDrag = (id: DockPanelId) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button, input, select, textarea, a, [role="tab"]')) return;
+    dragCleanupRef.current?.();
     const sx = e.clientX;
     const sy = e.clientY;
     let started = false;
@@ -2195,12 +2221,16 @@ export const CodeIdeView: React.FC = () => {
       over = r ? dropTargetAt(ev.clientX, ev.clientY, r, id) : null;
       setDockDrag({ id, over });
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('blur', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      dragCleanupRef.current = null;
+    };
+    const onUp = () => {
+      cleanup();
       if (started && over) {
         const target = over;
         setDock((d) => movePanel(d, id, target));
@@ -2209,6 +2239,7 @@ export const CodeIdeView: React.FC = () => {
       }
       setDockDrag(null);
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('blur', onUp);
@@ -2225,6 +2256,7 @@ export const CodeIdeView: React.FC = () => {
   ) => {
     return (e: React.MouseEvent) => {
       e.preventDefault();
+      dragCleanupRef.current?.();
       const startPos = axis === 'x' ? e.clientX : e.clientY;
       document.body.style.cursor = axis === 'x' ? 'col-resize' : 'row-resize';
       document.body.style.userSelect = 'none';
@@ -2233,13 +2265,16 @@ export const CodeIdeView: React.FC = () => {
         const delta = (cur - startPos) * (invert ? -1 : 1);
         setter(Math.max(min, Math.min(max, initialVal + delta)));
       };
-      const onUp = () => {
+      const cleanup = () => {
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
         window.removeEventListener('blur', onUp);
+        dragCleanupRef.current = null;
       };
+      const onUp = () => cleanup();
+      dragCleanupRef.current = cleanup;
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', onUp);
       // Releasing the mouse outside the window never fires mouseup: end the drag on blur
@@ -3851,7 +3886,7 @@ export const CodeIdeView: React.FC = () => {
                   ? 'bg-zinc-800 text-white border-zinc-600'
                   : 'bg-[#151821] text-zinc-400 border-zinc-800 hover:text-white'
               }`}
-              title="Code options (Copilot Mode, Follow AI, Otto's edits review, Meta-Memory, Undo Edit)"
+              title="Code options (Edit Mode, Follow AI, Otto's edits review, Meta-Memory, Undo Edit)"
             >
               <MoreHorizontal className="w-3.5 h-3.5" />
             </button>

@@ -205,6 +205,9 @@ interface AppContextValue {
   /** Starts a new chat with the messages before this one. */
   forkChatAt: (messageId: string) => Promise<void>;
   streaming: StreamingTurnState;
+  /** True while another surface (e.g. Code mode's assistant bubble) owns the shared agent turn. */
+  externalTurnActive: boolean;
+  setExternalTurnActive: (active: boolean) => void;
   lastBudget: ContextBudgetBreakdown | null;
   awareness: AgentAwarenessEvent | null;
   sendChatMessage: (
@@ -506,6 +509,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [streaming, setStreaming] = useState<StreamingTurnState>(IDLE_STREAMING);
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
+  const [externalTurnActive, setExternalTurnActiveState] = useState(false);
+  const externalTurnActiveRef = useRef(false);
+  const setExternalTurnActive = useCallback((active: boolean) => {
+    externalTurnActiveRef.current = active;
+    setExternalTurnActiveState(active);
+  }, []);
   // Monotonic id of the chat turn that currently owns `streaming`, so an older turn finishing late
   // (e.g. a wake-word command sent mid-turn) can't wipe the live state of a newer one.
   const turnSeqRef = useRef(0);
@@ -1998,6 +2007,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      // Prevent silently clobbering an already-running turn (e.g. from another chat, Code bubble, quick prompt, or wake word).
+      if (streamingRef.current.active || externalTurnActiveRef.current) {
+        return null;
+      }
+
       let curSession =
         sessionsRef.current.find((s) => s.id === activeSessionRef.current) ||
         sessionsRef.current[0];
@@ -2077,11 +2091,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
         appendToSession(assistantMsg);
         void refreshAuditLogs().catch(() => {});
-        // Steers that arrived after the turn could use them go out as the next message.
+        // Steers that arrived after the turn could use them go out as the next message (only if still on the same chat).
         if (assistantMsg.unconsumedSteers?.length) {
           const text = assistantMsg.unconsumedSteers.join('\n\n');
           const stride = opts?.strideMode;
-          setTimeout(() => void sendChatRef.current?.(text, { strideMode: stride }), 0);
+          setTimeout(() => {
+            if (activeSessionRef.current === sessionId) {
+              void sendChatRef.current?.(text, { strideMode: stride });
+            }
+          }, 0);
         }
         const g = goalRef.current;
         const n = autoContinuesRef.current.get(sessionId) || 0;
@@ -2521,6 +2539,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       forkChatAt,
       deleteSession,
       streaming,
+      externalTurnActive,
+      setExternalTurnActive,
       lastBudget,
       awareness,
       sendChatMessage,
@@ -2640,6 +2660,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       forkChatAt,
       deleteSession,
       streaming,
+      externalTurnActive,
+      setExternalTurnActive,
       lastBudget,
       awareness,
       sendChatMessage,

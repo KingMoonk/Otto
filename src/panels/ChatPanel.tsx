@@ -691,6 +691,7 @@ export const ChatPanel: React.FC = () => {
     config,
     updateConfig,
     ollamaStatus,
+    refreshOllama,
     modelMemoryState,
     notifyUserTyping,
     pullProgress,
@@ -711,6 +712,7 @@ export const ChatPanel: React.FC = () => {
     discardActiveGitWorktree,
     promoteActiveScratchWorkspace,
     streaming,
+    externalTurnActive,
     lastBudget,
     sendChatMessage,
     abortChat,
@@ -813,6 +815,15 @@ export const ChatPanel: React.FC = () => {
   const composerResizeCleanupRef = useRef<(() => void) | null>(null);
   const [startingOllama, setStartingOllama] = useState(false);
   const [ollamaStartError, setOllamaStartError] = useState<string | null>(null);
+  const [busyNotice, setBusyNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (ollamaStatus.online) setOllamaStartError(null);
+  }, [ollamaStatus.online]);
+
+  useEffect(() => {
+    if (!streaming.active && !externalTurnActive) setBusyNotice(null);
+  }, [streaming.active, externalTurnActive]);
 
   useEffect(() => {
     return () => {
@@ -1218,13 +1229,14 @@ export const ChatPanel: React.FC = () => {
     }
 
     // Mid-turn: steer the running turn ONLY when it belongs to this session.
-    // If another chat is currently streaming, tell the user instead of silently steering the wrong chat.
+    // If another chat or Code mode is currently running, show a transient inline notice without polluting history.
+    if (externalTurnActive) {
+      setBusyNotice('Otto is currently busy in Code mode. Wait for that turn to finish or stop it in Code mode.');
+      return;
+    }
     if (streaming.active) {
       if (streaming.sessionId !== activeSession?.id) {
-        appendChatNote(
-          'Notice',
-          'Another chat session is currently running. Switch back to it to steer or stop it, or wait for it to finish.'
-        );
+        setBusyNotice('Another chat session is currently running. Switch back to it to steer or stop it, or wait for it to finish.');
         return;
       }
       const text = input.trim();
@@ -1789,7 +1801,11 @@ export const ChatPanel: React.FC = () => {
               setOllamaStartError(null);
               try {
                 const res = await getApi().ollamaStart();
-                if (!res.started) setOllamaStartError(res.message || 'Could not start Ollama.');
+                if (!res.started) {
+                  setOllamaStartError(res.message || 'Could not start Ollama.');
+                } else {
+                  await refreshOllama();
+                }
               } catch (err) {
                 setOllamaStartError(err instanceof Error ? err.message : 'Could not start Ollama.');
               } finally {
@@ -1799,6 +1815,24 @@ export const ChatPanel: React.FC = () => {
             className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-medium shrink-0 disabled:opacity-50 transition"
           >
             {startingOllama ? 'Starting…' : 'Start Ollama'}
+          </button>
+        </div>
+      )}
+
+      {/* Transient busy notice (never written to chat history) */}
+      {busyNotice && (
+        <div
+          role="status"
+          className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0"
+        >
+          <span className="truncate">{busyNotice}</span>
+          <button
+            type="button"
+            onClick={() => setBusyNotice(null)}
+            className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300 shrink-0"
+            aria-label="Dismiss notice"
+          >
+            <X className="w-3 h-3" />
           </button>
         </div>
       )}
@@ -2258,7 +2292,7 @@ export const ChatPanel: React.FC = () => {
             <p className="text-xs text-zinc-500 max-w-sm mt-1 leading-relaxed">
               OTTO · Your AI workspace — local Ollama Chat, Code &amp; CLI with{' '}
               <kbd className="px-1 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono text-[10px]">
-                Ctrl+Shift+Space
+                {voiceHotkeyLabel}
               </kbd>{' '}
               voice.
             </p>
