@@ -1949,6 +1949,8 @@ export const CodeIdeView: React.FC = () => {
   streamingActiveRef.current = streaming.active;
   const externalTurnActiveRef = useRef(externalTurnActive);
   externalTurnActiveRef.current = externalTurnActive;
+  const bubbleBusyRef = useRef(bubbleBusy);
+  bubbleBusyRef.current = bubbleBusy;
   const goalRef = useRef(goal);
   goalRef.current = goal;
   const mountedRef = useRef(true);
@@ -1971,6 +1973,8 @@ export const CodeIdeView: React.FC = () => {
       unconsumedSteers?: string[]
     ) => {
       if (wsNorm && activeWsNormRef.current === wsNorm) {
+        bubbleBusyRef.current = false;
+        externalTurnActiveRef.current = false;
         setBubbleMessages((prev) =>
           prev.some((m) => m.id === finishedMsg.id) ? prev : [...prev, finishedMsg]
         );
@@ -2119,7 +2123,7 @@ export const CodeIdeView: React.FC = () => {
       return;
     }
 
-    if (isCodeTurnBusy) {
+    if (bubbleBusyRef.current || externalTurnActiveRef.current) {
       // Steer the running Code turn (even after switching Code -> Chat -> Code) instead of dropping the message.
       setBubbleInput('');
       const steered = await getApi().agentSteer(trimmed).catch(() => false);
@@ -2140,16 +2144,27 @@ export const CodeIdeView: React.FC = () => {
       return;
     }
 
+    // Reserve turn lock synchronously before any await (e.g. resolvePinnedMentions) so double-clicks cannot overlap.
+    bubbleBusyRef.current = true;
+    externalTurnActiveRef.current = true;
+    setBubbleBusy(true);
+    setExternalTurnActive(true);
+
     const modeToUse = modeOverride || copilotMode;
 
     const attachedImgs = [...bubbleImages];
     const mentions = [...bubbleMentions];
     setBubbleImages([]);
     setBubbleMentions([]);
-    const mentionCtx =
-      mentions.length > 0
-        ? await resolvePinnedMentions(mentions, config?.workspacePath || '')
-        : '';
+    let mentionCtx = '';
+    try {
+      mentionCtx =
+        mentions.length > 0
+          ? await resolvePinnedMentions(mentions, config?.workspacePath || '')
+          : '';
+    } catch {
+      mentionCtx = '';
+    }
     const promptWithMentions = mentionCtx ? `${mentionCtx}\n\n${trimmed}` : trimmed;
     const userMsg: ChatMessage = {
       id: `cb-u-${Date.now()}`,
@@ -2162,8 +2177,6 @@ export const CodeIdeView: React.FC = () => {
     const nextHistory = [...bubbleMessages, userMsg];
     setBubbleMessages(nextHistory);
     setBubbleBusyNotice(null);
-    setBubbleBusy(true);
-    setExternalTurnActive(true);
     bubbleStartedAtRef.current = Date.now();
     // Flush userMsg right away (without waiting for the 450ms debounce) so switching away mid-turn never drops it.
     if (!isCollabGuest && turnWsNorm) {
@@ -2299,6 +2312,8 @@ export const CodeIdeView: React.FC = () => {
       goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
     } finally {
       clearBubbleStreamBuffer();
+      bubbleBusyRef.current = false;
+      externalTurnActiveRef.current = false;
       setExternalTurnActive(false);
       if (mountedRef.current) {
         setBubbleBusy(false);
@@ -2946,8 +2961,11 @@ export const CodeIdeView: React.FC = () => {
                   <button
                     onClick={async () => {
                       setCheckingDiags(true);
-                      await runDiagnostics(activeTab?.path);
-                      setCheckingDiags(false);
+                      try {
+                        await runDiagnostics(activeTab?.path);
+                      } finally {
+                        setCheckingDiags(false);
+                      }
                     }}
                     disabled={checkingDiags}
                     className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px] flex items-center gap-1"
@@ -3450,17 +3468,26 @@ export const CodeIdeView: React.FC = () => {
                               setBubbleMessages([]);
                               lastBubblePromptRef.current = null;
                             }}
-                            onRetry={
-                              mi === bubbleMessages.length - 1 &&
-                              !isCodeTurnBusy &&
-                              !streaming.active &&
-                              lastBubblePromptRef.current
-                                ? () => {
-                                    const last = lastBubblePromptRef.current!;
-                                    void sendBubblePrompt(last.text, last.mode, last.stride);
-                                  }
-                                : undefined
-                            }
+                            onRetry={(() => {
+                              if (mi !== bubbleMessages.length - 1 || isCodeTurnBusy || streaming.active) {
+                                return undefined;
+                              }
+                              const fallbackUser = bubbleMessages
+                                .slice(0, mi)
+                                .reverse()
+                                .find((x) => x.role === 'user' && x.content.trim().length > 0);
+                              const retrySource =
+                                lastBubblePromptRef.current ||
+                                (fallbackUser ? { text: fallbackUser.content } : null);
+                              if (!retrySource) return undefined;
+                              return () => {
+                                void sendBubblePrompt(
+                                  retrySource.text,
+                                  'mode' in retrySource ? retrySource.mode : undefined,
+                                  'stride' in retrySource ? retrySource.stride : undefined
+                                );
+                              };
+                            })()}
                           />
                         ) : (
                           <div
