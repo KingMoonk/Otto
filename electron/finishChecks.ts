@@ -92,7 +92,7 @@ export function checkWebPages(root: string, changed: string[]): string[] {
     const ids = new Set([...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]));
     const scripts: { code: string; name: string; baseDir: string; module: boolean }[] = [];
 
-    for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {
       const tag = m[1];
       const isModule = /\btype\s*=\s*["']module["']/i.test(tag);
       const src = ATTR(`<${tag}>`, 'src');

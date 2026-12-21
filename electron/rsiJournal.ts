@@ -61,8 +61,9 @@ export function normalizeErrorTemplate(
     }
   }
   if (code) {
-    // Avoid duplicating the code at the start of body
-    body = body.replace(new RegExp(`^\\[?${code}\\]?\\s*[:\\-]?\\s*`, 'i'), '').trim();
+    // Avoid duplicating the code at the start of body (escape any regex metacharacters in `code`)
+    const safeCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    body = body.replace(new RegExp(`^\\[?${safeCode}\\]?\\s*[:\\-]?\\s*`, 'i'), '').trim();
   }
 
   const snippet = body.slice(0, 140);
@@ -207,7 +208,7 @@ export function hashAndPreviewArgs(args: Record<string, unknown> | undefined): {
   argsPreview: string;
 } {
   const raw = scrubSecretsForTraining(JSON.stringify(args || {}));
-  const argsHash = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 10);
+  const argsHash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 10);
   return {
     argsHash,
     argsPreview: raw.slice(0, 240),

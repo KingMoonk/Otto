@@ -281,7 +281,7 @@ llm = ChatOllama(
 )
 
 prompt = ChatPromptTemplate.from_messages([
-    ("system", """${config.systemPrompt.replace(/"/g, '\\"')}"""),
+    ("system", """${config.systemPrompt.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"""),
     ("human", "{input}"),
 ])
 

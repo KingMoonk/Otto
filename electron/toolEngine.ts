@@ -1465,12 +1465,16 @@ export class ToolEngine {
         if (!/^https?:\/\//i.test(url)) return `web_fetch only supports http(s) URLs (got "${url.slice(0, 80)}").`;
         const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'SimpleAgent/1.0' } }, 25_000, signal);
         const raw = await readBodyCapped(res, 3_000_000);
-        const cleaned = raw
-          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
+        let cleaned = raw;
+        let prev = '';
+        while (cleaned !== prev) {
+          prev = cleaned;
+          cleaned = cleaned
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi, ' ')
+            .replace(/<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ');
+        }
+        cleaned = cleaned.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
         return cleaned.slice(0, maxChars);
       }
 

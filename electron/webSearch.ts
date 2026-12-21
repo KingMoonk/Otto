@@ -25,7 +25,13 @@ function decodeEntities(s: string): string {
 }
 
 function text(html: string): string {
-  return decodeEntities(html.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+  let stripped = html;
+  let prev = '';
+  while (stripped !== prev) {
+    prev = stripped;
+    stripped = stripped.replace(/<[^>]*>/g, '');
+  }
+  return decodeEntities(stripped).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** DuckDuckGo HTML results. */

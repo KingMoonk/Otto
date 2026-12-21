@@ -1,5 +1,6 @@
 import { createCalmGate } from '../lib/calm';
 import React, { useEffect, useRef } from 'react';
+import { shortRandomId } from '../../shared/randomId';
 import type { SpiderEmotion } from '../../shared/types';
 
 export type OmniMechState =
@@ -239,7 +240,7 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = ({
   tightHitbox = false,
   className = '',
 }) => {
-  const uidRef = useRef(`om-mtl-${Math.random().toString(36).slice(2, 8)}`);
+  const uidRef = useRef(`om-mtl-${shortRandomId(4)}`);
   const rootGroupRef = useRef<SVGGElement>(null);
   const bodyGroupRef = useRef<SVGGElement>(null);
   const faceGroupRef = useRef<SVGGElement>(null);

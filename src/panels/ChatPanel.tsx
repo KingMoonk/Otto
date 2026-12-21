@@ -677,6 +677,15 @@ const MessageBubble = React.memo(function MessageBubble({
   );
 });
 
+const SAFE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'image/avif']);
+
+function safeImageDataUrl(mimeType: string | undefined, base64: string | undefined): string {
+  const cleanMime = (mimeType || '').trim().toLowerCase();
+  const mime = SAFE_IMAGE_MIMES.has(cleanMime) ? cleanMime : 'image/png';
+  const cleanB64 = (base64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  return `data:${mime};base64,${cleanB64}`;
+}
+
 export const ChatPanel: React.FC = () => {
   const {
     config,
@@ -2566,7 +2575,7 @@ export const ChatPanel: React.FC = () => {
             {pastedImages.map((img) => (
               <div key={img.id} className="relative">
                 <img
-                  src={`data:${img.mimeType};base64,${img.base64}`}
+                  src={safeImageDataUrl(img.mimeType, img.base64)}
                   alt={img.name}
                   className="h-14 w-24 object-cover rounded-lg border border-zinc-700"
                 />
@@ -2604,7 +2613,7 @@ export const ChatPanel: React.FC = () => {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"
             multiple
             className="hidden"
             onChange={(e) => {

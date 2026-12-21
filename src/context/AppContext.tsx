@@ -4,6 +4,7 @@ import { explainError } from '../../shared/errorHelp';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { buildReportForParent, removeSessionKeepChildren } from '../../shared/sessionTree';
+import { shortRandomId } from '../../shared/randomId';
 import type {
   ActiveFileContext,
   AgentAwarenessEvent,
@@ -419,7 +420,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (steps: SpiderActionStep[], source: SpiderCommandPayload['source'] = 'user') => {
       if (!steps || steps.length === 0) return;
       const cmd: SpiderCommandPayload = {
-        id: `spd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `spd-${Date.now().toString(36)}-${shortRandomId(3)}`,
         source,
         steps: steps.slice(0, 8),
         interrupt: true,
@@ -647,7 +648,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const shellFlushRafRef = useRef<number | null>(null);
   const enqueueShellLine = useCallback((text: string, stream: 'stdout' | 'stderr' | 'system') => {
     const q = shellQueueRef.current;
-    q.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, stream });
+    q.push({ id: `${Date.now()}-${shortRandomId(3)}`, text, stream });
     if (q.length > SHELL_LINE_CAP) q.splice(0, q.length - SHELL_LINE_CAP);
     if (shellFlushRafRef.current !== null) return;
     shellFlushRafRef.current = requestAnimationFrame(() => {
@@ -1691,7 +1692,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const next: ChatSession = {
-        id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `session-${Date.now()}-${shortRandomId(3)}`,
         title:
           opts?.title?.trim() ||
           (brief ? brief.replace(/\s+/g, ' ').slice(0, 42) : parent ? `${parent.title.slice(0, 30)} · sub ${siblings + 1}` : `Session ${sessionsRef.current.length + 1}`),

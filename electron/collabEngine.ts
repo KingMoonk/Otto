@@ -1835,17 +1835,19 @@ export class CollabEngine {
         }
 
         if (msg.type === 'agent_tool_result') {
-          const done = this.pendingRemoteTools.get(String(msg.reqId || ''));
-          if (done) {
-            this.pendingRemoteTools.delete(String(msg.reqId || ''));
+          const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
+          const done = reqId ? this.pendingRemoteTools.get(reqId) : undefined;
+          if (typeof done === 'function') {
+            this.pendingRemoteTools.delete(reqId);
             done(typeof msg.result === 'string' ? msg.result : 'No result from host.');
           }
           return;
         }
         if (msg.type === 'ydoc_state') {
-          const done = this.pendingYOpens.get(String(msg.reqId || ''));
-          if (done) {
-            this.pendingYOpens.delete(String(msg.reqId || ''));
+          const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
+          const done = reqId ? this.pendingYOpens.get(reqId) : undefined;
+          if (typeof done === 'function') {
+            this.pendingYOpens.delete(reqId);
             const state = fromB64(msg.state);
             done(
               msg.ok && state

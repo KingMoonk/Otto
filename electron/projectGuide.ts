@@ -33,9 +33,13 @@ function readSafe(file: string): string {
 
 /** Drops HTML comments and runs of blank lines; keeps headings, prose, lists and code. */
 function tidy(md: string): string {
-  return md
-    .replace(/^﻿/, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+  let out = md.replace(/^﻿/, '');
+  let prev = '';
+  while (out !== prev) {
+    prev = out;
+    out = out.replace(/<!--[\s\S]*?-->/g, '');
+  }
+  return out
     .replace(/\r\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

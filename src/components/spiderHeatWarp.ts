@@ -15,6 +15,8 @@ export interface HeatSpot {
   seed: number;
 }
 
+import { shortRandomId } from '../../shared/randomId';
+
 const MAX_SPOTS = 8;
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -30,7 +32,7 @@ export class HeatWarpLayer {
   private slots: Slot[] = [];
   private parent: HTMLElement | null = null;
   private frame = 0;
-  private uid = Math.floor(Math.random() * 1e6);
+  private uid = shortRandomId(4);
 
   /** `parent` is the overlay root; the divs sit just above the silk canvas, below Otto. */
   private ensure(parent: HTMLElement): void {
