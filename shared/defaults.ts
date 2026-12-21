@@ -1886,6 +1886,8 @@ export function buildSafetyPreset(preset: SafetyPreset, workspacePath: string): 
     requireApprovalForShell: preset !== 'autonomous',
     requireApprovalForNetwork: preset === 'strict',
     maxToolStepsPerTurn: preset === 'strict' ? 4 : preset === 'balanced' ? 10 : 14,
+    writesAllowedByDefault: true,
+    powerConfirmDefaulted: true,
   };
 }
 

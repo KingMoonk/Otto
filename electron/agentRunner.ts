@@ -598,7 +598,10 @@ export class AgentRunner {
         : effectiveStride === 'ask'
           ? `[STRIDE MODE: ASK (READ-ONLY)]
 - Answer with precision using read/search/RepoMap/web tools without mutating workspace files. Cite exact \`file:line\` references.`
-          : `[STRIDE MODE: SPRINT${requestedStride === 'instinct' ? ' (INSTINCT-ROUTED)' : ''}]
+          : effectiveCopilotMode === 'guide'
+            ? `[STRIDE MODE: CODE GUIDE (READ-ONLY)]
+- Inspect and explain the codebase using read/search/RepoMap/web tools without modifying files. Cite exact \`file:line\` references.`
+            : `[STRIDE MODE: SPRINT${requestedStride === 'instinct' ? ' (INSTINCT-ROUTED)' : ''}]
 - Execute requested edits, commands, charts, timers, or app actions directly and verify your work.${activeNames.has('horizon_update_plan') ? `
 - For work with 3+ steps, first call \`horizon_update_plan\` with every step (the user sees it as a live task list), then update it as each step starts and finishes.` : ''}${appToolsActive ? `
 - You are Agent-Native: you can switch Chat/Code mode (\`app_switch_mode\`), change themes (\`app_set_theme\`), swap models/ctx (\`app_set_model\`), swap Stride mode (\`app_set_agent_mode\`), open files/settings, choreograph your live brushed-metal spider avatar on screen (\`spider_choreograph\` — single moves OR multi-step sequences like inspecting code text, breaching a divider, web-swinging, backflipping, firing your laser, grooming, spawning your desk, or expressing emotions), or ask the user structured questions inline (\`ask_user_question\`) whenever ambiguity genuinely matters.` : ''}`;
@@ -1705,6 +1708,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       if (
         calls.length === 0 &&
+        effectiveStride !== 'plan' &&
         promiseNudges < 2 &&
         totalPromiseNudges < 3 &&
         ollamaTools.length > 0 &&
@@ -1744,6 +1748,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           userPrompt,
           replyContent: res.content,
           hasTools: ollamaTools.length > 0,
+          readOnly: effectiveCopilotMode === 'guide',
           workspacePath: config.workspacePath,
           turnStartedAt,
           lastTestRunAt,

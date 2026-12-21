@@ -823,6 +823,11 @@ export class ToolEngine {
     }
   }
 
+  /** Clears session-scoped tool approvals (call when safety preset changes or on factory reset). */
+  clearSessionAllowances(): void {
+    this.sessionAllowedTools.clear();
+  }
+
   getActiveTools(config: AgentConfig): AgentToolDef[] {
     const base = this.store.getAllTools().filter((t) => t.enabled);
 
@@ -1463,7 +1468,7 @@ export class ToolEngine {
         const url = String(args.url || '').trim();
         const maxChars = Math.min(12000, Math.max(200, Number(args.maxChars) || 4000));
         if (!/^https?:\/\//i.test(url)) return `web_fetch only supports http(s) URLs (got "${url.slice(0, 80)}").`;
-        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'SimpleAgent/1.0' } }, 25_000, signal);
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Otto/1.1' } }, 25_000, signal);
         const raw = await readBodyCapped(res, 3_000_000);
         let cleaned = raw;
         let prev = '';
@@ -2632,7 +2637,7 @@ export class ToolEngine {
         const q = String(args.query || '').trim();
         if (!q) return 'Provide a place or address query.';
         const url = `https://nominatim.openstreetmap.org/search?format=json&limit=4&q=${encodeURIComponent(q)}`;
-        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'SimpleAgent/1.0' } }, 15_000, signal);
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Otto/1.1' } }, 15_000, signal);
         if (!res.ok) return `OpenStreetMap geocoder returned HTTP ${res.status}.`;
         const data = (await res.json()) as { display_name: string; lat: string; lon: string; type?: string }[];
         if (!data || data.length === 0) return `No OpenStreetMap results for "${q}".`;
@@ -2992,6 +2997,19 @@ export class ToolEngine {
     return text.slice(0, 8000);
   }
 
+  private assertCustomToolPath(
+    config: AgentConfig,
+    toolName: 'read_file' | 'write_file' | 'list_directory',
+    inputPath?: string
+  ): string {
+    const resolved = this.resolveSafePath(config, inputPath);
+    const ev = this.safety.evaluateTool(config, toolName, { path: resolved });
+    if (ev.decision === 'deny' || (ev.decision === 'ask' && ev.forceAsk)) {
+      throw new Error(`Blocked by Safety Policy: ${ev.reason}`);
+    }
+    return resolved;
+  }
+
   private async execCustomTool(
     toolDef: AgentToolDef,
     args: Record<string, unknown>,
@@ -3001,10 +3019,10 @@ export class ToolEngine {
     const ctx = {
       workspacePath: config.workspacePath,
       fetch: globalThis.fetch.bind(globalThis),
-      readFile: (p: string) => fs.readFileSync(this.resolveSafePath(config, p), 'utf8'),
+      readFile: (p: string) => fs.readFileSync(this.assertCustomToolPath(config, 'read_file', p), 'utf8'),
       writeFile: (p: string, content: string) =>
-        fs.writeFileSync(this.resolveSafePath(config, p), content, 'utf8'),
-      listDir: (p = '') => fs.readdirSync(this.resolveSafePath(config, p)),
+        fs.writeFileSync(this.assertCustomToolPath(config, 'write_file', p), content, 'utf8'),
+      listDir: (p = '') => fs.readdirSync(this.assertCustomToolPath(config, 'list_directory', p)),
       queryGraph: (q: string) => this.graphify.retrieveContext(q, 5, config.workspacePath).contextBlock,
       addMemory: (label: string, summary: string) =>
         this.graphify.addMemoryNode({ label, summary, workspace: config.workspacePath }).node,

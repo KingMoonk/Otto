@@ -133,6 +133,8 @@ export interface SafetyEvaluation {
   decision: 'allow' | 'ask' | 'deny';
   riskLevel: 'low' | 'medium' | 'high';
   reason: string;
+  /** When true, session-wide tool allowances must NOT bypass the confirmation prompt. */
+  forceAsk?: boolean;
 }
 
 export class SafetyEngine {
@@ -166,6 +168,7 @@ export class SafetyEngine {
           return {
             decision: 'ask',
             riskLevel: 'high',
+            forceAsk: true,
             reason: `Windows power action "${powerAct}" requires confirmation (configurable in Settings -> Permissions & Safety).`,
           };
         }
@@ -197,18 +200,21 @@ export class SafetyEngine {
       'propose_edit',
       'rename_assistant',
     ]);
-    const userAllowed = safety.alwaysAllowed ?? [];
-    const userAllowedTool = userAllowed.includes(toolName);
-    const policy: PermissionPolicy = userAllowedTool
-      ? 'allow'
-      : (safety.toolPolicies[toolName] ?? (readOnlyTools.has(toolName) ? 'allow' : 'ask'));
-    if (policy === 'deny') {
+    const explicitPolicy = safety.toolPolicies[toolName];
+    if (explicitPolicy === 'deny') {
       return {
         decision: 'deny',
         riskLevel: 'high',
         reason: `Tool "${toolName}" is denied by current permissions policy.`,
       };
     }
+
+    const userAllowed = Array.isArray(safety.alwaysAllowed) ? safety.alwaysAllowed : [];
+    const allowOverrides = safety.preset !== 'strict';
+    const userAllowedTool = allowOverrides && userAllowed.includes(toolName);
+    const policy: PermissionPolicy = userAllowedTool
+      ? 'allow'
+      : (explicitPolicy ?? (readOnlyTools.has(toolName) ? 'allow' : 'ask'));
 
     // 2. Filesystem checks (every tool that takes a path, not just read/write/edit/list)
     if (PATH_READ_TOOLS.has(toolName) || PATH_WRITE_TOOLS.has(toolName)) {
@@ -248,6 +254,7 @@ export class SafetyEngine {
             return {
               decision: safety.preset === 'strict' ? 'deny' : 'ask',
               riskLevel: 'high',
+              forceAsk: safety.preset !== 'strict',
               reason: `Path "${resolved}" is outside the sandboxed workspace root.`,
             };
           }
@@ -282,11 +289,14 @@ export class SafetyEngine {
         return {
           decision: 'ask',
           riskLevel: 'high',
+          forceAsk: true,
           reason: `${risky.why}: "${cmd.slice(0, 80)}" needs your OK.`,
         };
       }
 
-      const userPrefixes = userAllowed.filter((a) => a.startsWith('shell:')).map((a) => a.slice(6));
+      const userPrefixes = allowOverrides
+        ? userAllowed.filter((a) => a.startsWith('shell:')).map((a) => a.slice(6))
+        : [];
       if (userPrefixes.length > 0 && isShellCommandAutoAllowed(cmd, userPrefixes)) {
         return { decision: 'allow', riskLevel: 'low', reason: 'You chose to always allow this kind of command.' };
       }
@@ -431,7 +441,7 @@ export class SafetyEngine {
         const next: AgentConfig = { ...cfg, safety: { ...cfg.safety } };
         if (kind === 'tool') {
           next.safety.toolPolicies = { ...cfg.safety.toolPolicies, [value]: 'allow' };
-        } else if (kind === 'cmd') {
+        } else if (kind === 'cmd' || kind === 'command') {
           next.safety.allowedShellPrefixes = Array.from(
             new Set([...cfg.safety.allowedShellPrefixes, value])
           );
@@ -458,7 +468,7 @@ export class SafetyEngine {
         const next: AgentConfig = { ...cfg, safety: { ...cfg.safety } };
         if (kind === 'tool') {
           next.safety.toolPolicies = { ...cfg.safety.toolPolicies, [value]: 'deny' };
-        } else if (kind === 'cmd') {
+        } else if (kind === 'cmd' || kind === 'command') {
           next.safety.blockedShellPatterns = Array.from(
             new Set([...cfg.safety.blockedShellPatterns, value])
           );
@@ -581,6 +591,7 @@ export class SafetyEngine {
         return { handled: true, output: ['[MCP Servers]', ...lines].join('\n') };
       }
 
+      case '/cls':
       case '/clear':
         return { handled: true, output: '', action: 'clear' };
 

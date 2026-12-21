@@ -185,7 +185,7 @@ export class AppStore {
     }
     if (saved.safety) {
       const sf = { ...saved.safety } as Record<string, unknown>;
-      for (const k of ['allowedPaths', 'blockedPathPatterns', 'allowedShellPrefixes', 'blockedShellPatterns']) {
+      for (const k of ['allowedPaths', 'blockedPathPatterns', 'allowedShellPrefixes', 'blockedShellPatterns', 'alwaysAllowed']) {
         if (k in sf && !Array.isArray(sf[k])) delete sf[k];
       }
       if ('toolPolicies' in sf && !isPlainObject(sf.toolPolicies)) delete sf.toolPolicies;

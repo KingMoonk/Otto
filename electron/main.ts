@@ -957,6 +957,12 @@ function registerIpcHandlers(): void {
     if (prev.voice.hotkey !== saved.voice.hotkey) {
       registerVoiceHotkey(saved.voice.hotkey);
     }
+    if (
+      prev.safety.preset !== saved.safety.preset ||
+      prev.safety.sandboxToWorkspace !== saved.safety.sandboxToWorkspace
+    ) {
+      toolEngine.clearSessionAllowances();
+    }
     broadcast('sync:config', saved);
     return saved;
   });
@@ -997,6 +1003,7 @@ function registerIpcHandlers(): void {
         } catch {
           // ignore
         }
+        toolEngine.clearSessionAllowances();
         for (const w of detachedWindows.values()) {
           if (!w.isDestroyed()) w.close();
         }
@@ -1983,6 +1990,7 @@ function registerIpcHandlers(): void {
     const trimmed = command.trim();
     if (trimmed.startsWith('/')) {
       const res = handleHooksSlash(trimmed) ?? handleAgentsSlash(trimmed) ?? safety.handleSlashCommand(trimmed, (updated) => {
+        toolEngine.clearSessionAllowances();
         broadcast('sync:config', updated);
       });
       if (res.output) {
@@ -2058,6 +2066,7 @@ function registerIpcHandlers(): void {
     handleHooksSlash(input) ??
     handleAgentsSlash(input) ??
     safety.handleSlashCommand(input, (updated) => {
+      toolEngine.clearSessionAllowances();
       broadcast('sync:config', updated);
     })
   );

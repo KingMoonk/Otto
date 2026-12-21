@@ -79,6 +79,7 @@ export interface FinishGateInput {
   horizonLedger?: HorizonLedger;
   hadUnresolvedDiagError: boolean;
   editedAnyFile: boolean;
+  readOnly?: boolean;
   checkRuntimePages?: (root: string, changed: string[]) => Promise<string[]>;
 }
 
@@ -139,7 +140,7 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
     };
   }
 
-  if (inp.hasTools && (c.pageCheckNudges < 2 || !c.testRunNudged) && step < budgetCap - 2 && inp.workspacePath) {
+  if (!inp.readOnly && inp.hasTools && (c.pageCheckNudges < 2 || !c.testRunNudged) && step < budgetCap - 2 && inp.workspacePath) {
     const changed = changedSince(inp.workspacePath, inp.turnStartedAt);
     let pageIssues = c.pageCheckNudges < 2 ? checkWebPages(inp.workspacePath, changed) : [];
     if (pageIssues.length === 0 && c.pageCheckNudges < 2) {
@@ -229,6 +230,7 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
   }
 
   if (
+    !inp.readOnly &&
     !c.proceedNudged &&
     inp.hasTools &&
     step < maxSteps - 1 &&
@@ -262,12 +264,14 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
     };
   }
 
-  const horizonNudge = inp.horizonLedger?.getContinuationNudgeIfIncomplete({
-    step,
-    maxSteps,
-    hadUnresolvedDiagError: inp.hadUnresolvedDiagError,
-    editedAnyFile: inp.editedAnyFile,
-  });
+  const horizonNudge = inp.readOnly
+    ? null
+    : inp.horizonLedger?.getContinuationNudgeIfIncomplete({
+        step,
+        maxSteps,
+        hadUnresolvedDiagError: inp.hadUnresolvedDiagError,
+        editedAnyFile: inp.editedAnyFile,
+      });
   if (horizonNudge) {
     return {
       action: 'nudge',
