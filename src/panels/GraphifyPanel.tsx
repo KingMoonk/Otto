@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brain,
   Cpu,
@@ -60,25 +60,42 @@ export const GraphifyPanel: React.FC = () => {
     return saved >= 220 && saved <= 560 ? saved : 320;
   });
 
+  const inspectorResizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      inspectorResizeCleanupRef.current?.();
+      inspectorResizeCleanupRef.current = null;
+    };
+  }, []);
+
   const startInspectorResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    inspectorResizeCleanupRef.current?.();
     const startX = e.clientX;
     const startW = inspectorWidth;
+    let latest = startW;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     const onMove = (mv: MouseEvent) => {
-      const next = Math.max(220, Math.min(560, startW + (startX - mv.clientX)));
-      setInspectorWidth(next);
-      localStorage.setItem('sa.graph.inspectorW', String(Math.round(next)));
+      latest = Math.max(220, Math.min(560, startW + (startX - mv.clientX)));
+      setInspectorWidth(latest);
     };
-    const onUp = () => {
+    const cleanup = () => {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      inspectorResizeCleanupRef.current = null;
     };
+    const onUp = () => {
+      cleanup();
+      localStorage.setItem('sa.graph.inspectorW', String(Math.round(latest)));
+    };
+    inspectorResizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const visibleNodes = useMemo(() => {

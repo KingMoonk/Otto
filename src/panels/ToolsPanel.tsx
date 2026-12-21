@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Code2,
@@ -60,25 +60,42 @@ export const ToolsPanel: React.FC = () => {
     return saved >= 240 && saved <= 640 ? saved : 360;
   });
 
+  const sideChatResizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      sideChatResizeCleanupRef.current?.();
+      sideChatResizeCleanupRef.current = null;
+    };
+  }, []);
+
   const startSideChatResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    sideChatResizeCleanupRef.current?.();
     const startX = e.clientX;
     const startW = sideChatWidth;
+    let latest = startW;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
     const onMove = (mv: MouseEvent) => {
-      const next = Math.max(240, Math.min(640, startW + (mv.clientX - startX)));
-      setSideChatWidth(next);
-      localStorage.setItem('sa.tools.chatW', String(Math.round(next)));
+      latest = Math.max(240, Math.min(640, startW + (mv.clientX - startX)));
+      setSideChatWidth(latest);
     };
-    const onUp = () => {
+    const cleanup = () => {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      sideChatResizeCleanupRef.current = null;
     };
+    const onUp = () => {
+      cleanup();
+      localStorage.setItem('sa.tools.chatW', String(Math.round(latest)));
+    };
+    sideChatResizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   // Active Tool Canvas state

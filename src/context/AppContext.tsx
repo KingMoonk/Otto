@@ -2195,10 +2195,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (cmd.kind === 'stop') {
         if (!g || g.status !== 'active') return 'No goal is running.';
         setGoal({ ...g, status: 'stopped', note: 'stopped by you' });
-        if (streamingRef.current.active) void api.agentAbort();
+        if (streamingRef.current.active || externalTurnActiveRef.current) void api.agentAbort();
         return 'Goal stopped. /goal resume picks it up again.';
       }
-      if (streamingRef.current.active) return 'Otto is busy with a turn. Try /goal again when it finishes, or /stop first.';
+      if (streamingRef.current.active || externalTurnActiveRef.current) {
+        return 'Otto is busy with a turn. Try /goal again when it finishes, or /stop first.';
+      }
       if (cmd.kind === 'resume') {
         if (!g) return 'No goal to resume. Use /goal <what you want done>.';
         const next = resumeGoal({ ...g, sessionId: sessionHere, surface });
@@ -2223,8 +2225,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const wakeTimesRef = useRef<number[]>([]);
   const fireLeadWake = useCallback(async () => {
     wakeTimerRef.current = null;
-    if (streamingRef.current.active) {
-      // Mid-turn: the runner shows them to Otto between steps. Check again once this turn ends.
+    if (streamingRef.current.active || externalTurnActiveRef.current) {
+      // Mid-turn: wait until the running Chat or Code turn ends so the wake-up isn't dropped.
       wakeTimerRef.current = setTimeout(() => void fireLeadWake(), 3000);
       return;
     }
@@ -2234,7 +2236,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const stored = await api.rabbitsReports().catch(() => [] as RabbitLeadReport[]);
     const unread = new Set(stored.filter((r) => !r.read).map((r) => r.id));
     const batch = queued.filter((r) => unread.has(r.id));
-    if (batch.length === 0 || streamingRef.current.active) return;
+    if (batch.length === 0) return;
+    if (streamingRef.current.active || externalTurnActiveRef.current) {
+      pendingWakeRef.current.unshift(...batch);
+      wakeTimerRef.current = setTimeout(() => void fireLeadWake(), 3000);
+      return;
+    }
     const now = Date.now();
     wakeTimesRef.current = wakeTimesRef.current.filter((t) => now - t < 10 * 60_000);
     if (wakeTimesRef.current.length >= 6) return;

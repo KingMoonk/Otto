@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { FileCode2, Search } from 'lucide-react';
 import { parseGoToLineQuery } from '../../components/CodeMirrorCanvas';
+import { useFocusTrap } from '../../components/dialogHelpers';
 
 export interface QuickOpenFileMatch {
   path: string;
@@ -37,6 +38,8 @@ export const QuickOpenModal: React.FC<Props> = ({
   onOpenFile,
   onFocusEditor,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, Boolean(mode));
   if (!mode) return null;
 
   return (
@@ -45,8 +48,13 @@ export const QuickOpenModal: React.FC<Props> = ({
       className="fixed inset-0 z-[130] bg-black/55 backdrop-blur-sm flex items-start justify-center pt-16 px-4"
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={mode === 'line' ? 'Go to line' : 'Quick open file'}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-[var(--sa-panel)] border border-[var(--sa-border-strong)] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-2xl bg-[var(--sa-panel)] border border-[var(--sa-border-strong)] shadow-2xl overflow-hidden focus:outline-none"
       >
         <div className="px-3.5 py-2.5 border-b border-[var(--sa-border)] flex items-center gap-2">
           <Search className="w-4 h-4 text-[var(--sa-accent)] shrink-0" />

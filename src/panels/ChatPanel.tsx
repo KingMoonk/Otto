@@ -1301,7 +1301,7 @@ export const ChatPanel: React.FC = () => {
   // Stable identity (reads the latest values through a ref) so memoized bubbles don't re-render.
   const regenerateRef = useRef<() => void>(() => {});
   regenerateRef.current = () => {
-    if (!activeSession || streaming.active) return;
+    if (!activeSession || streaming.active || externalTurnActive) return;
     const lastUser = [...activeSession.messages].reverse().find((m) => m.role === 'user');
     if (lastUser) {
       // Asking again means the last answer missed: fine-tuning learns from that (and from the redo).
@@ -2404,7 +2404,17 @@ export const ChatPanel: React.FC = () => {
               {quickPrompts.slice(0, 2).map((qp) => (
                 <button
                   key={qp}
-                  onClick={() => void sendChatMessage(qp)}
+                  onClick={() => {
+                    if (externalTurnActive) {
+                      setBusyNotice('Otto is currently busy in Code mode. Wait for that turn to finish or stop it in Code mode.');
+                      return;
+                    }
+                    if (streaming.active) {
+                      setBusyNotice('Another chat session is currently running. Switch back to it or wait for it to finish.');
+                      return;
+                    }
+                    void sendChatMessage(qp);
+                  }}
                   className="text-left p-3 rounded-xl bg-[#14171f] hover:bg-[#1a1e28] border border-zinc-800/90 hover:border-zinc-700 text-xs text-zinc-300 transition"
                 >
                   {qp}
@@ -2420,21 +2430,21 @@ export const ChatPanel: React.FC = () => {
                 msg={msg}
                 prevUserPrompt={prevUserPrompts[idx]}
                 onRegenerate={
-                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && !streaming.active
+                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && !streaming.active && !externalTurnActive
                     ? handleRegenerateLast
                     : undefined
                 }
                 onApprovePlan={
-                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.stride === 'plan' && !streaming.active
+                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.stride === 'plan' && !streaming.active && !externalTurnActive
                     ? approvePlan
                     : undefined
                 }
                 onContinue={
-                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.unfinished && !streaming.active
+                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.unfinished && !streaming.active && !externalTurnActive
                     ? continueTurn
                     : undefined
                 }
-                onRewind={msg.role === 'user' && !streaming.active ? (mode) => void rewindTo(msg, mode) : undefined}
+                onRewind={msg.role === 'user' && !streaming.active && !externalTurnActive ? (mode) => void rewindTo(msg, mode) : undefined}
                 onSpeak={speakText}
                 onContinueInCode={continueWithSummary}
                 onPreviewImage={previewImage}

@@ -80,28 +80,45 @@ export const FilesPanel: React.FC = () => {
     return saved >= 18 && saved <= 82 ? saved : 44;
   });
   const splitRef = useRef<HTMLDivElement>(null);
+  const treeResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      treeResizeCleanupRef.current?.();
+      treeResizeCleanupRef.current = null;
+    };
+  }, []);
 
   const startTreeResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const container = splitRef.current;
     if (!container) return;
+    treeResizeCleanupRef.current?.();
     const rect = container.getBoundingClientRect();
+    let latest = treePct;
     document.body.style.cursor = 'row-resize';
     document.body.style.userSelect = 'none';
     const onMove = (mv: MouseEvent) => {
       const pct = ((mv.clientY - rect.top) / Math.max(1, rect.height)) * 100;
-      const clamped = Math.max(18, Math.min(82, pct));
-      setTreePct(clamped);
-      localStorage.setItem('sa.files.treePct', String(Math.round(clamped)));
+      latest = Math.max(18, Math.min(82, pct));
+      setTreePct(latest);
     };
-    const onUp = () => {
+    const cleanup = () => {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      treeResizeCleanupRef.current = null;
     };
+    const onUp = () => {
+      cleanup();
+      localStorage.setItem('sa.files.treePct', String(Math.round(latest)));
+    };
+    treeResizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   const loadTreeReqRef = useRef(0);

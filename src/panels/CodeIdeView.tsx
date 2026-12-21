@@ -204,6 +204,7 @@ export const CodeIdeView: React.FC = () => {
     notifyUserTyping,
     pickWorkspaceForActiveSession,
     setSessionWorkspace,
+    externalTurnActive,
     setExternalTurnActive,
     collabState,
     setCollabModalOpen,
@@ -1921,15 +1922,12 @@ export const CodeIdeView: React.FC = () => {
   const sendBubblePromptRef = useRef<(p: string, autoContinue?: boolean) => void>(() => {});
   const streamingActiveRef = useRef(streaming.active);
   streamingActiveRef.current = streaming.active;
+  const externalTurnActiveRef = useRef(externalTurnActive);
+  externalTurnActiveRef.current = externalTurnActive;
   const goalRef = useRef(goal);
   goalRef.current = goal;
   const autoContinueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    setExternalTurnActive(bubbleBusy);
-    return () => setExternalTurnActive(false);
-  }, [bubbleBusy, setExternalTurnActive]);
 
   useEffect(() => {
     return () => {
@@ -2052,11 +2050,13 @@ export const CodeIdeView: React.FC = () => {
       return;
     }
 
-    if (streamingActiveRef.current) {
-      // Do not silently clobber an active Chat turn on the shared main-process agentRunner.
+    if (streamingActiveRef.current || externalTurnActiveRef.current) {
+      // Do not silently clobber an active Chat or previous Code turn on the shared main-process agentRunner.
       if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
       const now = Date.now();
-      const notice = 'Chat is currently running — wait for it to finish or click Stop before prompting in Code.';
+      const notice = streamingActiveRef.current
+        ? 'Chat is currently running — wait for it to finish or click Stop before prompting in Code.'
+        : 'Another Otto turn is still finishing — wait a moment before sending the next prompt.';
       setBubbleStreamStatus(notice);
       setBubbleMessages((prev) => [
         ...prev,
@@ -2092,6 +2092,7 @@ export const CodeIdeView: React.FC = () => {
     const nextHistory = [...bubbleMessages, userMsg];
     setBubbleMessages(nextHistory);
     setBubbleBusy(true);
+    setExternalTurnActive(true);
     bubbleStartedAtRef.current = Date.now();
     clearBubbleStreamBuffer();
     setBubbleStreamText('');
@@ -2167,6 +2168,7 @@ export const CodeIdeView: React.FC = () => {
       goalTurnEnded(bubbleSessionId, { id: `cb-err-goal-${Date.now()}`, role: 'assistant', content: cleanErr, timestamp: Date.now() }, true);
     } finally {
       clearBubbleStreamBuffer();
+      setExternalTurnActive(false);
       setBubbleBusy(false);
       setBubbleStreamText('');
       setBubbleStreamThinking('');
