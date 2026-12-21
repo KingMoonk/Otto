@@ -552,6 +552,10 @@ export class TraceRecorder {
     const excluded = this.readExcluded();
     const fb = this.readFeedback();
     const all = this.readAll();
+    // Two quick answers can share a millisecond, so recording order breaks the tie.
+    const order = new Map(all.map((r, i) => [r, i]));
+    const isLater = (a: TrainingTraceRecord, b: TrainingTraceRecord) =>
+      a.timestamp > b.timestamp || (a.timestamp === b.timestamp && order.get(a)! > order.get(b)!);
     const goodByKey = new Map<string, TrainingTraceRecord[]>();
     for (const r of all) {
       if (excluded.has(r.id) || !isTrainableWith(r.source, this.feedbackOf(r, fb))) continue;
@@ -566,7 +570,7 @@ export class TraceRecorder {
       if (excluded.has(neg.id) || isTrainableWith(neg.source, this.feedbackOf(neg, fb))) continue;
       const key = promptKey(neg);
       if (!key) continue;
-      const good = (goodByKey.get(key) || []).find((g) => g.timestamp > neg.timestamp);
+      const good = (goodByKey.get(key) || []).find((g) => isLater(g, neg));
       if (!good) continue;
       if (finalReplyOf(good).trim() === finalReplyOf(neg).trim()) continue;
       rows.push(

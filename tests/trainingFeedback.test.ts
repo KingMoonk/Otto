@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TraceRecorder, isTrainableWith } from '../electron/traceRecorder';
 import { SuggestionEngine } from '../electron/suggestionEngine';
 import { evalCaseFromRow } from '../shared/fineTune';
@@ -57,6 +57,22 @@ describe('learning from what the user did with a turn', () => {
     const pair = JSON.parse(fs.readFileSync(out, 'utf8').trim());
     expect(pair.chosen.at(-1).content).toContain('keyed by mtime');
     expect(pair.rejected.at(-1).content).toContain('probably');
+  });
+
+  it('still pairs answers recorded in the same millisecond, in the right order', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const rec = new TraceRecorder(tmp());
+      turn(rec, 'good', 'Explain the cache layer', 'The cache layer keeps parsed files keyed by mtime.');
+      turn(rec, 'bad', 'Explain the cache layer', 'It is probably a cache of some sort.');
+      rec.recordFeedback('bad', 'redone');
+      const out = path.join(tmp(), 'pairs.jsonl');
+      expect(rec.buildPreferenceSet(out)).toBe(0);
+      turn(rec, 'better', 'Explain the cache layer', 'It caches parsed files.');
+      expect(rec.buildPreferenceSet(out)).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('keeps the real system prompt up to 4000 characters', () => {
