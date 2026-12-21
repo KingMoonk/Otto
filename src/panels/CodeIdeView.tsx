@@ -838,8 +838,9 @@ export const CodeIdeView: React.FC = () => {
     }
     lastDirtyCacheWorkspace = wsNorm;
     const isGuestNow = () => collabStateRef.current.mode === 'joined';
-    // Clear stale messages from any previous workspace before async hydration starts.
+    // Clear stale messages and retry state from any previous workspace before async hydration starts.
     setBubbleMessages([]);
+    lastBubblePromptRef.current = null;
     void api.getIdeState().then(async (saved) => {
       if (hydratedWorkspaceRef.current !== ws || isGuestNow()) return;
       if (saved.copilotMode) setCopilotMode(saved.copilotMode);
@@ -1910,7 +1911,6 @@ export const CodeIdeView: React.FC = () => {
   };
 
   const handlePickProject = async () => {
-    if (!confirmDiscardDirtyTabs()) return;
     const chosen = await pickWorkspaceForActiveSession();
     if (chosen) {
       dirtyBufferCache.clear();
@@ -1923,14 +1923,15 @@ export const CodeIdeView: React.FC = () => {
   };
 
   const handleSwitchRecentProject = async (folder: string) => {
-    if (!confirmDiscardDirtyTabs()) return;
+    let switched = false;
     try {
-      await setSessionWorkspace(folder, 'folder');
+      switched = await setSessionWorkspace(folder, 'folder');
     } catch (err) {
       const msg = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err);
       setSaveError(`Could not open ${folder}: ${msg || 'folder no longer exists'}`);
       return;
     }
+    if (!switched) return;
     dirtyBufferCache.clear();
     lastDirtyCacheWorkspace = '';
     publishCodeIdeUnsaved();
@@ -2022,7 +2023,8 @@ export const CodeIdeView: React.FC = () => {
       const sendsPrompt =
         slashHit.def.name === 'init' ||
         (['plan', 'ask', 'sprint', 'instinct'].includes(slashHit.def.name) && Boolean(slashHit.args.trim()));
-      if (sendsPrompt && (streamingActiveRef.current || isCodeTurnBusy)) {
+      const codeBusyNow = bubbleBusyRef.current || externalTurnActiveRef.current;
+      if (sendsPrompt && (streamingActiveRef.current || codeBusyNow)) {
         if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
         setBubbleBusyNotice(
           streamingActiveRef.current
@@ -2051,11 +2053,17 @@ export const CodeIdeView: React.FC = () => {
         lastBudget,
         memoryState,
         checkpoints,
-        newChat: () => setBubbleMessages([]),
-        clearChat: () => setBubbleMessages([]),
+        newChat: () => {
+          setBubbleMessages([]);
+          lastBubblePromptRef.current = null;
+        },
+        clearChat: () => {
+          setBubbleMessages([]);
+          lastBubblePromptRef.current = null;
+        },
         stop: abortChat,
         send: (prompt, stride) => {
-          if (streamingActiveRef.current || isCodeTurnBusy) {
+          if (streamingActiveRef.current || bubbleBusyRef.current || externalTurnActiveRef.current) {
             if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
             setBubbleBusyNotice('Otto is currently busy — wait for the active turn to finish or click Stop first.');
             return;
@@ -2092,7 +2100,7 @@ export const CodeIdeView: React.FC = () => {
     const btwMatch = trimmed.match(/^\/btw(?:\s+([\s\S]+))?$/i);
     if (btwMatch) {
       const sideQuestion = (btwMatch[1] || '').trim();
-      if (sideQuestion && (streamingActiveRef.current || isCodeTurnBusy)) {
+      if (sideQuestion && (streamingActiveRef.current || bubbleBusyRef.current || externalTurnActiveRef.current)) {
         if (!autoContinue && !sharedPromptActive) setBubbleInput(trimmed);
         setBubbleBusyNotice('Otto is currently busy — wait for the active turn to finish or click Stop before sending a /btw question.');
         return;
@@ -2248,6 +2256,9 @@ export const CodeIdeView: React.FC = () => {
         setBubbleMessages((prev) => (prev.some((m) => m.id === reply.id) ? prev : [...prev, reply]));
       } else {
         persistDetachedReply(reply, nextHistory, reply.unconsumedSteers);
+      }
+      if (!reply.error) {
+        lastBubblePromptRef.current = null;
       }
       // Late steers that arrived after the final step go out as the next Code turn (matching ChatPanel).
       if (reply.unconsumedSteers?.length && mountedRef.current && activeWsNormRef.current === turnWsNorm) {
