@@ -27,7 +27,13 @@ import { mimeTypeFor, startScopedStaticServer, summarizeRuntimeCheck } from '../
 import type { OllamaChatMessage } from '../electron/ollama';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-eval-'));
-afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+afterAll(() => {
+  try {
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch {
+    // Windows Defender or child process may briefly hold a handle during teardown
+  }
+});
 
 describe('KV-cache–friendly chunked context compaction', () => {
   it('leaves messages untouched (append-only) below high-water mark, then compacts in one pass above it', () => {
