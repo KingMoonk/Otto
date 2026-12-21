@@ -592,11 +592,16 @@ export const CodeIdeView: React.FC = () => {
   useEffect(() => {
     if (isCollabGuest) dirtyCacheReadyRef.current = true;
     if (!dirtyCacheReadyRef.current) return;
+    // Skip the transition render when entering/leaving guest Collab mode so local tabs aren't tagged collab.
+    if (prevCollabModeRef.current !== collabState.mode) return;
     if (!isCollabGuest && hydratedCompleteWsRef.current !== (config?.workspacePath || '')) return;
     if (!isCollabGuest && config?.workspacePath) {
       lastDirtyCacheWorkspace = dirtyKey(config.workspacePath).replace(/\/+$/, '');
     }
-    dirtyBufferCache.clear();
+    const modeCollab = Boolean(isCollabGuest);
+    for (const [k, b] of Array.from(dirtyBufferCache.entries())) {
+      if (b.collab === modeCollab) dirtyBufferCache.delete(k);
+    }
     for (const t of openTabs) {
       if (t.content === t.savedContent) continue;
       dirtyBufferCache.set(dirtyKey(t.path), {
@@ -605,11 +610,11 @@ export const CodeIdeView: React.FC = () => {
         name: t.name,
         content: t.content,
         savedContent: t.savedContent,
-        collab: Boolean(isCollabGuest),
+        collab: modeCollab,
       });
     }
     publishCodeIdeUnsaved();
-  }, [openTabs, isCollabGuest, config?.workspacePath]);
+  }, [openTabs, isCollabGuest, collabState.mode, config?.workspacePath]);
 
   // "Save all and quit" may save while this view is mounted: reflect it in the tabs.
   useEffect(() => {
@@ -876,8 +881,7 @@ export const CodeIdeView: React.FC = () => {
       if (tabPaths.length === 0) {
         hydratedCompleteWsRef.current = ws;
         dirtyCacheReadyRef.current = true;
-        setOpenTabs([]);
-        setActiveFilePath('');
+        // Preserve any tab opened early (e.g. pendingCodeHandoff / explorer click) while getIdeState() was in flight.
       } else {
         const restoredTabs: OpenTabFile[] = [];
         for (const p of tabPaths) {
@@ -916,14 +920,19 @@ export const CodeIdeView: React.FC = () => {
         hydratedCompleteWsRef.current = ws;
         dirtyCacheReadyRef.current = true;
         if (restoredTabs.length > 0) {
-          setOpenTabs(restoredTabs);
+          setOpenTabs((prev) => {
+            if (prev.length === 0) return restoredTabs;
+            const merged = [...restoredTabs];
+            for (const t of prev) {
+              if (!merged.some((x) => dirtyKey(x.path) === dirtyKey(t.path))) merged.push(t);
+            }
+            return merged;
+          });
           const matchActive = restoredTabs.find(
             (t) => t.path.toLowerCase() === (saved.activeFilePath || '').toLowerCase()
           );
-          setActiveFilePath(matchActive ? matchActive.path : restoredTabs[0].path);
-        } else {
-          setOpenTabs([]);
-          setActiveFilePath('');
+          const fallbackActive = matchActive ? matchActive.path : restoredTabs[0].path;
+          setActiveFilePath((prev) => prev || fallbackActive);
         }
       }
     }).catch(() => {

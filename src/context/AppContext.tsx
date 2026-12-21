@@ -1823,11 +1823,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           gitWorktreeBranch = parent.gitWorktreeBranch;
           gitSourceRepo = parent.gitSourceRepo;
         }
-        if (
-          workspacePath &&
-          (!configRef.current?.workspacePath ||
-            workspacePath.toLowerCase() !== configRef.current.workspacePath.toLowerCase())
-        ) {
+        if (willSwitchWorkspace && workspacePath) {
           try {
             await api.switchWorkspace(workspacePath);
             discardAllUnsavedChanges();
