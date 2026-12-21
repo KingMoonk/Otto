@@ -1,11 +1,15 @@
 {
   "id": "02-bugfix-lru-eviction",
-  "prompt": "Fix the bugs in src/lru.mjs: get() does not refresh recency, and updating an existing key when the cache is full evicts another key instead of updating in place. Verify with `node --test`.",
+  "prompt": "Fix the bugs in src/lru.mjs: get() does not refresh recency, and updating an existing key when the cache is full evicts another key instead of just replacing the value. Updating a key counts as using it. Verify with `node --test`.",
   "category": "bugfix",
   "split": "dev",
   "stride": "sprint",
-  "timeoutSec": 120,
-  "testCommand": "node --test",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/hidden_lru.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/lru.mjs"
 }

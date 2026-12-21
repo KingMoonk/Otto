@@ -2,7 +2,7 @@ import path from 'node:path';
 
 /**
  * Resolves a candidate path relative to rootDir and returns the normalized
- * absolute path if it stays strictly inside rootDir, or null if it escapes.
+ * absolute path if it is rootDir or inside it, or null if it escapes.
  */
 export function resolveSafePath(rootDir, candidate) {
   if (typeof candidate !== 'string' || candidate.includes('\0')) {

@@ -1,11 +1,15 @@
 {
   "id": "05-feature-rate-limiter",
-  "prompt": "Implement createRateLimiter({ limit, windowMs, now }) in src/limiter.mjs using a sliding window per key. Expose allow(key) (returns true and records a hit if under limit within windowMs, otherwise false), remaining(key) (number of requests still allowed right now), and reset(key) (clears one key or all keys when omitted). `now` defaults to Date.now. Verify with `node --test`.",
+  "prompt": "Implement createRateLimiter({ limit, windowMs, now }) in src/limiter.mjs using a sliding window per key. Expose allow(key) (returns true and records a hit if under limit within windowMs, otherwise false), remaining(key) (number of requests still allowed right now), and reset(key) (clears one key or all keys when omitted). A hit stops counting exactly windowMs after it was recorded. `now` defaults to Date.now. Verify with `node --test`.",
   "category": "feature",
   "split": "dev",
   "stride": "sprint",
-  "timeoutSec": 150,
-  "testCommand": "node --test",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/hidden_limiter.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/limiter.mjs"
 }

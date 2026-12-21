@@ -5,8 +5,12 @@
   "split": "dev",
   "stride": "instinct",
   "expectNoRepoChanges": true,
-  "timeoutSec": 120,
-  "testCommand": "node --test",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/hidden_noop.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/pathGuard.mjs"
 }

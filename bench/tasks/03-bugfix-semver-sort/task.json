@@ -4,8 +4,12 @@
   "category": "bugfix",
   "split": "dev",
   "stride": "sprint",
-  "timeoutSec": 120,
-  "testCommand": "node --test",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/hidden_semver.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/semver.mjs"
 }

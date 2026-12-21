@@ -4,8 +4,12 @@
   "category": "feature",
   "split": "dev",
   "stride": "sprint",
-  "timeoutSec": 150,
-  "testCommand": "node --test",
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/hidden_glob.test.mjs"
+  ],
   "initGit": true,
   "activeFile": "src/glob.mjs"
 }

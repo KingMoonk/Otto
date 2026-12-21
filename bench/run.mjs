@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /** Otto benchmark. See bench/README.md. */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';

@@ -4,7 +4,14 @@
   "category": "explain",
   "split": "dev",
   "stride": "sprint",
-  "timeoutSec": 120,
-  "testCommand": "node --test",
-  "initGit": true
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "test/hidden_explain_auth.test.mjs"
+  ],
+  "initGit": true,
+  "allowedChanges": [
+    "answer.json"
+  ]
 }
