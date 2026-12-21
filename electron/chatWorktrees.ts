@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -157,4 +158,213 @@ export function listRecentWorkAreas(params: {
   }
 
   return out;
+}
+
+function runGit(cwd: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
+  try {
+    const out = execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 20_000,
+    });
+    return { ok: true, stdout: out.trim(), stderr: '' };
+  } catch (err) {
+    const e = err as { stdout?: Buffer | string; stderr?: Buffer | string; message?: string };
+    return {
+      ok: false,
+      stdout: String(e.stdout || '').trim(),
+      stderr: String(e.stderr || e.message || 'git command failed').trim(),
+    };
+  }
+}
+
+/**
+ * Creates a true isolated Git worktree inside `<ottoRoot>/otto_worktrees` on a fresh `otto/...`
+ * branch so a chat can freely edit a git repo without touching the main checkout.
+ */
+export function createGitChatWorktree(params: {
+  repoPath: string;
+  worktreesRoot: string;
+  label?: string;
+}): {
+  ok: boolean;
+  path?: string;
+  name?: string;
+  branch?: string;
+  sourceRepo?: string;
+  error?: string;
+} {
+  const repo = path.resolve(params.repoPath);
+  if (!fs.existsSync(path.join(repo, '.git'))) {
+    return { ok: false, error: 'Selected folder is not a Git repository.' };
+  }
+  const headCheck = runGit(repo, ['rev-parse', '--verify', 'HEAD']);
+  if (!headCheck.ok) {
+    return { ok: false, error: 'Git repository has no commits yet (commit once before creating a worktree).' };
+  }
+
+  const root = path.resolve(params.worktreesRoot);
+  fs.mkdirSync(root, { recursive: true });
+
+  const repoSlug = slugifyLabel(path.basename(repo)) || 'repo';
+  const labelSlug = params.label ? slugifyLabel(params.label) : '';
+  const suffix = crypto.randomBytes(2).toString('hex');
+  const folderName = `git-${repoSlug}-${labelSlug ? `${labelSlug}-` : ''}${suffix}`;
+  const branch = `otto/${labelSlug || repoSlug}-${suffix}`;
+  const wtPath = path.join(root, folderName);
+
+  const add = runGit(repo, ['worktree', 'add', '-b', branch, wtPath, 'HEAD']);
+  if (!add.ok) {
+    return { ok: false, error: add.stderr || 'Failed to create Git worktree.' };
+  }
+  return { ok: true, path: wtPath, name: folderName, branch, sourceRepo: repo };
+}
+
+/**
+ * Commits any uncommitted changes in a chat's Git worktree, merges the branch cleanly back into
+ * the source repo's current branch, and cleans up the worktree and temp branch on success.
+ */
+export function mergeGitChatWorktree(params: {
+  sourceRepo: string;
+  worktreePath: string;
+  branch: string;
+  commitMessage?: string;
+}): { ok: boolean; mergedCommits?: boolean; message: string } {
+  const repo = path.resolve(params.sourceRepo);
+  const wt = path.resolve(params.worktreePath);
+  if (!fs.existsSync(repo) || !fs.existsSync(wt)) {
+    return { ok: false, message: 'Source repository or worktree folder no longer exists.' };
+  }
+
+  // Auto-commit dirty changes inside the worktree so nothing is left behind
+  const st = runGit(wt, ['status', '--porcelain']);
+  if (st.ok && st.stdout.trim().length > 0) {
+    const addRes = runGit(wt, ['add', '-A']);
+    if (!addRes.ok) return { ok: false, message: `Could not stage worktree changes: ${addRes.stderr}` };
+    const msg = params.commitMessage || `otto: worktree changes from ${params.branch}`;
+    const commitRes = runGit(wt, [
+      '-c', 'user.name=Otto',
+      '-c', 'user.email=otto@local',
+      'commit', '-m', msg,
+    ]);
+    if (!commitRes.ok) return { ok: false, message: `Could not commit worktree changes: ${commitRes.stderr}` };
+  }
+
+  const mergeRes = runGit(repo, [
+    '-c', 'user.name=Otto',
+    '-c', 'user.email=otto@local',
+    'merge', '--no-ff', params.branch, '-m', `Merge ${params.branch} into workspace`,
+  ]);
+  if (!mergeRes.ok) {
+    runGit(repo, ['merge', '--abort']);
+    return {
+      ok: false,
+      message: `Merge conflict or dirty checkout in ${path.basename(repo)} — aborted cleanly so your worktree is untouched. (${mergeRes.stderr})`,
+    };
+  }
+
+  runGit(repo, ['worktree', 'remove', '--force', wt]);
+  runGit(repo, ['branch', '-d', params.branch]);
+  return { ok: true, mergedCommits: true, message: `Merged ${params.branch} into ${path.basename(repo)} and cleaned up worktree.` };
+}
+
+/** Removes an isolated chat Git worktree and deletes its temporary `otto/...` branch. */
+export function discardGitChatWorktree(params: {
+  sourceRepo: string;
+  worktreePath: string;
+  branch: string;
+}): { ok: boolean; message: string } {
+  const repo = path.resolve(params.sourceRepo);
+  const wt = path.resolve(params.worktreePath);
+  if (fs.existsSync(repo)) {
+    runGit(repo, ['worktree', 'remove', '--force', wt]);
+    if (params.branch) runGit(repo, ['branch', '-D', params.branch]);
+  }
+  if (fs.existsSync(wt)) {
+    try {
+      fs.rmSync(wt, { recursive: true, force: true });
+    } catch {
+      // ignore locked files
+    }
+  }
+  return { ok: true, message: `Discarded worktree ${params.branch || path.basename(wt)}.` };
+}
+
+/** Deletes a scratch folder inside `otto_worktrees` ONLY if it is completely empty. */
+export function removeScratchWorktreeIfEmpty(params: {
+  folderPath: string;
+  worktreesRoot: string;
+}): boolean {
+  if (!params.folderPath || !isInsideOttoWorktrees(params.folderPath, params.worktreesRoot)) {
+    return false;
+  }
+  const resolved = path.resolve(params.folderPath);
+  const root = path.resolve(params.worktreesRoot);
+  if (resolved.toLowerCase() === root.toLowerCase()) return false;
+  try {
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) return false;
+    const entries = fs.readdirSync(resolved);
+    if (entries.length > 0) return false;
+    fs.rmdirSync(resolved);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Prunes empty unreferenced scratch folders inside `otto_worktrees`. */
+export function pruneEmptyScratchWorktrees(params: {
+  worktreesRoot: string;
+  keepPaths?: string[];
+}): string[] {
+  const root = path.resolve(params.worktreesRoot);
+  if (!fs.existsSync(root)) return [];
+  const keep = new Set(
+    (params.keepPaths || []).map((p) => path.resolve(p).replace(/\\/g, '/').toLowerCase())
+  );
+  const removed: string[] = [];
+  try {
+    for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      if (ent.name.startsWith('git-')) continue; // leave git worktrees alone
+      const full = path.join(root, ent.name);
+      if (keep.has(full.replace(/\\/g, '/').toLowerCase())) continue;
+      if (removeScratchWorktreeIfEmpty({ folderPath: full, worktreesRoot: root })) {
+        removed.push(full);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return removed;
+}
+
+/** Copies all contents of a scratch worktree into a permanent project destination folder. */
+export function promoteScratchWorktree(params: {
+  scratchPath: string;
+  destinationDir: string;
+  worktreesRoot: string;
+}): { ok: boolean; destination?: string; copiedFiles: number; error?: string } {
+  if (!isInsideOttoWorktrees(params.scratchPath, params.worktreesRoot)) {
+    return { ok: false, copiedFiles: 0, error: 'Current work area is not a scratch worktree.' };
+  }
+  const src = path.resolve(params.scratchPath);
+  const dst = path.resolve(params.destinationDir);
+  if (src.toLowerCase() === dst.toLowerCase()) {
+    return { ok: false, copiedFiles: 0, error: 'Choose a destination outside the scratch folder.' };
+  }
+  try {
+    fs.mkdirSync(dst, { recursive: true });
+    let copied = 0;
+    const entries = fs.readdirSync(src);
+    for (const name of entries) {
+      fs.cpSync(path.join(src, name), path.join(dst, name), { recursive: true, force: true });
+      copied += 1;
+    }
+    return { ok: true, destination: dst, copiedFiles: copied };
+  } catch (err) {
+    return { ok: false, copiedFiles: 0, error: err instanceof Error ? err.message : String(err) };
+  }
 }

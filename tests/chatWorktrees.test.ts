@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,8 +6,14 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   OTTO_WORKTREES_DIR_NAME,
   createChatWorktreeDir,
+  createGitChatWorktree,
+  discardGitChatWorktree,
   isInsideOttoWorktrees,
   listRecentWorkAreas,
+  mergeGitChatWorktree,
+  promoteScratchWorktree,
+  pruneEmptyScratchWorktrees,
+  removeScratchWorktreeIfEmpty,
   resolveOttoWorktreesRoot,
 } from '../electron/chatWorktrees';
 import type { ChatSession } from '../shared/types';
@@ -82,4 +89,71 @@ describe('chat worktrees & work-area picker', () => {
       { name: 'plain-folder', isGitRepo: false },
     ]);
   });
+
+  it('prunes empty scratch folders safely and promotes populated scratch folders to a project dir', () => {
+    const wtRoot = path.join(tmpRoot, 'prune-test', OTTO_WORKTREES_DIR_NAME);
+    const emptyA = createChatWorktreeDir({ worktreesRoot: wtRoot, label: 'empty-a' }).path;
+    const keepEmpty = createChatWorktreeDir({ worktreesRoot: wtRoot, label: 'keep-empty' }).path;
+    const populated = createChatWorktreeDir({ worktreesRoot: wtRoot, label: 'real-app' }).path;
+    fs.writeFileSync(path.join(populated, 'app.ts'), 'export const x = 42;\n', 'utf8');
+
+    // Non-empty scratch is never removed by removeScratchWorktreeIfEmpty
+    expect(removeScratchWorktreeIfEmpty({ folderPath: populated, worktreesRoot: wtRoot })).toBe(false);
+    expect(fs.existsSync(populated)).toBe(true);
+
+    // Pruning removes unreferenced emptyA, keeps referenced keepEmpty and non-empty populated
+    const removed = pruneEmptyScratchWorktrees({ worktreesRoot: wtRoot, keepPaths: [keepEmpty] });
+    expect(removed).toEqual([emptyA]);
+    expect(fs.existsSync(emptyA)).toBe(false);
+    expect(fs.existsSync(keepEmpty)).toBe(true);
+    expect(fs.existsSync(populated)).toBe(true);
+
+    // Promote copies files into a permanent destination folder
+    const dest = path.join(tmpRoot, 'promoted-project');
+    const promoted = promoteScratchWorktree({ scratchPath: populated, destinationDir: dest, worktreesRoot: wtRoot });
+    expect(promoted.ok).toBe(true);
+    expect(promoted.copiedFiles).toBe(1);
+    expect(fs.readFileSync(path.join(dest, 'app.ts'), 'utf8')).toContain('export const x = 42');
+  });
+
+  it('creates, merges back, and discards true isolated Git worktrees', () => {
+    const wtRoot = path.join(tmpRoot, 'git-wt-root', OTTO_WORKTREES_DIR_NAME);
+    const repo = path.join(tmpRoot, 'sample-git-repo');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (args: string[]) =>
+      execFileSync('git', args, { cwd: repo, stdio: 'pipe', windowsHide: true });
+    git(['init']);
+    git(['config', 'user.name', 'Test']);
+    git(['config', 'user.email', 'test@local']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Sample\n', 'utf8');
+    git(['add', '-A']);
+    git(['commit', '-m', 'init']);
+
+    // Create + edit + merge back
+    const created = createGitChatWorktree({ repoPath: repo, worktreesRoot: wtRoot, label: 'feature' });
+    expect(created.ok).toBe(true);
+    expect(created.path && fs.existsSync(created.path)).toBe(true);
+    expect(created.branch).toMatch(/^otto\/feature-/);
+    fs.writeFileSync(path.join(created.path!, 'hello.txt'), 'from worktree\n', 'utf8');
+
+    const merged = mergeGitChatWorktree({
+      sourceRepo: repo,
+      worktreePath: created.path!,
+      branch: created.branch!,
+    });
+    expect(merged.ok).toBe(true);
+    expect(fs.readFileSync(path.join(repo, 'hello.txt'), 'utf8')).toContain('from worktree');
+    expect(fs.existsSync(created.path!)).toBe(false);
+
+    // Create + discard
+    const created2 = createGitChatWorktree({ repoPath: repo, worktreesRoot: wtRoot, label: 'throwaway' });
+    expect(created2.ok).toBe(true);
+    const discarded = discardGitChatWorktree({
+      sourceRepo: repo,
+      worktreePath: created2.path!,
+      branch: created2.branch!,
+    });
+    expect(discarded.ok).toBe(true);
+    expect(fs.existsSync(created2.path!)).toBe(false);
+  }, 30_000);
 });

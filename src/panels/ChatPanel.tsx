@@ -697,6 +697,10 @@ export const ChatPanel: React.FC = () => {
     setSessionWorkspace,
     startScratchWorkspaceForActiveSession,
     pickWorkspaceForActiveSession,
+    createGitWorktreeForActiveSession,
+    mergeActiveGitWorktree,
+    discardActiveGitWorktree,
+    promoteActiveScratchWorkspace,
     streaming,
     lastBudget,
     sendChatMessage,
@@ -743,6 +747,7 @@ export const ChatPanel: React.FC = () => {
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const [chatHeaderMenuOpen, setChatHeaderMenuOpen] = useState(false);
   const [workAreaMenuOpen, setWorkAreaMenuOpen] = useState(false);
+  const [workAreaNotice, setWorkAreaNotice] = useState<string | null>(null);
   const [strideMenuOpen, setStrideMenuOpen] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const teamAutoOpenedRef = useRef(new Set<string>());
@@ -1283,7 +1288,7 @@ export const ChatPanel: React.FC = () => {
     : config?.activeModel || 'qwen3.5:9b';
 
   const activeWorkPath = activeSession?.workspacePath || config?.workspacePath || '';
-  const activeWorkKind: 'scratch' | 'folder' =
+  const activeWorkKind: 'scratch' | 'folder' | 'git-worktree' =
     activeSession?.workspaceKind ||
     (/[\\/]otto_worktrees[\\/]/i.test(activeWorkPath) ? 'scratch' : 'folder');
   const activeWorkName = useMemo(() => {
@@ -1367,15 +1372,19 @@ export const ChatPanel: React.FC = () => {
               aria-haspopup="menu"
               aria-expanded={workAreaMenuOpen}
               title={`Work area: ${activeWorkPath || 'Not set'} — click to switch repo/folder or start from scratch`}
-              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] max-w-[165px] transition ${
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] max-w-[175px] transition ${
                 workAreaMenuOpen
                   ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
-                  : activeWorkKind === 'scratch'
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/15'
-                    : 'bg-[#151821] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                  : activeWorkKind === 'git-worktree'
+                    ? 'bg-violet-500/12 border-violet-500/40 text-violet-200 hover:bg-violet-500/20'
+                    : activeWorkKind === 'scratch'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/15'
+                      : 'bg-[#151821] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
               }`}
             >
-              {activeWorkKind === 'scratch' ? (
+              {activeWorkKind === 'git-worktree' ? (
+                <GitBranch className="w-3 h-3 text-violet-400 shrink-0" />
+              ) : activeWorkKind === 'scratch' ? (
                 <FolderPlus className="w-3 h-3 text-emerald-400 shrink-0" />
               ) : activeWorkIsGit ? (
                 <GitBranch className="w-3 h-3 text-cyan-400 shrink-0" />
@@ -1383,7 +1392,11 @@ export const ChatPanel: React.FC = () => {
                 <Folder className="w-3 h-3 text-indigo-400 shrink-0" />
               )}
               <span className="truncate font-mono">
-                {activeWorkKind === 'scratch' ? 'scratch' : activeWorkName}
+                {activeWorkKind === 'git-worktree'
+                  ? activeSession?.gitWorktreeBranch || activeWorkName
+                  : activeWorkKind === 'scratch'
+                    ? 'scratch'
+                    : activeWorkName}
               </span>
               <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
             </button>
@@ -1447,6 +1460,57 @@ export const ChatPanel: React.FC = () => {
                     <FolderOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                     <span>Choose repo or folder…</span>
                   </button>
+                  {activeWorkKind === 'scratch' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setWorkAreaMenuOpen(false);
+                        const res = await promoteActiveScratchWorkspace();
+                        if (res.ok && res.destination) {
+                          setWorkAreaNotice(`Promoted ${res.copiedFiles} item(s) to ${res.destination}`);
+                          setTimeout(() => setWorkAreaNotice(null), 5000);
+                        } else if (!res.cancelled && res.error) {
+                          setWorkAreaNotice(res.error);
+                          setTimeout(() => setWorkAreaNotice(null), 5000);
+                        }
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-xs text-amber-200 hover:bg-white/10 flex items-center gap-2 transition"
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Promote scratch to project…</span>
+                    </button>
+                  )}
+                  {activeWorkKind === 'git-worktree' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWorkAreaMenuOpen(false);
+                          const res = await mergeActiveGitWorktree();
+                          setWorkAreaNotice(res.message);
+                          setTimeout(() => setWorkAreaNotice(null), 6000);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-violet-200 hover:bg-violet-500/15 flex items-center gap-2 transition"
+                      >
+                        <GitBranch className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                        <span>Merge worktree back into repo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWorkAreaMenuOpen(false);
+                          if (!window.confirm('Discard this isolated Git worktree and delete its temporary branch?')) return;
+                          const res = await discardActiveGitWorktree();
+                          setWorkAreaNotice(res.message);
+                          setTimeout(() => setWorkAreaNotice(null), 5000);
+                        }}
+                        className="w-full px-3 py-1.5 text-left text-xs text-rose-300 hover:bg-rose-500/15 flex items-center gap-2 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Discard Git worktree</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {recentWorkAreas.length > 0 && (
@@ -1461,19 +1525,21 @@ export const ChatPanel: React.FC = () => {
                           area.path.replace(/\\/g, '/').toLowerCase() ===
                           activeWorkPath.replace(/\\/g, '/').toLowerCase();
                         return (
-                          <button
+                          <div
                             key={area.path}
-                            type="button"
-                            onClick={() => {
-                              setWorkAreaMenuOpen(false);
-                              void setSessionWorkspace(area.path, 'folder');
-                            }}
-                            title={area.path}
-                            className={`w-full px-3 py-1.5 text-left text-xs hover:bg-white/10 flex items-center justify-between gap-2 transition ${
+                            className={`flex items-center justify-between gap-1 px-2 py-1 hover:bg-white/10 transition ${
                               isCur ? 'bg-cyan-500/10 text-cyan-100' : 'text-zinc-200'
                             }`}
                           >
-                            <span className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWorkAreaMenuOpen(false);
+                                void setSessionWorkspace(area.path, 'folder');
+                              }}
+                              title={`Open ${area.path} directly`}
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left text-xs px-1 py-0.5"
+                            >
                               {area.isGitRepo ? (
                                 <GitBranch className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                               ) : (
@@ -1485,9 +1551,28 @@ export const ChatPanel: React.FC = () => {
                                   {area.path}
                                 </span>
                               </span>
-                            </span>
+                            </button>
+                            {area.isGitRepo && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setWorkAreaMenuOpen(false);
+                                  const res = await createGitWorktreeForActiveSession(area.path);
+                                  setWorkAreaNotice(
+                                    res.ok
+                                      ? `Created isolated Git worktree (${res.branch})`
+                                      : res.error || 'Could not create worktree'
+                                  );
+                                  setTimeout(() => setWorkAreaNotice(null), 5000);
+                                }}
+                                title={`Create an isolated Git branch worktree from ${area.name} (leaves main checkout untouched)`}
+                                className="px-1.5 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/35 text-[10px] text-violet-200 shrink-0"
+                              >
+                                + Branch
+                              </button>
+                            )}
                             {isCur && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -1496,6 +1581,11 @@ export const ChatPanel: React.FC = () => {
               </div>
             )}
           </div>
+          {workAreaNotice && (
+            <span className="text-[10px] text-cyan-300 truncate max-w-[200px]" title={workAreaNotice}>
+              {workAreaNotice}
+            </span>
+          )}
         </div>
 
         {/* Inline Model, Context Window & Single Clean More Menu */}

@@ -124,74 +124,18 @@ import {
 import { hashText } from '../../shared/collabText';
 import { useSharedPrompt } from '../lib/useSharedPrompt';
 import { SuggestionReview } from '../components/SuggestionReview';
-
-interface OpenTabFile {
-  path: string;
-  relativePath: string;
-  name: string;
-  content: string;
-  savedContent: string;
-  /** Newer on-disk content that arrived while this tab had unsaved edits (conflict). */
-  diskContent?: string;
-}
-
-/**
- * Unsaved editor buffers, kept at module level so they survive this view unmounting (switching to
- * Chat used to silently drop every unsaved edit, because only tab paths were persisted). Also what
- * the close/quit guard saves on "Save all and quit".
- */
-interface CachedDirtyBuffer {
-  path: string;
-  relativePath: string;
-  name: string;
-  content: string;
-  savedContent: string;
-  collab: boolean;
-}
-const dirtyBufferCache = new Map<string, CachedDirtyBuffer>();
-let onDirtyCacheSaved: ((saved: { path: string; content: string }[]) => void) | null = null;
-const dirtyKey = (p: string) => p.replace(/\\/g, '/').toLowerCase();
-
-function publishCodeIdeUnsaved(): void {
-  setUnsavedSource('code-ide', {
-    names: Array.from(dirtyBufferCache.values()).map((b) => b.relativePath || b.name),
-    save: saveCachedDirtyBuffers,
-  });
-}
-
-async function saveCachedDirtyBuffers(): Promise<boolean> {
-  const api = getApi();
-  let ok = true;
-  const saved: { path: string; content: string }[] = [];
-  for (const b of Array.from(dirtyBufferCache.values())) {
-    try {
-      if (b.collab) {
-        if (getCollabDoc(b.relativePath)) {
-          const res = await api.collabYSave(b.relativePath);
-          if (!res.ok) {
-            ok = false;
-            continue;
-          }
-        } else {
-          await api.collabSendFileEdit(b.relativePath, b.content, true);
-        }
-      } else {
-        const res = await api.writeFile(b.path, b.content);
-        if (!res.ok) {
-          ok = false;
-          continue;
-        }
-      }
-      saved.push({ path: b.path, content: b.content });
-      dirtyBufferCache.delete(dirtyKey(b.path));
-    } catch {
-      ok = false;
-    }
-  }
-  onDirtyCacheSaved?.(saved);
-  publishCodeIdeUnsaved();
-  return ok;
-}
+import {
+  EMPTY_PEERS,
+  dirtyBufferCache,
+  dirtyKey,
+  getFileColorClass,
+  publishCodeIdeUnsaved,
+  setOnDirtyCacheSaved,
+  sharedRelOf,
+  type OpenTabFile,
+} from './codeIde/codeIdeState';
+import { GitSidebarView } from './codeIde/GitSidebarView';
+import { QuickOpenModal } from './codeIde/QuickOpenModal';
 
 const MODE_META: Record<
   CodeCopilotMode,
@@ -216,19 +160,6 @@ const MODE_META: Record<
     activeCls: 'bg-zinc-200 text-zinc-950 border-zinc-200',
   },
 };
-
-const EMPTY_PEERS: CollabPeer[] = [];
-
-/** Workspace-relative path a tab is shared under in a collab room, or null for files outside it. */
-function sharedRelOf(t: { relativePath: string }): string | null {
-  const rel = t.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!rel || rel.startsWith('..') || /^[a-zA-Z]:/.test(rel)) return null;
-  return rel;
-}
-
-function getFileColorClass(_name: string): string {
-  return 'text-zinc-400';
-}
 
 export const CodeIdeView: React.FC = () => {
   const {
@@ -646,7 +577,7 @@ export const CodeIdeView: React.FC = () => {
 
   // "Save all and quit" may save while this view is mounted: reflect it in the tabs.
   useEffect(() => {
-    onDirtyCacheSaved = (saved) => {
+    setOnDirtyCacheSaved((saved) => {
       if (saved.length === 0) return;
       setOpenTabs((prev) =>
         prev.map((t) => {
@@ -656,9 +587,9 @@ export const CodeIdeView: React.FC = () => {
             : t;
         })
       );
-    };
+    });
     return () => {
-      onDirtyCacheSaved = null;
+      setOnDirtyCacheSaved(null);
     };
   }, []);
   const followAwarenessRef = useRef(followAwareness);
@@ -2620,153 +2551,22 @@ export const CodeIdeView: React.FC = () => {
               <GraphifyPanel />
             </div>
           ) : leftTab === 'git' ? (
-            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5 text-xs">
-              {!gitStatus?.isRepo ? (
-                <div className="text-zinc-500 text-center py-8">
-                  Not a Git repository. Initialize with <code className="font-mono text-zinc-300">git init</code> in the terminal.
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-mono text-[11px] text-emerald-300 flex items-center gap-1">
-                      <GitBranch className="w-3 h-3" />
-                      {gitStatus.branch}
-                    </span>
-                    <button
-                      onClick={async () => {
-                        setGitBusy(true);
-                        await api.gitStage([]);
-                        setGitStatus(await api.getGitStatus());
-                        setGitBusy(false);
-                      }}
-                      disabled={gitBusy || gitStatus.changedCount === 0}
-                      className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[10px]"
-                    >
-                      Stage All
-                    </button>
-                  </div>
-
-                  {/* Commit Box + AI Commit Message Generator */}
-                  <div className="space-y-1.5 p-2 rounded-lg bg-[#0b0f18] border border-zinc-800">
-                    <textarea
-                      rows={2}
-                      value={commitMessage}
-                      onChange={(e) => setCommitMessage(e.target.value)}
-                      placeholder="Commit message (e.g. feat: ...)"
-                      className="w-full px-2 py-1 rounded bg-[#080b12] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-600 resize-none focus:outline-none focus:border-zinc-600"
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={async () => {
-                          setGitBusy(true);
-                          setGitNotice('');
-                          const res = await api.gitGenerateCommitMsg();
-                          if (res.ok && res.message) setCommitMessage(res.message);
-                          else setGitNotice(res.error || 'Unable to draft commit message.');
-                          setGitBusy(false);
-                        }}
-                        disabled={gitBusy || gitStatus.changedCount === 0}
-                        className="flex-1 py-1 px-2 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] flex items-center justify-center gap-1"
-                        title="Ask Ollama to draft a Conventional Commit message from your diff"
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        AI Msg
-                      </button>
-                      <button
-                        onClick={async () => {
-                          if (!commitMessage.trim()) return;
-                          setGitBusy(true);
-                          setGitNotice('');
-                          if (!gitStatus.stagedFiles || gitStatus.stagedFiles.length === 0) {
-                            await api.gitStage([]);
-                          }
-                          const res = await api.gitCommit(commitMessage);
-                          setGitNotice(res.ok ? 'Committed cleanly.' : res.output);
-                          if (res.ok) setCommitMessage('');
-                          setGitStatus(await api.getGitStatus());
-                          setGitBusy(false);
-                        }}
-                        disabled={gitBusy || !commitMessage.trim() || gitStatus.changedCount === 0}
-                        className="flex-1 py-1 px-2 rounded bg-zinc-200 hover:bg-white disabled:opacity-40 text-zinc-950 text-[11px] font-medium"
-                      >
-                        Commit
-                      </button>
-                    </div>
-                    {gitNotice && <div className="text-[10px] text-zinc-400 break-words">{gitNotice}</div>}
-                  </div>
-
-                  {/* Changed Files List */}
-                  {gitStatus.changedCount === 0 ? (
-                    <div className="text-zinc-500 text-center py-4">Working tree clean.</div>
-                  ) : (
-                    <div className="space-y-1">
-                      {Object.entries(gitStatus.files).map(([rel, code]) => {
-                        const isStaged = Boolean(gitStatus.stagedFiles?.includes(rel));
-                        return (
-                          <div
-                            key={rel}
-                            className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-[#111520] border border-zinc-800/80 hover:border-zinc-700"
-                          >
-                            <button
-                              onClick={async () => {
-                                setSelectedDiffFile(rel);
-                                const d = await api.getGitDiff(rel, isStaged);
-                                setSelectedDiffText(d);
-                                const abs = `${config?.workspacePath}\\${rel.replace(/\//g, '\\')}`;
-                                void openFile(abs, rel, rel.split('/').pop() || rel);
-                              }}
-                              className="min-w-0 flex-1 text-left flex items-center gap-1.5"
-                            >
-                              <span
-                                className={`text-[10px] font-mono font-semibold shrink-0 ${
-                                  isStaged
-                                    ? 'text-emerald-400'
-                                    : code.includes('?')
-                                      ? 'text-sky-400'
-                                      : 'text-amber-300'
-                                }`}
-                              >
-                                {code === '??' ? 'U' : code}
-                              </span>
-                              <span className="font-mono text-[11px] text-zinc-200 truncate">{rel}</span>
-                            </button>
-                            <button
-                              onClick={async () => {
-                                if (isStaged) await api.gitUnstage([rel]);
-                                else await api.gitStage([rel]);
-                                setGitStatus(await api.getGitStatus());
-                              }}
-                              className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 ${
-                                isStaged
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'
-                              }`}
-                              title={isStaged ? 'Unstage file' : 'Stage file'}
-                            >
-                              {isStaged ? 'Staged' : '+ Stage'}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {selectedDiffFile && selectedDiffText && (
-                    <div className="rounded-lg bg-[#080b12] border border-zinc-800 p-2 space-y-1">
-                      <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono">
-                        <span className="truncate">{selectedDiffFile}</span>
-                        <button onClick={() => setSelectedDiffText('')} className="hover:text-white">
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                      <pre className="text-[10px] font-mono text-zinc-300 overflow-x-auto max-h-40 whitespace-pre">
-                        {selectedDiffText.slice(0, 2600)}
-                      </pre>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+            <GitSidebarView
+              gitStatus={gitStatus}
+              setGitStatus={setGitStatus}
+              gitBusy={gitBusy}
+              setGitBusy={setGitBusy}
+              commitMessage={commitMessage}
+              setCommitMessage={setCommitMessage}
+              gitNotice={gitNotice}
+              setGitNotice={setGitNotice}
+              selectedDiffFile={selectedDiffFile}
+              setSelectedDiffFile={setSelectedDiffFile}
+              selectedDiffText={selectedDiffText}
+              setSelectedDiffText={setSelectedDiffText}
+              workspacePath={config?.workspacePath}
+              onOpenFile={(abs, rel, name) => void openFile(abs, rel, name)}
+            />
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2 text-xs">
               {folderSearch.trim() && symbolHits.length > 0 ? (
@@ -4797,125 +4597,20 @@ export const CodeIdeView: React.FC = () => {
       )}
 
       {/* Zed-Style Fuzzy Quick Open (Ctrl+P) & Go-to-Line (Ctrl+G) Modal */}
-      {quickOpenMode && (
-        <div
-          onClick={() => setQuickOpenMode(null)}
-          className="fixed inset-0 z-[130] bg-black/55 backdrop-blur-sm flex items-start justify-center pt-16 px-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl bg-[var(--sa-panel)] border border-[var(--sa-border-strong)] shadow-2xl overflow-hidden"
-          >
-            <div className="px-3.5 py-2.5 border-b border-[var(--sa-border)] flex items-center gap-2">
-              <Search className="w-4 h-4 text-[var(--sa-accent)] shrink-0" />
-              <input
-                autoFocus
-                value={quickOpenQuery}
-                onChange={(e) => {
-                  setQuickOpenQuery(e.target.value);
-                  setQuickOpenIdx(0);
-                }}
-                onKeyDown={(e) => {
-                  if (quickOpenMode === 'line') {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const target = parseGoToLineQuery(quickOpenQuery);
-                      if (target) {
-                        setJumpTarget({ ...target, nonce: Date.now() });
-                      }
-                      setQuickOpenMode(null);
-                    } else if (e.key === 'Escape') {
-                      e.stopPropagation(); // don't also close the Copilot bubble
-                      setQuickOpenMode(null);
-                      setEditorFocusToken((n) => n + 1);
-                    }
-                    return;
-                  }
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setQuickOpenIdx((i) => Math.min(Math.max(0, quickOpenMatches.length - 1), i + 1));
-                  } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setQuickOpenIdx((i) => Math.max(0, i - 1));
-                  } else if (e.key === 'Enter' && quickOpenMatches[quickOpenIdx]) {
-                    e.preventDefault();
-                    const hit = quickOpenMatches[quickOpenIdx];
-                    void openFile(hit.path, hit.relativePath, hit.name);
-                    setQuickOpenMode(null);
-                    setEditorFocusToken((n) => n + 1);
-                  } else if (e.key === 'Escape') {
-                    e.stopPropagation(); // don't also close the Copilot bubble
-                    setQuickOpenMode(null);
-                    setEditorFocusToken((n) => n + 1);
-                  }
-                }}
-                placeholder={
-                  quickOpenMode === 'line'
-                    ? `Go to line (1–${cursorInfo.totalLines}) or line:col...`
-                    : 'Quick Open file by name or fuzzy path (Ctrl+P)...'
-                }
-                aria-label={quickOpenMode === 'line' ? 'Go to line' : 'Quick open file'}
-                role={quickOpenMode === 'files' ? 'combobox' : undefined}
-                aria-expanded={quickOpenMode === 'files' ? true : undefined}
-                aria-controls={quickOpenMode === 'files' ? 'sa-quick-open-list' : undefined}
-                aria-activedescendant={
-                  quickOpenMode === 'files' && quickOpenMatches[quickOpenIdx]
-                    ? `sa-qo-${quickOpenIdx}`
-                    : undefined
-                }
-                className="flex-1 bg-transparent text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-              />
-              <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 font-mono">
-                ESC
-              </kbd>
-            </div>
-            {quickOpenMode === 'files' && (
-              <div
-                ref={quickOpenListRef}
-                id="sa-quick-open-list"
-                role="listbox"
-                className="max-h-72 overflow-y-auto p-1.5 space-y-0.5"
-              >
-                {quickOpenMatches.length === 0 ? (
-                  <div className="text-xs text-zinc-500 text-center py-6">No matching files.</div>
-                ) : (
-                  quickOpenMatches.map((f, idx) => (
-                    <button
-                      key={f.path}
-                      id={`sa-qo-${idx}`}
-                      role="option"
-                      aria-selected={idx === quickOpenIdx}
-                      data-qo-idx={idx}
-                      tabIndex={-1}
-                      onMouseMove={() => {
-                        if (idx !== quickOpenIdx) setQuickOpenIdx(idx);
-                      }}
-                      onClick={() => {
-                        void openFile(f.path, f.relativePath, f.name);
-                        setQuickOpenMode(null);
-                        setEditorFocusToken((n) => n + 1);
-                      }}
-                      className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-xs transition ${
-                        idx === quickOpenIdx
-                          ? 'bg-[var(--sa-accent-soft)] text-white border border-[var(--sa-border-strong)]'
-                          : 'text-zinc-300 hover:bg-white/5 border border-transparent'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <FileCode2 className="w-3.5 h-3.5 text-cyan-400/80 shrink-0" />
-                        <span className="font-medium truncate">{f.name}</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-zinc-500 truncate max-w-[55%]">
-                        {f.relativePath}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <QuickOpenModal
+        mode={quickOpenMode}
+        query={quickOpenQuery}
+        setQuery={setQuickOpenQuery}
+        selectedIdx={quickOpenIdx}
+        setSelectedIdx={setQuickOpenIdx}
+        matches={quickOpenMatches}
+        totalLines={cursorInfo.totalLines}
+        listRef={quickOpenListRef}
+        onClose={() => setQuickOpenMode(null)}
+        onJumpToLine={(target) => setJumpTarget({ ...target, nonce: Date.now() })}
+        onOpenFile={(hit) => void openFile(hit.path, hit.relativePath, hit.name)}
+        onFocusEditor={() => setEditorFocusToken((n) => n + 1)}
+      />
 
       <MemoryInspectorDrawer
         open={memoryDrawerOpen}

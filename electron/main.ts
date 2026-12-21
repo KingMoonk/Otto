@@ -41,10 +41,21 @@ import type {
   WorkspaceIdeState,
 } from '../shared/types';
 import { buildSafetyPreset } from '../shared/defaults';
-import { createChatWorktreeDir, listRecentWorkAreas, resolveOttoWorktreesRoot } from './chatWorktrees';
+import {
+  createChatWorktreeDir,
+  createGitChatWorktree,
+  discardGitChatWorktree,
+  listRecentWorkAreas,
+  mergeGitChatWorktree,
+  promoteScratchWorktree,
+  pruneEmptyScratchWorktrees,
+  removeScratchWorktreeIfEmpty,
+  resolveOttoWorktreesRoot,
+} from './chatWorktrees';
 import { AppStore } from './store';
 import { modelsMatch, OllamaClient } from './ollama';
 import { ModelMemoryManager } from './modelMemoryManager';
+import { ModelArenaRunner } from './modelArena';
 import { SafetyEngine } from './safety';
 import { GraphifyEngine } from './graphify';
 import { ShellManager } from './shellManager';
@@ -370,10 +381,20 @@ const modelMemory = new ModelMemoryManager({
   isBusy: () =>
     agentRunner.isBusy() ||
     fineTuner.isBusy() ||
+    modelArena.isBusy() ||
     rabbitManager.list().some((r) => r.status === 'working'),
   unloadIdleVoice: (maxIdleMs) => voiceEngine.unloadWhisperIfIdle(maxIdleMs),
   onStateChange: (st) => broadcast('ollama:memoryState', st),
   logger,
+});
+const modelArena = new ModelArenaRunner({
+  getConfig: () => store.getConfig(),
+  getOllamaStatus: (baseUrl) => ollama.getStatus(baseUrl),
+  unloadModel: (baseUrl, model) => ollama.unloadModel(baseUrl, model),
+  streamChat: (params) => ollama.streamChat(params),
+  harnessRsi,
+  onProgress: (ev) => broadcast('arena:progress', ev),
+  markActivity: () => modelMemory.markActivity(),
 });
 toolEngine.setRabbitManager(rabbitManager);
 // Agent IDs, direct agent-to-agent messages and shared message boards (~/.simpleagent/boards.json).
@@ -1082,6 +1103,12 @@ function registerIpcHandlers(): void {
     modelMemory.warmActiveModel(reason === 'focus' || reason === 'manual' ? reason : 'typing')
   );
   ipcMain.handle('ollama:memoryState', () => modelMemory.getState());
+  ipcMain.handle('arena:run', (_ev, req) => modelArena.run(req));
+  ipcMain.handle('arena:abort', () => modelArena.abort());
+  ipcMain.handle('arena:pickWinner', (_ev, model: string, presetId) => {
+    modelArena.recordWinner(String(model || ''), presetId);
+    return { ok: true };
+  });
   let fimAbort: AbortController | null = null;
   ipcMain.handle(
     'ollama:fimComplete',
@@ -1733,6 +1760,74 @@ function registerIpcHandlers(): void {
       currentWorkspace: cfg.workspacePath,
       worktreesRoot: getChatWorktreesRoot(),
     });
+  });
+  ipcMain.handle('workspace:createGitWorktree', (_ev, repoPath: string, label?: string) => {
+    const res = createGitChatWorktree({
+      repoPath: String(repoPath || ''),
+      worktreesRoot: getChatWorktreesRoot(),
+      label: typeof label === 'string' ? label : undefined,
+    });
+    if (res.ok && res.path) {
+      applyActiveWorkspace(res.path);
+    }
+    return res;
+  });
+  ipcMain.handle(
+    'workspace:mergeGitWorktree',
+    (_ev, sourceRepo: string, worktreePath: string, branch: string) => {
+      const res = mergeGitChatWorktree({
+        sourceRepo: String(sourceRepo || ''),
+        worktreePath: String(worktreePath || ''),
+        branch: String(branch || ''),
+      });
+      if (res.ok && sourceRepo && fs.existsSync(sourceRepo)) {
+        applyActiveWorkspace(sourceRepo);
+      }
+      return res;
+    }
+  );
+  ipcMain.handle(
+    'workspace:discardGitWorktree',
+    (_ev, sourceRepo: string, worktreePath: string, branch: string) => {
+      const res = discardGitChatWorktree({
+        sourceRepo: String(sourceRepo || ''),
+        worktreePath: String(worktreePath || ''),
+        branch: String(branch || ''),
+      });
+      if (sourceRepo && fs.existsSync(sourceRepo)) {
+        applyActiveWorkspace(sourceRepo);
+      }
+      return res;
+    }
+  );
+  ipcMain.handle('workspace:pruneScratch', (_ev, folderPath?: string) => {
+    const root = getChatWorktreesRoot();
+    if (folderPath) {
+      return { removed: removeScratchWorktreeIfEmpty({ folderPath, worktreesRoot: root }) ? [folderPath] : [] };
+    }
+    const keepPaths = [
+      store.getConfig().workspacePath,
+      ...store.getSessions().map((s) => s.workspacePath || '').filter(Boolean),
+    ];
+    return { removed: pruneEmptyScratchWorktrees({ worktreesRoot: root, keepPaths }) };
+  });
+  ipcMain.handle('workspace:promoteScratch', async (_ev, scratchPath: string) => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Choose Project Folder to Promote Scratch Worktree Into',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) {
+      return { ok: false, cancelled: true, copiedFiles: 0 };
+    }
+    const res = promoteScratchWorktree({
+      scratchPath: String(scratchPath || ''),
+      destinationDir: result.filePaths[0],
+      worktreesRoot: getChatWorktreesRoot(),
+    });
+    if (res.ok && res.destination) {
+      applyActiveWorkspace(res.destination);
+    }
+    return res;
   });
   ipcMain.handle('fs:pickWorkspace', async () => {
     // Open next to the current project. Without a defaultPath Windows falls back to Desktop,

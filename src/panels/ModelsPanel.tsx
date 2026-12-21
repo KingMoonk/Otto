@@ -23,6 +23,7 @@ import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { useConfirmClick } from '../components/SettingsModal';
 import { CustomModelsSection } from '../components/CustomModelsSection';
+import { ModelArenaView } from '../components/ModelArenaView';
 
 /** Ollama model tags: namespace/name:tag using letters, digits and . _ - (no spaces). */
 const OLLAMA_TAG_RE = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9][a-z0-9._-]*)?$/i;
@@ -99,6 +100,7 @@ export const ModelsPanel: React.FC = () => {
   const api = getApi();
 
   const [search, setSearch] = useState('');
+  const [hubTab, setHubTab] = useState<'catalog' | 'arena'>('catalog');
   const [filter, setFilter] = useState<FilterCap>('all');
   const [sizeTier, setSizeTier] = useState<SizeTier>('all');
   const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
@@ -322,6 +324,33 @@ export const ModelsPanel: React.FC = () => {
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-violet-400" />
             <h2 className="text-sm font-semibold text-white">Ollama Model Hub</h2>
+            <div className="flex items-center gap-0.5 bg-[#0a0d14] border border-slate-800 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setHubTab('catalog')}
+                aria-pressed={hubTab === 'catalog'}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition ${
+                  hubTab === 'catalog'
+                    ? 'bg-zinc-200 text-zinc-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Catalog ({CURATED_MODELS.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setHubTab('arena')}
+                aria-pressed={hubTab === 'arena'}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1 transition ${
+                  hubTab === 'arena'
+                    ? 'bg-cyan-300 text-zinc-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <FlaskConical className="w-3 h-3" />
+                Arena
+              </button>
+            </div>
             <span
               className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
                 ollamaStatus.online
@@ -859,6 +888,14 @@ export const ModelsPanel: React.FC = () => {
 
       {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
+        {hubTab === 'arena' ? (
+          <ModelArenaView
+            onSelectModel={(tag) => {
+              void handleSelectModel(tag);
+            }}
+          />
+        ) : (
+        <>
         {/* Models Otto fine-tuned on this user's own history */}
         <CustomModelsSection />
 
@@ -1327,6 +1364,8 @@ export const ModelsPanel: React.FC = () => {
             })}
           </div>
         </section>
+        </>
+        )}
       </div>
     </div>
   );

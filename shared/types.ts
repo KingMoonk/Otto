@@ -145,6 +145,14 @@ export interface ContextBudgetBreakdown {
   toolSchemaTokensSaved?: number;
   /** Tokens spent on the active tool definitions. */
   tools?: number;
+  /** Measured generation speed (tok/s) from Ollama's last step. */
+  tokensPerSec?: number;
+  /** Measured prompt prefill speed (tok/s) from Ollama's last step. */
+  prefillTokensPerSec?: number;
+  /** Model cold-load duration (ms) reported by Ollama, if loaded during this turn. */
+  loadDurationMs?: number;
+  /** True when tool schemas were automatically compacted for a ≤4B local model. */
+  toolsCompactedForSmallModel?: boolean;
 }
 
 export interface CoreMemoryBlock {
@@ -1105,10 +1113,14 @@ export interface ChatSession {
   model: string;
   messages: ChatMessage[];
   summary?: string;
-  /** Dedicated work area folder for this chat (scratch subfolder in otto_worktrees or user-picked repo/folder). */
+  /** Dedicated work area folder for this chat (scratch subfolder in otto_worktrees, isolated git worktree, or user-picked repo/folder). */
   workspacePath?: string;
-  /** Whether this chat uses an isolated scratch subfolder or a chosen repo/folder. */
-  workspaceKind?: 'scratch' | 'folder';
+  /** Whether this chat uses an isolated scratch subfolder, an isolated git branch worktree, or a chosen repo/folder. */
+  workspaceKind?: 'scratch' | 'folder' | 'git-worktree';
+  /** Branch name when `workspaceKind === 'git-worktree'`. */
+  gitWorktreeBranch?: string;
+  /** Source git repository path when `workspaceKind === 'git-worktree'`. */
+  gitSourceRepo?: string;
   /** Set on a sub-session: the chat that handed off this sub-task. */
   parentId?: string;
   /** The sub-task the parent gave this sub-session. */

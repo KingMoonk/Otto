@@ -1,6 +1,6 @@
 {
   "name": "otto",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Otto — Local-First Ollama AI Companion, Code IDE & CLI",
   "main": "dist-electron/electron/main.js",
   "bin": {
@@ -18,6 +18,7 @@
     "build:start": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "vitest run",
+    "eval:models": "node scripts/eval-local-models.mjs",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder --win",
     "dist:win": "npm run build && electron-builder --win",

@@ -83,7 +83,18 @@ function contextReport(host: SlashHost): string {
     for (const [label, n] of rows) lines.push(`${label.padEnd(w)} ${String(n.toLocaleString()).padStart(7)}  ${pct(n, b.maxBudget).padStart(4)}`);
     if (b.activeToolCount !== undefined) {
       lines.push('');
-      lines.push(`Tools: ${b.activeToolCount} loaded, ${b.deferredToolCount ?? 0} available on demand`);
+      lines.push(
+        `Tools: ${b.activeToolCount} loaded, ${b.deferredToolCount ?? 0} available on demand${
+          b.toolsCompactedForSmallModel ? ' (compact ≤4B schemas active)' : ''
+        }`
+      );
+    }
+    if (b.tokensPerSec || b.prefillTokensPerSec || (b.loadDurationMs && b.loadDurationMs > 200)) {
+      const perfBits: string[] = [];
+      if (b.tokensPerSec) perfBits.push(`gen ${b.tokensPerSec} tok/s`);
+      if (b.prefillTokensPerSec) perfBits.push(`prefill ${b.prefillTokensPerSec} tok/s`);
+      if (b.loadDurationMs && b.loadDurationMs > 200) perfBits.push(`load ${(b.loadDurationMs / 1000).toFixed(2)}s`);
+      lines.push(`Speed: ${perfBits.join(' · ')}`);
     }
   }
   lines.push('');

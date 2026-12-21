@@ -34,12 +34,12 @@ Cloud harnesses dump 50+ full JSON tool schemas into every turn, expect pixel-pe
 
 | Where Local Models Usually Fail | How Otto's Harness Solves It |
 | --- | --- |
-| **Context bloat** from 50+ tool schemas | **Deferred Tool Schema Compression** ships 56+ tools while injecting only 8–12 intent-matched schemas per turn (saving 6,000+ tokens) and hydrating more on demand via `tool_search`. |
+| **Context bloat** from 50+ tool schemas | **Deferred Tool Schema Compression + ≤4B Compact Schemas** ships 56+ tools while injecting only 8–12 intent-matched schemas per turn (saving 6,000+ tokens) and automatically trimming schemas for 2B–4B models. |
 | **Raw code dumps & malformed JSON tool calls** | **Code-in-Chat Capture + Tool Call Repair** salvages broken JSON/quotes, normalizes parameter aliases, and turns leaked code blocks into real file writes. |
 | **Fragile search-and-replace edits** | **Indentation-preserving fuzzy `edit_file`** + AST import prefetch + automatic `startLine` disambiguation dramatically cut edit retries. |
 | **Broken builds declared "done"** | **Finish Gate & Self-Verification** runs post-edit compiler/syntax diagnostics, checks test freshness, and verifies edited web pages in a headless browser before Otto can finish. |
 | **KV-cache eviction & slow multi-step turns** | **Append-only KV-cache prefix stability** with chunked high-water compaction keeps Ollama reusing its prompt cache across steps instead of re-prefilling from scratch. |
-| **VRAM thrashing on 8 GB GPUs** | **CPU-pinned local embeddings**, dynamic VRAM headroom management, automatic context fallback on OOM, and single-retry recovery if Ollama stalls. |
+| **VRAM thrashing & passive idle GPU use** | **Adaptive Idle Unload + Typing Pre-Warm** automatically frees GPU VRAM/RAM when idle (or faster in the background) and silently preloads your active model the moment you start typing, alongside CPU-pinned embeddings and OOM context fallback. |
 | **Slow Node.js file search & OS automation** | **Native Rust helper (`otto-helper`)** accelerates multi-threaded workspace search, symbol indexing, window capture, and desktop controls without PowerShell overhead. |
 
 ---
@@ -50,8 +50,8 @@ Cloud harnesses dump 50+ full JSON tool schemas into every turn, expect pixel-pe
 
 Grab the latest prebuilt release from **[GitHub Releases](https://github.com/KingMoonk/otto/releases/latest)**:
 
-- **Windows**: `Otto-Setup-1.0.0.exe` (per-user installer, **no admin/UAC prompt required**) or `Otto-1.0.0.exe` (portable)
-- **macOS (Apple Silicon)**: `Otto-1.0.0-arm64.dmg`
+- **Windows**: `Otto-Setup-1.1.0.exe` (per-user installer, **no admin/UAC prompt required**) or `Otto-1.1.0.exe` (portable)
+- **macOS**: `Otto-1.1.0-arm64.dmg` (Apple Silicon) or `Otto-1.1.0-x64.dmg` (Intel)
 
 Install [Ollama](https://ollama.com) if you haven't already — Otto detects Ollama on startup, can start `ollama serve` automatically, recommends starter models that fit your VRAM, and includes a built-in updater against GitHub releases.
 
@@ -109,6 +109,12 @@ flowchart LR
 - **4-Tier Memory, Graphify & Reflexion Playbook**:
   - Combines core memory, episodic recall, semantic search, and a repository knowledge graph (`Graphify`), plus an automatic **Reflexion Playbook** that distills recurring compiler/test lessons per workspace.
   - Includes an optional secret-scrubbed **QLoRA Fine-Tuning Kit** ([`scripts/finetune-jack/`](scripts/finetune-jack/README.md)) so 👍-rated sessions can train a custom local adapter.
+- **Per-Chat Work Areas & True Git Worktrees**:
+  - Every new chat automatically starts in an isolated scratch subfolder inside `otto_worktrees/` (with automatic empty-folder pruning and 1-click **Promote to project…**).
+  - Switch to any recent repo/folder directly or click **`+ Branch`** to spin up an isolated Git worktree (`otto/<chat>`) with 1-click merge-back or discard.
+- **107-Model 2026 Hub & Local Model Arena**:
+  - Browse 107 live-verified Ollama & Hugging Face models (0.5B–35B, including 2B–9B coding, reasoning, vision, abliterated, Heretic, and uncensored variants) with capability/family/VRAM filters.
+  - Compare up to 4 installed models head-to-head in the built-in **Arena** (or CLI `npm run eval:models`) with automatic VRAM unloading between runs, live tok/s & TTFT scorecards, and RSI winner routing.
 - **Inline Diffs, Checkpoints & 1-Click Undo**:
   - Every task concludes with a **Turn Changes** card showing created/modified files, expandable inline diffs, and instant checkpoint rollback (`/undo`).
 

@@ -927,6 +927,14 @@ export class OllamaClient {
     evalCount?: number;
     /** Tokens Ollama counted in the prompt: the real context use, where the runner can only estimate. */
     promptEvalCount?: number;
+    /** Exact generation duration (ms) reported by Ollama (`eval_duration`). */
+    evalDurationMs?: number;
+    /** Exact prompt prefill duration (ms) reported by Ollama (`prompt_eval_duration`). */
+    promptEvalDurationMs?: number;
+    /** Model load duration (ms) reported by Ollama (`load_duration`). */
+    loadDurationMs?: number;
+    /** Calculated generation speed in tokens/sec from Ollama's `eval_count / eval_duration`. */
+    tokensPerSec?: number;
   }> {
     const cleanUrl = (params.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const body: Record<string, unknown> = {
@@ -963,6 +971,9 @@ export class OllamaClient {
     let doneReason: string | undefined;
     let evalCount: number | undefined;
     let promptEvalCount: number | undefined;
+    let evalDurationMs: number | undefined;
+    let promptEvalDurationMs: number | undefined;
+    let loadDurationMs: number | undefined;
     // OTTO_DEBUG_STREAM_DIR=<folder> keeps every raw /api/chat stream, to debug lost tool calls.
     const debugDir = process.env.OTTO_DEBUG_STREAM_DIR;
     const rawLines: string[] | null = debugDir ? [] : null;
@@ -980,7 +991,10 @@ export class OllamaClient {
             done?: boolean;
             done_reason?: string;
             eval_count?: number;
+            eval_duration?: number;
             prompt_eval_count?: number;
+            prompt_eval_duration?: number;
+            load_duration?: number;
             message?: {
               content?: string;
               thinking?: string;
@@ -999,6 +1013,15 @@ export class OllamaClient {
             doneReason = chunk.done_reason;
             evalCount = chunk.eval_count;
             promptEvalCount = chunk.prompt_eval_count;
+            if (typeof chunk.eval_duration === 'number' && chunk.eval_duration > 0) {
+              evalDurationMs = Math.round(chunk.eval_duration / 1e6);
+            }
+            if (typeof chunk.prompt_eval_duration === 'number' && chunk.prompt_eval_duration >= 0) {
+              promptEvalDurationMs = Math.round(chunk.prompt_eval_duration / 1e6);
+            }
+            if (typeof chunk.load_duration === 'number' && chunk.load_duration >= 0) {
+              loadDurationMs = Math.round(chunk.load_duration / 1e6);
+            }
           }
 
           if (chunk.message?.thinking) {
@@ -1090,7 +1113,23 @@ export class OllamaClient {
       }
     }
 
-    return { content, thinking, toolCalls, doneReason, evalCount, promptEvalCount };
+    const tokensPerSec =
+      evalCount && evalDurationMs && evalDurationMs > 0
+        ? Number(((evalCount / evalDurationMs) * 1000).toFixed(1))
+        : undefined;
+
+    return {
+      content,
+      thinking,
+      toolCalls,
+      doneReason,
+      evalCount,
+      promptEvalCount,
+      evalDurationMs,
+      promptEvalDurationMs,
+      loadDurationMs,
+      tokensPerSec,
+    };
   }
 
   /**

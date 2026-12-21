@@ -206,10 +206,16 @@ export const SessionsPanel: React.FC = () => {
                   >
                     {s.title}
                     {s.workspacePath && (
-                      <span className="ml-1.5 text-[9.5px] font-mono text-zinc-500">
-                        {s.workspaceKind === 'scratch' || /[\\/]otto_worktrees([\\/]|$)/i.test(s.workspacePath)
-                          ? 'scratch'
-                          : s.workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}
+                      <span
+                        className={`ml-1.5 text-[9.5px] font-mono ${
+                          s.workspaceKind === 'git-worktree' ? 'text-violet-400' : 'text-zinc-500'
+                        }`}
+                      >
+                        {s.workspaceKind === 'git-worktree'
+                          ? s.gitWorktreeBranch || 'worktree'
+                          : s.workspaceKind === 'scratch' || /[\\/]otto_worktrees([\\/]|$)/i.test(s.workspacePath)
+                            ? 'scratch'
+                            : s.workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}
                       </span>
                     )}
                   </span>

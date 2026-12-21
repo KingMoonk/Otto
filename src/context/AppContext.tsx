@@ -183,6 +183,14 @@ interface AppContextValue {
   startScratchWorkspaceForActiveSession: () => Promise<void>;
   /** Open the OS folder picker and bind the chosen repo/folder to the active chat session. */
   pickWorkspaceForActiveSession: () => Promise<string | null>;
+  /** Create an isolated Git branch worktree from a git repository for the active chat session. */
+  createGitWorktreeForActiveSession: (repoPath: string) => Promise<{ ok: boolean; error?: string; branch?: string }>;
+  /** Commit & merge the active chat's isolated Git worktree back into its source repository. */
+  mergeActiveGitWorktree: () => Promise<{ ok: boolean; message: string }>;
+  /** Discard the active chat's isolated Git worktree and return to its source repository. */
+  discardActiveGitWorktree: () => Promise<{ ok: boolean; message: string }>;
+  /** Copy a scratch worktree into a chosen permanent project folder and switch to it. */
+  promoteActiveScratchWorkspace: () => Promise<{ ok: boolean; cancelled?: boolean; destination?: string; copiedFiles: number; error?: string }>;
   renameSession: (id: string, title: string) => Promise<void>;
   /** Post a sub-session's latest result into its parent chat. */
   reportToParent: (childId: string) => Promise<boolean>;
@@ -1518,7 +1526,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (curId) {
       const updated = sessionsRef.current.map((s) =>
         s.id === curId
-          ? { ...s, workspacePath: chosen, workspaceKind: 'folder' as const, updatedAt: Date.now() }
+          ? {
+              ...s,
+              workspacePath: chosen,
+              workspaceKind: 'folder' as const,
+              gitWorktreeBranch: undefined,
+              gitSourceRepo: undefined,
+              updatedAt: Date.now(),
+            }
           : s
       );
       sessionsRef.current = updated;
@@ -1527,6 +1542,115 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     void refreshRecentWorkAreas();
     return chosen;
+  }, [api, refreshRecentWorkAreas]);
+
+  const createGitWorktreeForActiveSession = useCallback(
+    async (repoPath: string): Promise<{ ok: boolean; error?: string; branch?: string }> => {
+      const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+      const cur = sessionsRef.current.find((s) => s.id === curId);
+      const res = await api.createGitWorktree(repoPath, cur?.title);
+      if (!res.ok || !res.path) return { ok: false, error: res.error || 'Could not create Git worktree' };
+      if (curId) {
+        const updated = sessionsRef.current.map((s) =>
+          s.id === curId
+            ? {
+                ...s,
+                workspacePath: res.path,
+                workspaceKind: 'git-worktree' as const,
+                gitWorktreeBranch: res.branch,
+                gitSourceRepo: res.sourceRepo || repoPath,
+                updatedAt: Date.now(),
+              }
+            : s
+        );
+        sessionsRef.current = updated;
+        setSessions(updated);
+        await api.saveSessions(updated);
+      }
+      void refreshRecentWorkAreas();
+      return { ok: true, branch: res.branch };
+    },
+    [api, refreshRecentWorkAreas]
+  );
+
+  const mergeActiveGitWorktree = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+    const cur = sessionsRef.current.find((s) => s.id === curId);
+    if (!cur || cur.workspaceKind !== 'git-worktree' || !cur.workspacePath || !cur.gitSourceRepo || !cur.gitWorktreeBranch) {
+      return { ok: false, message: 'Active chat is not on an isolated Git worktree.' };
+    }
+    const res = await api.mergeGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
+    if (res.ok && curId) {
+      const updated = sessionsRef.current.map((s) =>
+        s.id === curId
+          ? {
+              ...s,
+              workspacePath: cur.gitSourceRepo,
+              workspaceKind: 'folder' as const,
+              gitWorktreeBranch: undefined,
+              gitSourceRepo: undefined,
+              updatedAt: Date.now(),
+            }
+          : s
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+      void refreshRecentWorkAreas();
+    }
+    return res;
+  }, [api, refreshRecentWorkAreas]);
+
+  const discardActiveGitWorktree = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+    const cur = sessionsRef.current.find((s) => s.id === curId);
+    if (!cur || cur.workspaceKind !== 'git-worktree' || !cur.workspacePath || !cur.gitSourceRepo || !cur.gitWorktreeBranch) {
+      return { ok: false, message: 'Active chat is not on an isolated Git worktree.' };
+    }
+    const res = await api.discardGitWorktree(cur.gitSourceRepo, cur.workspacePath, cur.gitWorktreeBranch);
+    if (curId) {
+      const updated = sessionsRef.current.map((s) =>
+        s.id === curId
+          ? {
+              ...s,
+              workspacePath: cur.gitSourceRepo,
+              workspaceKind: 'folder' as const,
+              gitWorktreeBranch: undefined,
+              gitSourceRepo: undefined,
+              updatedAt: Date.now(),
+            }
+          : s
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+      void refreshRecentWorkAreas();
+    }
+    return res;
+  }, [api, refreshRecentWorkAreas]);
+
+  const promoteActiveScratchWorkspace = useCallback(async () => {
+    const curId = activeSessionRef.current || sessionsRef.current[0]?.id;
+    const cur = sessionsRef.current.find((s) => s.id === curId);
+    const scratchPath = cur?.workspacePath || configRef.current?.workspacePath || '';
+    const res = await api.promoteScratchWorktree(scratchPath);
+    if (res.ok && res.destination && curId) {
+      const updated = sessionsRef.current.map((s) =>
+        s.id === curId
+          ? {
+              ...s,
+              workspacePath: res.destination,
+              workspaceKind: 'folder' as const,
+              updatedAt: Date.now(),
+            }
+          : s
+      );
+      sessionsRef.current = updated;
+      setSessions(updated);
+      await api.saveSessions(updated);
+      void refreshRecentWorkAreas();
+    }
+    return res;
   }, [api, refreshRecentWorkAreas]);
 
   const createNewSession = useCallback(
@@ -1545,7 +1669,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Top-level new chats automatically get an isolated subfolder under <ottoRoot>/otto_worktrees
       // unless a specific repo/folder was chosen; sub-sessions inherit their parent's workspace.
       let workspacePath = opts?.workspacePath;
-      let workspaceKind: 'scratch' | 'folder' | undefined = opts?.workspaceKind;
+      let workspaceKind: 'scratch' | 'folder' | 'git-worktree' | undefined = opts?.workspaceKind;
       if (parent) {
         workspacePath = workspacePath || parent.workspacePath || configRef.current?.workspacePath;
         workspaceKind = workspaceKind || parent.workspaceKind;
@@ -1702,6 +1826,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteSession = useCallback(
     async (id: string) => {
+      const doomed = sessionsRef.current.find((s) => s.id === id);
+      if (doomed?.workspaceKind === 'scratch' && doomed.workspacePath) {
+        void api.pruneScratchWorktree(doomed.workspacePath).catch(() => {});
+      }
       // Sub-sessions survive: they move up to the deleted chat's parent.
       const filtered = removeSessionKeepChildren(sessionsRef.current, id);
       if (filtered.length === 0) {
@@ -2332,6 +2460,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSessionWorkspace,
         startScratchWorkspaceForActiveSession,
         pickWorkspaceForActiveSession,
+        createGitWorktreeForActiveSession,
+        mergeActiveGitWorktree,
+        discardActiveGitWorktree,
+        promoteActiveScratchWorkspace,
         renameSession,
         reportToParent,
         appendChatNote,

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ArenaPresetId, ArenaProgressEvent, ArenaRunRequest } from '../shared/modelArena';
 import type {
   ActiveFileContext,
   AgentAwarenessEvent,
@@ -121,6 +122,11 @@ const api = {
     ipcRenderer.invoke('ollama:warm', reason),
   getModelMemoryState: (): Promise<ModelMemoryState> =>
     ipcRenderer.invoke('ollama:memoryState'),
+  arenaRun: (req: ArenaRunRequest): Promise<ArenaProgressEvent> =>
+    ipcRenderer.invoke('arena:run', req),
+  arenaAbort: (): Promise<void> => ipcRenderer.invoke('arena:abort'),
+  arenaPickWinner: (model: string, presetId: ArenaPresetId): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('arena:pickWinner', model, presetId),
   ollamaFimComplete: (payload: {
     prefix: string;
     suffix: string;
@@ -205,6 +211,29 @@ const api = {
   pickWorkspaceFolder: (): Promise<string | null> => ipcRenderer.invoke('fs:pickWorkspace'),
   createChatWorktree: (label?: string): Promise<{ path: string; name: string; worktreesRoot: string }> =>
     ipcRenderer.invoke('workspace:createChatWorktree', label),
+  createGitWorktree: (
+    repoPath: string,
+    label?: string
+  ): Promise<{ ok: boolean; path?: string; name?: string; branch?: string; sourceRepo?: string; error?: string }> =>
+    ipcRenderer.invoke('workspace:createGitWorktree', repoPath, label),
+  mergeGitWorktree: (
+    sourceRepo: string,
+    worktreePath: string,
+    branch: string
+  ): Promise<{ ok: boolean; mergedCommits?: boolean; message: string }> =>
+    ipcRenderer.invoke('workspace:mergeGitWorktree', sourceRepo, worktreePath, branch),
+  discardGitWorktree: (
+    sourceRepo: string,
+    worktreePath: string,
+    branch: string
+  ): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('workspace:discardGitWorktree', sourceRepo, worktreePath, branch),
+  pruneScratchWorktree: (folderPath?: string): Promise<{ removed: string[] }> =>
+    ipcRenderer.invoke('workspace:pruneScratch', folderPath),
+  promoteScratchWorktree: (
+    scratchPath: string
+  ): Promise<{ ok: boolean; cancelled?: boolean; destination?: string; copiedFiles: number; error?: string }> =>
+    ipcRenderer.invoke('workspace:promoteScratch', scratchPath),
   listRecentWorkAreas: (): Promise<RecentWorkArea[]> => ipcRenderer.invoke('workspace:listRecent'),
   listFiles: (dirPath?: string, depth?: number): Promise<FileEntry[]> =>
     ipcRenderer.invoke('fs:list', dirPath, depth),
@@ -590,6 +619,7 @@ const api = {
   onUpdaterState: (cb: (s: UpdateState) => void) => subscribe('updater:state', cb),
   onPullProgress: (cb: (ev: PullProgressEvent) => void) => subscribe('ollama:pullProgress', cb),
   onModelMemoryState: (cb: (st: ModelMemoryState) => void) => subscribe('ollama:memoryState', cb),
+  onArenaProgress: (cb: (ev: ArenaProgressEvent) => void) => subscribe('arena:progress', cb),
   onShellOutput: (cb: (ev: ShellOutputEvent) => void) => subscribe('shell:output', cb),
   /** Tell main which files in this window have unsaved edits (used to warn before closing Otto). */
   setUnsavedFiles: (names: string[]): Promise<void> => ipcRenderer.invoke('app:setUnsavedFiles', names),
