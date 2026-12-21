@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildSafetyPreset, createDefaultConfig } from '../shared/defaults';
 import { alwaysAllowEntry, describeAllowEntry, summarizeSafety } from '../shared/safetyPresets';
@@ -65,7 +66,7 @@ describe('always allow & forceAsk guardrails', () => {
     expect(risky.decision).toBe('ask');
     expect(risky.forceAsk).toBe(true);
 
-    const outside = engine.evaluateTool(c, 'write_file', { path: 'D:/elsewhere/file.txt' });
+    const outside = engine.evaluateTool(c, 'write_file', { path: path.resolve('/', 'otto-outside', 'evil.txt') });
     expect(outside.decision).toBe('ask');
     expect(outside.forceAsk).toBe(true);
 
