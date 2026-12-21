@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentConfig, CodeSymbolDef, RepoMapStats } from '../shared/types';
 import type { OllamaClient } from './ollama';
+import { runNativeIndexSync } from './nativeHelper';
 
 const IGNORE_DIRS = new Set([
   'node_modules',
@@ -190,51 +191,83 @@ export class CodebaseIndexEngine {
       return this.getStats();
     }
 
-    const absPaths: string[] = [];
-    const walk = (dir: string, depth: number) => {
-      if (depth > 7 || absPaths.length >= MAX_INDEXED_FILES) return;
-      let entries: fs.Dirent[] = [];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const e of entries) {
-        if (absPaths.length >= MAX_INDEXED_FILES) return;
-        if (e.name.startsWith('.') && e.name !== '.env.example') continue;
-        const full = path.join(dir, e.name);
-        if (e.isDirectory()) {
-          if (!IGNORE_DIRS.has(e.name)) walk(full, depth + 1);
-        } else if (e.isFile()) {
-          const ext = path.extname(e.name).toLowerCase();
-          if (INDEXABLE_EXTS.has(ext)) absPaths.push(full);
-        }
-      }
-    };
-    walk(workspacePath, 0);
-
     const rawContents = new Map<string, string>();
     const allRelPaths = new Set<string>();
+    const nativeSymbolsByRel = new Map<string, CodeSymbolDef[]>();
 
-    for (const absPath of absPaths) {
-      try {
-        const st = fs.statSync(absPath);
-        if (st.size > MAX_FILE_BYTES) continue;
-        const content = fs.readFileSync(absPath, 'utf8');
-        if (!looksIndexable(content)) continue;
-        const rel = path.relative(workspacePath, absPath).replace(/\\/g, '/');
-        allRelPaths.add(rel);
-        rawContents.set(rel, content);
-      } catch {
-        // ignore unreadable
+    // Fast path: multi-threaded Rust workspace scanner + symbol extractor (skips slow synchronous JS walk)
+    const nativeFiles = runNativeIndexSync(workspacePath, {
+      maxFiles: MAX_INDEXED_FILES,
+      maxBytes: MAX_FILE_BYTES,
+    });
+    if (nativeFiles !== null) {
+      for (const nf of nativeFiles) {
+        const absPath = path.join(workspacePath, nf.relativePath);
+        try {
+          const content = fs.readFileSync(absPath, 'utf8');
+          allRelPaths.add(nf.relativePath);
+          rawContents.set(nf.relativePath, content);
+          if (nf.symbols.length > 0) {
+            nativeSymbolsByRel.set(
+              nf.relativePath,
+              nf.symbols.map((s) => ({
+                name: s.name,
+                kind: s.kind as CodeSymbolDef['kind'],
+                file: nf.relativePath,
+                line: s.line,
+                signature: s.signature,
+                exported: /^(export|pub)\b/.test(s.signature),
+              }))
+            );
+          }
+        } catch {
+          // ignore vanished/unreadable
+        }
+      }
+    } else {
+      const absPaths: string[] = [];
+      const walk = (dir: string, depth: number) => {
+        if (depth > 7 || absPaths.length >= MAX_INDEXED_FILES) return;
+        let entries: fs.Dirent[] = [];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const e of entries) {
+          if (absPaths.length >= MAX_INDEXED_FILES) return;
+          if (e.name.startsWith('.') && e.name !== '.env.example') continue;
+          const full = path.join(dir, e.name);
+          if (e.isDirectory()) {
+            if (!IGNORE_DIRS.has(e.name)) walk(full, depth + 1);
+          } else if (e.isFile()) {
+            const ext = path.extname(e.name).toLowerCase();
+            if (INDEXABLE_EXTS.has(ext)) absPaths.push(full);
+          }
+        }
+      };
+      walk(workspacePath, 0);
+
+      for (const absPath of absPaths) {
+        try {
+          const st = fs.statSync(absPath);
+          if (st.size > MAX_FILE_BYTES) continue;
+          const content = fs.readFileSync(absPath, 'utf8');
+          if (!looksIndexable(content)) continue;
+          const rel = path.relative(workspacePath, absPath).replace(/\\/g, '/');
+          allRelPaths.add(rel);
+          rawContents.set(rel, content);
+        } catch {
+          // ignore unreadable
+        }
       }
     }
 
-    // Pass 1: Extract structural symbols, imports, and BM25 code chunks
+    // Pass 1: Extract structural symbols (reusing Rust-extracted symbols when present), imports, and BM25 code chunks
     for (const [rel, content] of rawContents.entries()) {
       const ext = path.extname(rel).toLowerCase();
       const lines = content.split(/\r?\n/);
-      const symbols = this.extractSymbols(rel, ext, lines);
+      const symbols = nativeSymbolsByRel.get(rel) ?? this.extractSymbols(rel, ext, lines);
       const imports = this.extractImports(rel, content, allRelPaths);
 
       this.files.set(rel, {

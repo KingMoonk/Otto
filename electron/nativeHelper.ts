@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -137,6 +137,78 @@ export async function runNativeInput(
   const args = ['input', String(Math.floor(pid)), b64Actions];
   if (mode) args.push(mode);
   return execHelper(helper, args, { timeoutMs: 60_000 });
+}
+
+/** Native Win32 OS control subcommands (`key`, `list-windows`, `window`, `minimize-all`). */
+export async function runNativeOs(args: string[]): Promise<string | null> {
+  if (os.platform() !== 'win32') return null;
+  const helper = findNativeHelper();
+  if (!helper) return null;
+  return execHelper(helper, ['os', ...args], { timeoutMs: 10_000 });
+}
+
+export interface NativeIndexedFile {
+  relativePath: string;
+  lineCount: number;
+  size: number;
+  symbols: Array<{ kind: string; name: string; line: number; signature: string }>;
+}
+
+/**
+ * Multi-threaded Rust workspace scanner + symbol extractor (synchronous so it drops directly into
+ * `CodebaseIndexEngine.indexWorkspace`). Returns `null` if the native binary isn't present.
+ */
+export function runNativeIndexSync(
+  root: string,
+  opts?: { maxFiles?: number; maxBytes?: number }
+): NativeIndexedFile[] | null {
+  const helper = findNativeHelper();
+  if (!helper) return null;
+  const args = [
+    'index',
+    root,
+    '--max-files',
+    String(opts?.maxFiles ?? 900),
+    '--max-bytes',
+    String(opts?.maxBytes ?? 260_000),
+  ];
+  try {
+    const out = execFileSync(helper, args, {
+      windowsHide: true,
+      timeout: 15_000,
+      maxBuffer: 16 * 1024 * 1024,
+      encoding: 'utf8',
+    });
+    const files: NativeIndexedFile[] = [];
+    let current: NativeIndexedFile | null = null;
+    for (const line of out.split(/\r?\n/)) {
+      if (!line) continue;
+      if (line.startsWith('F\t')) {
+        const [, rel, lc, sz] = line.split('\t');
+        if (!rel) continue;
+        current = {
+          relativePath: rel,
+          lineCount: Number(lc) || 1,
+          size: Number(sz) || 0,
+          symbols: [],
+        };
+        files.push(current);
+      } else if (line.startsWith('S\t') && current) {
+        const parts = line.split('\t');
+        if (parts.length >= 4) {
+          current.symbols.push({
+            kind: parts[1] || 'function',
+            name: parts[2],
+            line: Number(parts[3]) || 1,
+            signature: parts.slice(4).join('\t'),
+          });
+        }
+      }
+    }
+    return files;
+  } catch {
+    return null;
+  }
 }
 
 /**

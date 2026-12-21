@@ -1,16 +1,14 @@
 import { resolveSampling } from '../shared/modelProfiles';
 import { withTextToolProtocol } from './textToolProtocol';
-import { asksPermissionToProceed, isDirectBuildRequest, buildLostCallNudge, buildPromiseNudge, buildRelaunchNudge, relaunchExample, endsWithUnkeptPromise, looksLikeLostToolCall, nextLaunchState, type LaunchState, repeatsEarlierStep, endsNamingOwnTool } from './promiseNudge';
+import { buildLostCallNudge, buildPromiseNudge, relaunchExample, endsWithUnkeptPromise, looksLikeLostToolCall, nextLaunchState, type LaunchState, repeatsEarlierStep, endsNamingOwnTool } from './promiseNudge';
 import { formatEnvBlock, probeEnv } from './envProbe';
 import {
-  buildFeatureTestNudge,
   countActionKinds,
   extractFeatureChecks,
   untestedFeatures,
   untestedNote,
   describeNeeds,
   observedFailure,
-  buildObservedFailureNudge,
   type ActionKind,
 } from './featureChecks';
 import { parseInputActions } from './windowInput';
@@ -67,8 +65,8 @@ import {
 import { ageOldToolResultsInMessages, compactTurnMessagesIfNeeded, HorizonLedger } from './horizonLedger';
 import { buildAstPrefetchBlock } from './astPrefetch';
 import { describeToolStatus, shortModelName } from '../shared/liveStatus';
-import { changedSince, checkWebPages, isCodeFile, isTestCommand, isTestFile } from './finishChecks';
-import { checkWebPagesRuntime } from './webRuntimeCheck';
+import { changedSince, checkWebPages, isTestCommand } from './finishChecks';
+import { createFinishGateCounters, evaluateFinishGate } from './agentFinishGate';
 import { preExecuteParallelReadBatch } from './agentToolBatch';
 import { compressToolOutput } from './toolOutputCompressor';
 import { CODE_CAPTURE_GUIDE, captureCodeBlocks, isCreateIntent } from './codeCapture';
@@ -1365,31 +1363,23 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     let lostCallRetries = 0;
     let lostCallReplays = 0;
     let launchState: LaunchState = 'none';
-    let relaunchNudges = 0;
-    let closeNudged = false;
-    let proceedNudged = false;
+    const finishGateCounters = createFinishGateCounters();
     let sawProgram = false;
     let lookedAtProgram = false;
-    let lookNudged = false;
     let lastReplyText = '';
     let noEffectStreak = 0;
     // The model's own words when a test showed a feature failing, until it changes the code.
     let justTested = false;
     let failureSeen = '';
     let failureEpoch = -1;
-    let failureNudged = false;
     // Requested interactive features and the input sent to test them (reset when edited code is relaunched).
     const featureChecks = extractFeatureChecks(userPrompt);
     let sentKinds: Partial<Record<ActionKind, number>> = {};
-    let featureNudges = 0;
     let epochAtLaunch = -1;
     /** Successful file edits this turn (mutationEpoch also counts context folds). */
     let codeEpoch = 0;
-    let retestNudged = false;
     // Self-checks before finishing: web pages Otto (or its Ottobots) changed, and tests not rerun.
     const turnStartedAt = Date.now() - 1000;
-    let pageCheckNudges = 0;
-    let testRunNudged = false;
     /** When a test command last ran this turn (0: never). */
     let lastTestRunAt = 0;
     /** Ollama's real prompt size over our estimate, from the last step (1 until known). */
@@ -1948,183 +1938,43 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         continue;
       }
 
-      if (calls.length === 0 && launchState === 'crashed' && relaunchNudges < 2 && step < maxSteps - 2) {
-        relaunchNudges += 1;
-        grantSteps(1);
-        this.logger?.warn('agent', `${stepModel} tried to finish while its program was crashed — nudging (${relaunchNudges}/2)`);
-        callbacks.onStatus('The program crashed last run — asking Otto to relaunch and check it...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({ role: 'user', content: buildRelaunchNudge() });
-        continue;
-      }
-
-      if (
-        calls.length === 0 &&
-        sawProgram &&
-        !lookedAtProgram &&
-        !lookNudged &&
-        step < maxSteps - 1 &&
-        /\b(check|verify|confirm|test|looks? right|make sure|works?)\b/i.test(userPrompt)
-      ) {
-        lookNudged = true;
-        grantSteps(3);
-        callbacks.onStatus('Otto has not looked at the program yet — asking it to check...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({
-          role: 'user',
-          content:
-            '[HARNESS] You were asked to check the program, but you never looked at it. Start it again if you closed it, call check_process with screenshot=true, test what was asked with interact_process, then close it with stop_process.',
-        });
-        continue;
-      }
-
-      if (calls.length === 0 && openBotQuestion && !questionNudged) {
-        questionNudged = true;
-        grantSteps(4);
-        this.logger?.warn('agent', `${stepModel} tried to finish with an Ottobot question unanswered — nudging`);
-        callbacks.onStatus('An Ottobot asked Otto a question — asking Otto to answer it...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({
-          role: 'user',
-          content: `[HARNESS] ${openBotQuestion} asked you a question and is waiting. You are the lead: answer it yourself now with send_agent_message (to its id), then call wait_for_ottobots and check the result. Do not just describe the answer.`,
-        });
-        continue;
-      }
-
-      if (calls.length === 0 && ollamaTools.length > 0 && (pageCheckNudges < 2 || !testRunNudged) && step < budgetCap - 2 && config.workspacePath) {
-        const changed = changedSince(config.workspacePath, turnStartedAt);
-        let pageIssues = pageCheckNudges < 2 ? checkWebPages(config.workspacePath, changed) : [];
-        if (pageIssues.length === 0 && pageCheckNudges < 2) {
-          pageIssues = await checkWebPagesRuntime(config.workspacePath, changed);
-        }
-        if (pageIssues.length > 0) {
-          pageCheckNudges += 1;
-          grantSteps(4);
-          this.logger?.warn('agent', `${stepModel} tried to finish with web page problems — nudging (${pageCheckNudges}/2): ${pageIssues[0]}`);
-          callbacks.onStatus(`Otto's page check found ${pageIssues.length} problem(s) — asking Otto to fix them...`);
-          ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-          ollamaMessages.push({
-            role: 'user',
-            content: `[HARNESS] Before you finish: Otto checked the web pages in this folder and found problems that stop them from working in a browser:\n${pageIssues.map((i) => `- ${i}`).join('\n')}\nFix them now, then finish. Do not report the page as working until they are fixed.`,
-          });
-          continue;
-        }
-        const tests = changed.filter(isTestFile);
-        const lastCodeChange = Math.max(
-          0,
-          ...changed.filter((f) => isCodeFile(f)).map((f) => {
-            try {
-              return fs.statSync(path.join(config.workspacePath, f)).mtimeMs;
-            } catch {
-              return 0;
-            }
-          })
-        );
-        if (!testRunNudged && tests.length > 0 && lastCodeChange > lastTestRunAt) {
-          testRunNudged = true;
-          grantSteps(3);
-          this.logger?.warn('agent', `${stepModel} tried to finish without running the tests after the last change — nudging`);
-          callbacks.onStatus('The tests have not run since the last change — asking Otto to run them...');
-          ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-          ollamaMessages.push({
-            role: 'user',
-            content: `[HARNESS] Before you finish: the code changed after the tests last ran${lastTestRunAt ? '' : ' (they never ran this turn)'}. Run them now (${tests.slice(0, 3).join(', ')}) and fix any failure, then report the real result.`,
-          });
-          continue;
-        }
-      }
-
-      if (calls.length === 0 && failureSeen && failureEpoch === codeEpoch && !failureNudged && step < budgetCap - 2) {
-        failureNudged = true;
-        grantSteps(5);
-        this.logger?.warn('agent', `${stepModel} tried to finish after seeing a feature fail — nudging: ${failureSeen}`);
-        callbacks.onStatus('Otto saw a feature fail while testing — asking it to fix it...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({ role: 'user', content: buildObservedFailureNudge(failureSeen) });
-        continue;
-      }
-
-      if (calls.length === 0 && sawProgram && epochAtLaunch !== -1 && codeEpoch !== epochAtLaunch && !retestNudged && step < budgetCap - 2) {
-        retestNudged = true;
-        grantSteps(6);
-        this.logger?.warn('agent', `${stepModel} tried to finish with code changed after its last run — nudging to relaunch`);
-        callbacks.onStatus('The code changed after the last test run — asking Otto to run it again...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({
-          role: 'user',
-          content:
-            '[HARNESS] You changed the code after the last time you started the program, so the version you are describing has never run. Stop the old one, start it again, and test the features you changed with interact_process before you finish. Report only what you saw in this new run.',
-        });
-        continue;
-      }
-
-      if (calls.length === 0 && sawProgram && featureChecks.length > 0 && featureNudges < 3 && step < budgetCap - 2) {
-        const missing = untestedFeatures(featureChecks, sentKinds);
-        if (missing.length > 0) {
-          featureNudges += 1;
-          grantSteps(Math.min(6, 2 + missing.length));
-          this.logger?.warn('agent', `${stepModel} tried to finish with ${missing.length} requested feature(s) untested — nudging (${featureNudges}/3)`);
-          callbacks.onStatus(`${missing.length} requested feature(s) not tested yet — asking Otto to test them...`);
-          ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-          ollamaMessages.push({
-            role: 'user',
-            content: buildFeatureTestNudge(missing, this.tools.processes.list().some((p) => p.exitCode === null)),
-          });
-          continue;
-        }
-      }
-
-      if (
-        calls.length === 0 &&
-        !proceedNudged &&
-        ollamaTools.length > 0 &&
-        step < maxSteps - 1 &&
-        asksPermissionToProceed(res.content) &&
-        isDirectBuildRequest(userPrompt)
-      ) {
-        proceedNudged = true;
-        grantSteps(1);
-        callbacks.onStatus('Otto asked to go ahead with what was already asked — continuing...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({
-          role: 'user',
-          content: '[HARNESS] Yes: the user already asked you to do this, so do not ask for permission. Carry out the plan now with tool calls.',
-        });
-        continue;
-      }
-
-      if (
-        calls.length === 0 &&
-        !closeNudged &&
-        step < maxSteps - 1 &&
-        /\b(close|stop|quit|shut)\b/i.test(userPrompt) &&
-        this.tools.processes.list().some((p) => p.exitCode === null)
-      ) {
-        closeNudged = true;
-        grantSteps(1);
-        const open = this.tools.processes.list().filter((p) => p.exitCode === null).map((p) => p.id);
-        callbacks.onStatus('The program is still open — asking Otto to close it...');
-        ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-        ollamaMessages.push({
-          role: 'user',
-          content: `[HARNESS] You were asked to close the program when done, but ${open.join(', ')} is still running. Call stop_process for it now, then give your final answer (do not claim it was closed before it is).`,
-        });
-        continue;
-      }
-
       if (calls.length === 0) {
-        // Completion Verification Gate: catch premature stop while unresolved compiler errors remain
-        const nudge = horizonLedger?.getContinuationNudgeIfIncomplete({
+        const gate = await evaluateFinishGate({
+          counters: finishGateCounters,
           step,
           maxSteps,
+          budgetCap,
+          stepModel,
+          userPrompt,
+          replyContent: res.content,
+          hasTools: ollamaTools.length > 0,
+          workspacePath: config.workspacePath,
+          turnStartedAt,
+          lastTestRunAt,
+          launchState,
+          sawProgram,
+          lookedAtProgram,
+          openBotQuestion,
+          failureSeen,
+          failureEpoch,
+          codeEpoch,
+          epochAtLaunch,
+          featureChecks,
+          sentKinds,
+          openProcessIds: this.tools.processes.list().filter((p) => p.exitCode === null).map((p) => p.id),
+          horizonLedger,
           hadUnresolvedDiagError,
           editedAnyFile,
         });
-        if (nudge) {
-          emitRsiEvent({ kind: 'horizon_nudge', detail: 'Nudged model to fix remaining diagnostics before concluding' });
-          callbacks.onStatus('Unresolved errors remain — nudging Otto to finish fixing...');
+        if (gate.action === 'nudge') {
+          if (gate.extraSteps > 0) grantSteps(gate.extraSteps);
+          if (gate.logWarn) this.logger?.warn('agent', gate.logWarn);
+          if (gate.emitHorizonRsi) {
+            emitRsiEvent({ kind: 'horizon_nudge', detail: 'Nudged model to fix remaining diagnostics before concluding' });
+          }
+          callbacks.onStatus(gate.status);
           ollamaMessages.push({ role: 'assistant', content: res.content.slice(0, 600) });
-          ollamaMessages.push({ role: 'user', content: nudge });
+          ollamaMessages.push({ role: 'user', content: gate.nudgePrompt });
           continue;
         }
         // Stop hook: a project check (tests, lint) can send the agent back to work, at most twice.
@@ -2771,7 +2621,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     }
 
     // Say plainly if the page check still fails, whatever the model claimed.
-    if (pageCheckNudges > 0 && config.workspacePath && !controller.signal.aborted) {
+    if (finishGateCounters.pageCheckNudges > 0 && config.workspacePath && !controller.signal.aborted) {
       const left = checkWebPages(config.workspacePath, changedSince(config.workspacePath, turnStartedAt));
       if (left.length > 0) {
         const note = `\n\n_Otto's page check still finds a problem, so the page may not work in a browser: ${left[0]}_`;

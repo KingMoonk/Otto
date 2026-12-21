@@ -988,3 +988,131 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
     println!("OK {done} {mode} {note}");
     Ok(())
 }
+
+// ---- Native Windows OS control subcommands (no PowerShell spawn overhead) ----
+
+struct AllWinCtx {
+    found: Vec<(u32, HWND, String)>,
+}
+
+unsafe extern "system" fn enum_all_visible(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam as *mut AllWinCtx);
+    if IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let len = GetWindowTextLengthW(hwnd);
+    if len <= 0 {
+        return 1;
+    }
+    let mut buf = vec![0u16; (len as usize) + 1];
+    let got = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    if got <= 0 {
+        return 1;
+    }
+    let title = String::from_utf16_lossy(&buf[..got as usize]).trim().to_string();
+    if title.is_empty() {
+        return 1;
+    }
+    let mut pid: DWORD = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    ctx.found.push((pid, hwnd, title));
+    1
+}
+
+fn list_all_visible_windows() -> Vec<(u32, HWND, String, String)> {
+    let (_, names) = process_tree_pids(&[]);
+    let mut ctx = AllWinCtx { found: Vec::new() };
+    unsafe {
+        EnumWindows(enum_all_visible, (&mut ctx as *mut AllWinCtx) as LPARAM);
+    }
+    ctx.found
+        .into_iter()
+        .map(|(pid, hwnd, title)| {
+            let pname = process_name_for(pid, &names);
+            (pid, hwnd, pname, title)
+        })
+        .collect()
+}
+
+/// `otto-helper os <key|list-windows|window|minimize-all> ...`
+pub fn cmd_os(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("usage: os <key|list-windows|window|minimize-all> ...".into());
+    }
+    match args[0].as_str() {
+        "key" => {
+            if args.len() < 2 {
+                return Err("usage: os key <vk> [repeats]".into());
+            }
+            let vk: u16 = args[1].parse().map_err(|_| "invalid vk".to_string())?;
+            let repeats: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1).clamp(1, 25);
+            for _ in 0..repeats {
+                send_key(vk, false);
+                send_key(vk, true);
+                if repeats > 1 {
+                    thread::sleep(Duration::from_millis(12));
+                }
+            }
+            println!("OK");
+            Ok(())
+        }
+        "minimize-all" => {
+            // Send Win+M via SendInput
+            send_key(0x5B, false); // VK_LWIN down
+            send_key(0x4D, false); // 'M' down
+            send_key(0x4D, true);  // 'M' up
+            send_key(0x5B, true);  // VK_LWIN up
+            println!("OK");
+            Ok(())
+        }
+        "list-windows" => {
+            let wins = list_all_visible_windows();
+            for (_, _, pname, title) in wins.into_iter().take(20) {
+                println!("{pname}: {}", title.replace(['\r', '\n'], " "));
+            }
+            Ok(())
+        }
+        "window" => {
+            if args.len() < 3 {
+                return Err("usage: os window <focus|minimize|maximize|close> <query>".into());
+            }
+            let action = args[1].as_str();
+            let q = args[2..].join(" ").to_lowercase();
+            let wins = list_all_visible_windows();
+            let hit = wins
+                .into_iter()
+                .find(|(_, _, pname, title)| pname.to_lowercase().contains(&q) || title.to_lowercase().contains(&q));
+            let Some((_, hwnd, pname, title)) = hit else {
+                println!("NOT_FOUND");
+                return Ok(());
+            };
+            match action {
+                "close" => {
+                    unsafe {
+                        PostMessageW(hwnd, 0x0010, 0, 0); // WM_CLOSE
+                    }
+                    println!("Closed {pname} ({title})");
+                }
+                "minimize" => {
+                    unsafe {
+                        ShowWindow(hwnd, 6); // SW_MINIMIZE
+                    }
+                    println!("minimize: {pname} — {title}");
+                }
+                "maximize" => {
+                    unsafe {
+                        ShowWindow(hwnd, 3); // SW_MAXIMIZE
+                    }
+                    println!("maximize: {pname} — {title}");
+                }
+                "focus" => {
+                    let _ = bring_to_front(hwnd);
+                    println!("focus: {pname} — {title}");
+                }
+                other => return Err(format!("unknown window action: {other}")),
+            }
+            Ok(())
+        }
+        other => Err(format!("unknown os subcommand: {other}")),
+    }
+}

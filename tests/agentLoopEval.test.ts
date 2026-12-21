@@ -22,6 +22,7 @@ import { ProjectRunner } from '../electron/projectRunner';
 import { AgentRunner, estimateMessagesTokens } from '../electron/agentRunner';
 import { compactTurnMessagesIfNeeded } from '../electron/horizonLedger';
 import { preExecuteParallelReadBatch } from '../electron/agentToolBatch';
+import { createFinishGateCounters, evaluateFinishGate } from '../electron/agentFinishGate';
 import { mimeTypeFor, startScopedStaticServer, summarizeRuntimeCheck } from '../electron/webRuntimeCheck';
 import type { OllamaChatMessage } from '../electron/ollama';
 
@@ -315,4 +316,48 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
     expect(result.content).toContain('module');
     expect(fs.readFileSync(path.join(ws, 'index.html'), 'utf8')).toContain('type="module"');
   }, 20_000);
+
+  it('evaluates finish-gate priorities cleanly in isolation (crashed, unanswered Ottobot, open process)', async () => {
+    const base = {
+      counters: createFinishGateCounters(),
+      step: 1,
+      maxSteps: 10,
+      budgetCap: 20,
+      stepModel: 'test:8b',
+      userPrompt: 'build and close the app when done',
+      replyContent: 'Done!',
+      hasTools: true,
+      workspacePath: '',
+      turnStartedAt: Date.now(),
+      lastTestRunAt: 0,
+      launchState: 'none' as const,
+      sawProgram: false,
+      lookedAtProgram: false,
+      openBotQuestion: '',
+      failureSeen: '',
+      failureEpoch: -1,
+      codeEpoch: 0,
+      epochAtLaunch: -1,
+      featureChecks: [],
+      sentKinds: {},
+      openProcessIds: [] as string[],
+      hadUnresolvedDiagError: false,
+      editedAnyFile: false,
+    };
+
+    const crashed = await evaluateFinishGate({ ...base, launchState: 'crashed' });
+    expect(crashed.action).toBe('nudge');
+    if (crashed.action === 'nudge') expect(crashed.reason).toBe('crashed_relaunch');
+
+    const botQ = await evaluateFinishGate({ ...base, counters: createFinishGateCounters(), openBotQuestion: 'Clover' });
+    expect(botQ.action).toBe('nudge');
+    if (botQ.action === 'nudge') expect(botQ.reason).toBe('unanswered_ottobot_question');
+
+    const stillOpen = await evaluateFinishGate({ ...base, counters: createFinishGateCounters(), openProcessIds: ['p1'] });
+    expect(stillOpen.action).toBe('nudge');
+    if (stillOpen.action === 'nudge') expect(stillOpen.reason).toBe('program_still_open');
+
+    const ok = await evaluateFinishGate({ ...base, counters: createFinishGateCounters() });
+    expect(ok.action).toBe('allow');
+  });
 });

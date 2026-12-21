@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { shell } from 'electron';
+import { runNativeOs } from './nativeHelper';
 
 export const WINDOWS_CONTROL_TOOL_NAMES = new Set([
   'windows_browser_open',
@@ -543,14 +544,6 @@ public class OttoAudio {
       ? Math.max(1, Math.min(20, Math.round(Number(level ?? 5))))
       : 1;
 
-  const ps = `
-Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);' -Name Win32Key -Namespace Otto
-1..${repeats} | ForEach-Object {
-  [Otto.Win32Key]::keybd_event(${vk}, 0, 0, [UIntPtr]::Zero)
-  [Otto.Win32Key]::keybd_event(${vk}, 0, 2, [UIntPtr]::Zero)
-}
-`;
-  const res = await runPowerShell(ps);
   const labelMap: Record<Exclude<typeof action, 'set_volume'>, string> = {
     mute_toggle: 'Toggled Windows mute.',
     volume_up: `Turned volume up (${repeats} steps).`,
@@ -559,6 +552,20 @@ Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void 
     next_track: 'Skipped to next media track.',
     prev_track: 'Went to previous media track.',
   };
+
+  const nativeKey = await runNativeOs(['key', String(vk), String(repeats)]);
+  if (nativeKey !== null && nativeKey.trim().startsWith('OK')) {
+    return labelMap[action];
+  }
+
+  const ps = `
+Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);' -Name Win32Key -Namespace Otto
+1..${repeats} | ForEach-Object {
+  [Otto.Win32Key]::keybd_event(${vk}, 0, 0, [UIntPtr]::Zero)
+  [Otto.Win32Key]::keybd_event(${vk}, 0, 2, [UIntPtr]::Zero)
+}
+`;
+  const res = await runPowerShell(ps);
   return res.ok ? labelMap[action] : `Media control failed: ${res.stderr}`;
 }
 
@@ -569,11 +576,15 @@ export async function manageWindowsDesktop(
   if (os.platform() !== 'win32') return 'Windows desktop management is only available on Windows.';
 
   if (action === 'minimize_all') {
+    const nativeMin = await runNativeOs(['minimize-all']);
+    if (nativeMin !== null && nativeMin.trim().startsWith('OK')) return 'Minimized all open windows.';
     const res = await runPowerShell('(New-Object -ComObject Shell.Application).MinimizeAll()');
     return res.ok ? 'Minimized all open windows.' : `Failed to minimize windows: ${res.stderr}`;
   }
 
   if (action === 'list') {
+    const nativeList = await runNativeOs(['list-windows']);
+    if (nativeList !== null) return nativeList.trim() || 'No visible application windows found.';
     const res = await runPowerShell(
       "Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle -ne 0 } | Select-Object -First 20 ProcessName, MainWindowTitle | ForEach-Object { \"$($_.ProcessName): $($_.MainWindowTitle)\" }"
     );
@@ -584,6 +595,13 @@ export async function manageWindowsDesktop(
 
   const q = (titleQuery || '').trim();
   if (!q) return `Provide a titleQuery for window action "${action}".`;
+
+  const nativeWin = await runNativeOs(['window', action, q]);
+  if (nativeWin !== null) {
+    const trimmed = nativeWin.trim();
+    return trimmed === 'NOT_FOUND' ? `No open window matching "${q}".` : trimmed || `No open window matching "${q}".`;
+  }
+
   const safeQ = q.replace(/'/g, "''").replace(/`/g, '``');
 
   if (action === 'close') {
