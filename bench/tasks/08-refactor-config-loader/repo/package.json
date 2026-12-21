@@ -1,0 +1,7 @@
+{
+  "name": "config-refactor-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

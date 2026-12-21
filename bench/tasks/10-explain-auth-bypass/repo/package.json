@@ -1,0 +1,7 @@
+{
+  "name": "explain-auth-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

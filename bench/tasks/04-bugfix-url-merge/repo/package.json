@@ -1,0 +1,7 @@
+{
+  "name": "url-merge-task",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}
