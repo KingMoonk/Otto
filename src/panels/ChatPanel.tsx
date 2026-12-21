@@ -1826,14 +1826,28 @@ export const ChatPanel: React.FC = () => {
           className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0"
         >
           <span className="truncate">{busyNotice}</span>
-          <button
-            type="button"
-            onClick={() => setBusyNotice(null)}
-            className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300 shrink-0"
-            aria-label="Dismiss notice"
-          >
-            <X className="w-3 h-3" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {externalTurnActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  void abortChat().catch(() => {});
+                  setBusyNotice(null);
+                }}
+                className="px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white font-medium text-[10px] transition"
+              >
+                Stop Code turn
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBusyNotice(null)}
+              className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300 shrink-0"
+              aria-label="Dismiss notice"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       )}
 
