@@ -48,8 +48,9 @@ import type { RabbitManager } from './rabbitManager';
 import type { AgentComms } from './agentComms';
 import { hiddenVarHint } from './commandEnv';
 import { gitLaunch, lockHint, policyFor, prepareCommands, setLockDataDir, type CommandPolicy } from './commandLock';
-import { describeProcess, looksLikeGuiLaunch, ProcessManager, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
-import { parseInputActions, sendWindowInput, warmWindowTools } from './windowInput';
+import { describeProcess, looksLikeGuiLaunch, pickWindow, ProcessManager, type ProcessWindow, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
+import { inputReport, parseInputActions, sendWindowInput, warmWindowTools } from './windowInput';
+import { captureScreen } from './screenCapture';
 import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
 import { runFastSearch } from './nativeHelper';
 import { checkLeadingCd, mapForeignRootedPath, stripRepeatedWorkspacePrefix } from './pathMapping';
@@ -212,18 +213,17 @@ export class ToolEngine {
 
   private async shootProcessWindow(
     procId: string,
-    windows: { pid: number; title: string }[],
+    win: ProcessWindow | undefined,
     /** Capture signature from before an input: say so when the input changed nothing on screen. */
     before = ''
   ): Promise<string> {
-    const win = windows[0];
     if (!win) return '\n(No window screenshot available: the program has no open window.)';
     // The window's own pixels first: works when it is covered, and its scale matches interact_process coordinates.
-    let { b64, uniform, sig } = await this.processes.captureWindowPng(win.pid);
+    let { b64, uniform, sig } = await this.processes.captureWindowPng(win.pid, win.hwnd);
     // A window that is still loading looks blank: give it up to ~6 more seconds before showing that.
     for (let i = 0; i < 3 && b64 && uniform >= 0.99 && signatureDetailCells(sig) <= 2; i++) {
       await new Promise((r) => setTimeout(r, 2000));
-      const again = await this.processes.captureWindowPng(win.pid);
+      const again = await this.processes.captureWindowPng(win.pid, win.hwnd);
       if (!again.b64) break;
       ({ b64, uniform, sig } = again);
     }
@@ -623,7 +623,13 @@ export class ToolEngine {
         const remoteName = toolDef.name.startsWith(prefix)
           ? toolDef.name.slice(prefix.length)
           : toolDef.name;
-        output = await this.mcp.callTool(toolDef.mcpServerId, remoteName, args);
+        const res = await this.mcp.callTool(toolDef.mcpServerId, remoteName, args);
+        output = res.text;
+        for (const [i, pic] of res.images.entries()) {
+          const img: ChatImageAttachment = { id: `mcp-image-${Date.now()}-${i}`, name: `${remoteName}.${/png/i.test(pic.mimeType) ? 'png' : 'jpg'}`, ...pic };
+          this.toolImages.push(img);
+          this.onUiAction?.({ type: 'attach_media', image: img });
+        }
       } else if (toolDef.category === 'langchain') {
         output = await this.execLangServe(config, args, signal);
       } else if (!toolDef.builtin && toolDef.code) {
@@ -1063,8 +1069,11 @@ export class ToolEngine {
         const rec = this.processes.get(id);
         if (!rec) return `No process "${id}". Started: ${this.processes.list().map((p) => p.id).join(', ') || 'none'}.`;
         const windows = await this.processes.windowsOf(id);
-        const shotNote = args.screenshot === true ? await this.shootProcessWindow(rec.id, windows) : '';
-        return describeProcess(rec, windows) + shotNote;
+        const wanted = String(args.window || '');
+        const win = pickWindow(windows, wanted);
+        const missing = wanted && !win ? `\nNo open window is called "${wanted}".` : '';
+        const shotNote = args.screenshot === true && !missing ? await this.shootProcessWindow(rec.id, win) : '';
+        return describeProcess(rec, windows) + missing + shotNote;
       }
 
       case 'interact_process': {
@@ -1074,21 +1083,33 @@ export class ToolEngine {
         if (rec.exitCode !== null) return describeProcess(rec, []);
         const { actions, problems } = parseInputActions(args.actions);
         if (actions.length === 0) {
-          return `No usable actions.${problems.length ? ` ${problems.join('; ')}.` : ''} Send e.g. ["click 400 300", "drag 100 200 300 200", "rightclick 50 60", "key 2", "type hello", "wait 500"]. Coordinates are pixels in the check_process screenshot.`;
+          return `No usable actions.${problems.length ? ` ${problems.join('; ')}.` : ''} Send e.g. ["click 400 300", "drag 100 200 300 200", "rightclick 50 60", "scroll 400 300 down 3", "key ctrl+s", "type hello", "wait 500"]. Coordinates are pixels in the check_process screenshot.`;
         }
         const windows = await this.processes.windowsOf(id);
         if (!windows[0]) {
           return `${describeProcess(rec, windows)}\nNo window was found to send input to${rec.exitCode === null ? ' (the program is still running: its window may still be opening, or the lookup was slow). Wait a moment and call interact_process again; the features are NOT tested yet' : ''}.`;
         }
-        const before = (await this.processes.captureWindowPng(windows[0].pid)).sig;
-        const sent = await sendWindowInput(windows[0].pid, actions);
-        await this.processes.settle(id, 700);
+        const wanted = String(args.window || '');
+        const win = pickWindow(windows, wanted);
+        if (!win) return `Nothing was sent: no open window is called "${wanted}".\n${describeProcess(rec, windows)}`;
+        const before = (await this.processes.captureWindowPng(win.pid, win.hwnd)).sig;
+        const printed = rec.output;
+        const sent = await sendWindowInput(win.pid, actions, win.hwnd);
+        await this.processes.settleWindow(id, win, before);
         const after = await this.processes.windowsOf(id);
-        const shotNote = await this.shootProcessWindow(rec.id, after, before);
-        const head = sent.ok
-          ? `Sent ${actions.length} action(s) to "${windows[0].title}".`
-          : `Input failed: ${sent.detail}`;
-        const warn = problems.length ? `\nSkipped: ${problems.join('; ')}` : '';
+        // A dialog the input opened is what to look at next; else the same window, or the main one if it closed.
+        const opened = after.find((w) => w.hwnd && !windows.some((o) => o.hwnd === w.hwnd));
+        const same = after.find((w) => w.hwnd === win.hwnd);
+        const complete = sent.ok && sent.done === actions.length;
+        // "Nothing changed" only counts against the program when the input is known to have reached it
+        // and the program did not even print anything (a save may only show up in its output).
+        const shotNote = await this.shootProcessWindow(rec.id, opened || same || after[0], complete && !sent.posted && !opened && same && rec.output === printed ? before : '');
+        const head = inputReport(win.title, actions, sent);
+        const warn = [
+          problems.length ? `\nSkipped: ${problems.join('; ')}` : '',
+          opened ? `\nA new window opened: "${opened.title}" (shown in the screenshot). To use it, pass window="${opened.title}".` : '',
+        ].join('');
+        if (!complete) return `${head}${warn}\n${describeProcess(this.processes.get(id) || rec, after)}${shotNote}`;
         return `${head}${warn}\n${describeProcess(this.processes.get(id) || rec, after)}${shotNote}\nCompare the screenshot with what the input should have done. If nothing changed, the feature is broken (or the coordinates missed): fix the code, restart the program and try again.`;
       }
 
@@ -2395,25 +2416,13 @@ export class ToolEngine {
       }
 
       case 'take_screenshot': {
-        const desktopCapturer = getElectronRuntime()?.desktopCapturer;
-        if (!desktopCapturer?.getSources) return 'Screenshots need the Otto app window (not available here).';
-        const sources = await desktopCapturer.getSources({
-          types: ['screen'],
-          thumbnailSize: { width: 1280, height: 720 },
-        });
-        const first = sources[0];
-        if (!first) return 'Unable to capture screen.';
-        const b64 = first.thumbnail.toPNG().toString('base64');
-        const img = {
-          id: `tool-shot-${Date.now()}`,
-          name: 'desktop-screenshot.png',
-          base64: b64,
-          mimeType: 'image/png',
-        };
+        const shot = await captureScreen(getElectronRuntime(), args.screen);
+        if ('problem' in shot) return shot.problem;
+        const img = { id: `tool-shot-${Date.now()}`, name: 'desktop-screenshot.png', base64: shot.base64, mimeType: 'image/png' };
         this.onUiAction?.({ type: 'attach_media', image: img });
         this.toolImages.push(img);
         // The image itself goes to the model as an image; base64 in the text was just noise to it.
-        return 'Captured a desktop screenshot (1280x720), attached as an image.';
+        return shot.text;
       }
 
       case 'rsi_inspect': {

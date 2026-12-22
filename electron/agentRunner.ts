@@ -2029,8 +2029,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             failureSeen = `Nothing in the window changed after the input ${acts.slice(0, 120)}`;
             failureEpoch = codeEpoch;
           }
-          if (call.name === 'interact_process' && /^Sent \d+ action/.test(execRes.result)) {
-            for (const [k, c] of Object.entries(countActionKinds(parseInputActions(callArgs.actions).actions)) as [ActionKind, number][]) {
+          // Only steps that were really sent count as testing a feature.
+          const sentSteps = call.name === 'interact_process' ? /^Sent (\d+)(?: of \d+)? action/.exec(execRes.result) : null;
+          if (sentSteps) {
+            for (const [k, c] of Object.entries(countActionKinds(parseInputActions(callArgs.actions).actions.slice(0, Number(sentSteps[1])))) as [ActionKind, number][]) {
               sentKinds[k] = (sentKinds[k] || 0) + c;
             }
           }

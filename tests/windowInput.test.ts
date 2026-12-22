@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyToVk, parseInputActions } from '../electron/windowInput';
+import { inputReport, keyToVk, parseInputActions, readInputResult } from '../electron/windowInput';
 
 describe('parseInputActions', () => {
   it('reads the string forms models send', () => {
@@ -75,5 +75,69 @@ describe('key repeats', () => {
     const r = parseInputActions(['key left*3', 'key x', 'key r']);
     expect(r.problems).toEqual([]);
     expect(r.actions.map((a) => (a as { name: string }).name)).toEqual(['left', 'left', 'left', 'x', 'r']);
+  });
+});
+
+describe('scrolling', () => {
+  const one = (step: unknown) => parseInputActions([step]).actions[0];
+  it('reads a position, a direction and an amount', () => {
+    expect(one('scroll 400 300 down 3')).toEqual({ t: 'scroll', x: 400, y: 300, dx: 0, dy: 3 });
+    expect(one('scroll up 5')).toEqual({ t: 'scroll', dx: 0, dy: -5 });
+    expect(one('scroll 400 300 right')).toEqual({ t: 'scroll', x: 400, y: 300, dx: 3, dy: 0 });
+    expect(one('scroll_down 2')).toEqual({ t: 'scroll', dx: 0, dy: 2 });
+  });
+  it('reads the object forms other agents use, in notches or pixels', () => {
+    expect(one({ type: 'scroll', x: 5, y: 6, direction: 'down', amount: 4 })).toEqual({ t: 'scroll', x: 5, y: 6, dx: 0, dy: 4 });
+    expect(one({ type: 'scroll', x: 5, y: 6, scroll_x: 0, scroll_y: -300 })).toEqual({ t: 'scroll', x: 5, y: 6, dx: 0, dy: -3 });
+  });
+  it('says so when there is no direction', () => {
+    expect(parseInputActions(['scroll 400 300']).problems[0]).toMatch(/how to scroll/);
+  });
+});
+
+describe('key combinations', () => {
+  const keys = (step: unknown) => parseInputActions([step]);
+  it('holds the modifiers', () => {
+    expect(keys('key ctrl+s').actions).toEqual([{ t: 'key', vk: 0x53, mods: 1, name: 'ctrl+s' }]);
+    expect(keys('press Ctrl+Shift+Z').actions).toEqual([{ t: 'key', vk: 0x5a, mods: 3, name: 'ctrl+shift+z' }]);
+    expect(keys({ type: 'hotkey', keys: ['alt', 'f4'] }).actions).toEqual([{ t: 'key', vk: 0x73, mods: 4, name: 'alt+f4' }]);
+    expect(keys('key ctrl++').actions).toEqual([{ t: 'key', vk: 0xbb, mods: 1, name: 'ctrl+plus' }]);
+    expect(keys('key shift+right*3').actions).toHaveLength(3);
+  });
+  it('refuses the ones that leave the program', () => {
+    for (const k of ['alt+tab', 'win+r', 'ctrl+esc', 'ctrl+shift+esc', 'alt+shift+tab']) {
+      expect(keys(`key ${k}`)).toMatchObject({ actions: [], problems: [expect.stringMatching(/not sent/)] });
+    }
+    expect(keys('key ctrl+tab').actions).toHaveLength(1);
+  });
+  it('types symbols that have no key name', () => {
+    expect(keys('key +').actions).toEqual([{ t: 'text', text: '+' }]);
+    expect(keys('key ArrowLeft').actions).toMatchObject([{ vk: 0x25 }]);
+    expect(keys('key page down').actions).toMatchObject([{ vk: 0x22 }]);
+  });
+});
+
+describe('what was really sent', () => {
+  const { actions } = parseInputActions(['click 10 20', 'key ctrl+s', 'type hello']);
+  it('names the steps that were not carried out, and why', () => {
+    const r = readInputResult('OK 1 real the window closed\r\n', actions.length);
+    expect(r).toEqual({ ok: true, done: 1, posted: false, why: 'the window closed' });
+    const text = inputReport('App', actions, r);
+    expect(text).toMatch(/^Sent 1 of 3 action\(s\) to "App", then stopped: the window closed\./);
+    expect(text).toContain('NOT done: "key ctrl+s", "type hello"');
+  });
+  it('is plain when everything went through', () => {
+    expect(inputReport('App', actions, readInputResult('OK 3 real \n', 3))).toBe('Sent 3 action(s) to "App".');
+    expect(inputReport('App', actions, readInputResult('OK 3 post \n', 3))).toMatch(/does not prove a bug/);
+  });
+  it('never reports success without the helper saying so', () => {
+    expect(readInputResult('NOWINDOW', 3)).toMatchObject({ ok: false, done: 0 });
+    expect(readInputResult('', 3, 'boom')).toMatchObject({ ok: false, why: 'boom' });
+    expect(readInputResult('OK 1 real', 3).why).toMatch(/stopped early/);
+  });
+  it('says when the list was too long', () => {
+    const r = parseInputActions(Array.from({ length: 45 }, () => 'key a'));
+    expect(r.actions).toHaveLength(40);
+    expect(r.problems[0]).toMatch(/first 40 of 45/);
   });
 });

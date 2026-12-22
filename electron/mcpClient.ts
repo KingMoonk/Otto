@@ -42,6 +42,41 @@ export function quoteWindowsShellArg(arg: string): string {
   return `"${escaped}"`;
 }
 
+export interface McpResult {
+  text: string;
+  images: { base64: string; mimeType: string }[];
+}
+
+/** The model sees at most two images per tool call. */
+const MAX_MCP_IMAGES = 2;
+const MAX_MCP_IMAGE_CHARS = 12 * 1024 * 1024;
+
+/** Splits a tools/call result into text and pictures. Base64 never goes into the text: it fills the context with noise. */
+export function readMcpResult(res: unknown): McpResult {
+  if (!res || typeof res !== 'object') return { text: String(res ?? ''), images: [] };
+  const obj = res as { isError?: boolean; content?: Record<string, unknown>[] };
+  if (!Array.isArray(obj.content)) return { text: JSON.stringify(res, null, 2), images: [] };
+  const images: McpResult['images'] = [];
+  const parts = obj.content.map((c) => {
+    if (c.type === 'text') return String(c.text || '');
+    if (c.type === 'image') {
+      const base64 = String(c.data || '');
+      const mimeType = String(c.mimeType || '');
+      if (!/^image\/(png|jpe?g)$/i.test(mimeType)) return `[Image not shown: ${mimeType || 'unknown type'} is not supported]`;
+      if (!base64 || base64.length > MAX_MCP_IMAGE_CHARS) return `[Image not shown: it is ${base64 ? 'too large' : 'empty'}]`;
+      if (images.length >= MAX_MCP_IMAGES) return `[Image not shown: only the first ${MAX_MCP_IMAGES} are]`;
+      images.push({ base64, mimeType });
+      return '[Image attached]';
+    }
+    if (c.type === 'audio') return `[Audio not shown: ${String(c.mimeType || 'unknown type')}]`;
+    const file = c.type === 'resource' ? (c.resource as { uri?: string; text?: string; blob?: string } | undefined) : undefined;
+    if (file?.blob) return `[Binary file not shown: ${file.uri || 'unnamed'}]`;
+    if (typeof file?.text === 'string') return `${file.uri ? `${file.uri}:\n` : ''}${file.text}`;
+    return JSON.stringify(c);
+  });
+  return { text: `${obj.isError ? 'The tool reported an error:\n' : ''}${parts.join('\n')}`, images };
+}
+
 /** Extracts the JSON-RPC response for `id` from either a JSON body or a `text/event-stream` body. */
 export function parseMcpHttpBody(contentType: string, body: string, id: number): {
   result?: unknown;
@@ -259,14 +294,14 @@ export class MCPManager {
     serverId: string,
     toolName: string,
     args: Record<string, unknown>
-  ): Promise<string> {
+  ): Promise<McpResult> {
     const http = this.httpServers.get(serverId);
     if (http) {
       const res = await this.httpRpc(http, 'tools/call', {
         name: toolName,
         arguments: args,
       });
-      return this.stringifyMcpResult(res);
+      return readMcpResult(res);
     }
 
     const active = this.stdioServers.get(serverId);
@@ -282,7 +317,7 @@ export class MCPManager {
       },
       CALL_TIMEOUT_MS
     );
-    return this.stringifyMcpResult(res);
+    return readMcpResult(res);
   }
 
   disconnect(serverId: string): void {
@@ -385,14 +420,4 @@ export class MCPManager {
     return data.result;
   }
 
-  private stringifyMcpResult(res: unknown): string {
-    if (!res || typeof res !== 'object') return String(res ?? '');
-    const obj = res as { content?: { type?: string; text?: string }[] };
-    if (Array.isArray(obj.content)) {
-      return obj.content
-        .map((c) => (c.type === 'text' ? c.text || '' : JSON.stringify(c)))
-        .join('\n');
-    }
-    return JSON.stringify(res, null, 2);
-  }
 }

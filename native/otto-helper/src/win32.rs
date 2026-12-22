@@ -29,6 +29,7 @@ const SW_RESTORE: i32 = 9;
 const GA_ROOTOWNER: UINT = 3;
 const CWP_SKIPINVISIBLE: UINT = 1;
 const CWP_SKIPTRANSPARENT: UINT = 4;
+const DPI_PER_MONITOR_V2: HANDLE = -4isize as HANDLE;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -44,6 +45,12 @@ struct RECT {
 struct POINT {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+struct LASTINPUTINFO {
+    cb_size: UINT,
+    dw_time: DWORD,
 }
 
 #[repr(C)]
@@ -142,6 +149,7 @@ extern "system" {
     fn Process32FirstW(h_snapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
     fn Process32NextW(h_snapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
     fn CloseHandle(h_object: HANDLE) -> BOOL;
+    fn GetTickCount() -> DWORD;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: *mut u16, lpdw_size: *mut DWORD) -> BOOL;
     fn GetProcessTimes(
@@ -176,6 +184,11 @@ extern "system" {
     fn IsIconic(h_wnd: HWND) -> BOOL;
     fn GetAncestor(h_wnd: HWND, ga_flags: UINT) -> HWND;
     fn SendInput(c_inputs: UINT, p_inputs: *const INPUT, cb_size: i32) -> UINT;
+    fn IsWindow(h_wnd: HWND) -> BOOL;
+    fn GetLastInputInfo(plii: *mut LASTINPUTINFO) -> BOOL;
+    fn WindowFromPoint(point: POINT) -> HWND;
+    fn GetWindowDpiAwarenessContext(h_wnd: HWND) -> HANDLE;
+    fn SetThreadDpiAwarenessContext(context: HANDLE) -> HANDLE;
 }
 
 #[link(name = "gdi32")]
@@ -328,7 +341,35 @@ fn find_main_window(pid: u32) -> Option<HWND> {
     wins.into_iter().max_by_key(|w| w.3).map(|w| w.1)
 }
 
-/// `otto-helper windows <pid> [pid...]` (prints `pid\tprocessName\ttitle` lines)
+/// The window `handle` names, if it still belongs to `pid` or something it started; without a
+/// handle, the program's largest window.
+fn chosen_window(pid: u32, handle: Option<&String>) -> Option<HWND> {
+    let Some(h) = handle.and_then(|s| s.parse::<usize>().ok()).filter(|&h| h != 0) else {
+        return find_main_window(pid);
+    };
+    let hwnd = h as HWND;
+    let mut owner: DWORD = 0;
+    unsafe {
+        if IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+            return None;
+        }
+        GetWindowThreadProcessId(hwnd, &mut owner);
+    }
+    process_tree_pids(&[pid]).0.contains(&owner).then_some(hwnd)
+}
+
+/// Work in the coordinates the window itself uses. On a scaled display Windows otherwise reports
+/// this process smaller sizes than the window draws at: screenshots are cut off and clicks miss.
+fn match_dpi(hwnd: HWND) {
+    unsafe {
+        let context = GetWindowDpiAwarenessContext(hwnd);
+        if !context.is_null() {
+            SetThreadDpiAwarenessContext(context);
+        }
+    }
+}
+
+/// `otto-helper windows <pid> [pid...]` (prints `pid\tprocessName\ttitle\thandle` lines, largest window first)
 pub fn cmd_windows(args: &[String]) -> Result<(), String> {
     if args.is_empty() {
         return Err("usage: windows <pid> [pid...]".into());
@@ -338,103 +379,70 @@ pub fn cmd_windows(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let (pids, names) = process_tree_pids(&roots);
-    let wins = find_windows(pids);
+    let mut wins = find_windows(pids);
+    wins.sort_by_key(|w| std::cmp::Reverse(w.3));
     let mut seen = HashSet::new();
-    for (pid, _hwnd, title, _area) in wins {
+    for (pid, hwnd, title, _area) in wins {
         let clean = title.replace(['\t', '\r', '\n'], " ");
         if seen.insert((pid, clean.clone())) {
             let name = process_name_for(pid, &names);
-            println!("{pid}\t{name}\t{clean}");
+            println!("{pid}\t{name}\t{clean}\t{}", hwnd as usize);
         }
     }
     Ok(())
 }
 
-/// Bilinear resize from BGRA32 (src_w x src_h) to RGB24 (dst_w x dst_h).
-fn resize_bgra_to_rgb(src: &[u8], src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) -> Vec<u8> {
-    let mut dst = vec![0u8; dst_w * dst_h * 3];
-    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-        return dst;
-    }
-    let sx_scale = src_w as f64 / dst_w as f64;
-    let sy_scale = src_h as f64 / dst_h as f64;
-    for y in 0..dst_h {
-        let fy = ((y as f64 + 0.5) * sy_scale - 0.5).clamp(0.0, (src_h - 1) as f64);
-        let y0 = fy.floor() as usize;
-        let y1 = (y0 + 1).min(src_h - 1);
-        let wy = fy - y0 as f64;
-        for x in 0..dst_w {
-            let fx = ((x as f64 + 0.5) * sx_scale - 0.5).clamp(0.0, (src_w - 1) as f64);
-            let x0 = fx.floor() as usize;
-            let x1 = (x0 + 1).min(src_w - 1);
-            let wx = fx - x0 as f64;
-
-            let idx00 = (y0 * src_w + x0) * 4;
-            let idx10 = (y0 * src_w + x1) * 4;
-            let idx01 = (y1 * src_w + x0) * 4;
-            let idx11 = (y1 * src_w + x1) * 4;
-
-            let w00 = (1.0 - wx) * (1.0 - wy);
-            let w10 = wx * (1.0 - wy);
-            let w01 = (1.0 - wx) * wy;
-            let w11 = wx * wy;
-
-            let b = src[idx00] as f64 * w00 + src[idx10] as f64 * w10 + src[idx01] as f64 * w01 + src[idx11] as f64 * w11;
-            let g = src[idx00 + 1] as f64 * w00 + src[idx10 + 1] as f64 * w10 + src[idx01 + 1] as f64 * w01 + src[idx11 + 1] as f64 * w11;
-            let r = src[idx00 + 2] as f64 * w00 + src[idx10 + 2] as f64 * w10 + src[idx01 + 2] as f64 * w01 + src[idx11 + 2] as f64 * w11;
-
-            let out_i = (y * dst_w + x) * 3;
-            dst[out_i] = r.round().clamp(0.0, 255.0) as u8;
-            dst[out_i + 1] = g.round().clamp(0.0, 255.0) as u8;
-            dst[out_i + 2] = b.round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    dst
+/// Which source pixels each destination pixel covers, and by how much.
+fn coverage(src: usize, dst: usize) -> Vec<Vec<(usize, f32)>> {
+    let step = src as f64 / dst as f64;
+    (0..dst)
+        .map(|i| {
+            let (from, to) = (i as f64 * step, ((i + 1) as f64 * step).min(src as f64));
+            (from as usize..(to.ceil() as usize).min(src))
+                .map(|p| (p, ((to.min((p + 1) as f64) - from.max(p as f64)) / step) as f32))
+                .filter(|&(_, share)| share > 0.0)
+                .collect()
+        })
+        .collect()
 }
 
-fn resize_rgb(src: &[u8], src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) -> Vec<u8> {
+/// Shrinks an image to RGB24 by averaging every source pixel (`bpp` 4 = BGRA, 3 = RGB). Sampling a
+/// few pixels instead loses thin lines and small text, so a typed letter could look like no change.
+fn shrink(src: &[u8], src_w: usize, src_h: usize, bpp: usize, dst_w: usize, dst_h: usize) -> Vec<u8> {
+    let order: [usize; 3] = if bpp == 4 { [2, 1, 0] } else { [0, 1, 2] };
+    let cols = coverage(src_w, dst_w);
     let mut dst = vec![0u8; dst_w * dst_h * 3];
-    let sx_scale = src_w as f64 / dst_w as f64;
-    let sy_scale = src_h as f64 / dst_h as f64;
-    for y in 0..dst_h {
-        let fy = ((y as f64 + 0.5) * sy_scale - 0.5).clamp(0.0, (src_h - 1) as f64);
-        let y0 = fy.floor() as usize;
-        let y1 = (y0 + 1).min(src_h - 1);
-        let wy = fy - y0 as f64;
-        for x in 0..dst_w {
-            let fx = ((x as f64 + 0.5) * sx_scale - 0.5).clamp(0.0, (src_w - 1) as f64);
-            let x0 = fx.floor() as usize;
-            let x1 = (x0 + 1).min(src_w - 1);
-            let wx = fx - x0 as f64;
-
-            let i00 = (y0 * src_w + x0) * 3;
-            let i10 = (y0 * src_w + x1) * 3;
-            let i01 = (y1 * src_w + x0) * 3;
-            let i11 = (y1 * src_w + x1) * 3;
-            let w00 = (1.0 - wx) * (1.0 - wy);
-            let w10 = wx * (1.0 - wy);
-            let w01 = (1.0 - wx) * wy;
-            let w11 = wx * wy;
-
-            let oi = (y * dst_w + x) * 3;
-            for c in 0..3 {
-                let v = src[i00 + c] as f64 * w00 + src[i10 + c] as f64 * w10 + src[i01 + c] as f64 * w01 + src[i11 + c] as f64 * w11;
-                dst[oi + c] = v.round().clamp(0.0, 255.0) as u8;
+    let mut line = vec![0f32; dst_w * 3];
+    for (y, rows) in coverage(src_h, dst_h).iter().enumerate() {
+        line.fill(0.0);
+        for &(sy, wy) in rows {
+            let row = &src[sy * src_w * bpp..(sy + 1) * src_w * bpp];
+            for (x, col) in cols.iter().enumerate() {
+                for &(sx, wx) in col {
+                    let px = &row[sx * bpp..sx * bpp + bpp];
+                    for c in 0..3 {
+                        line[x * 3 + c] += px[order[c]] as f32 * wx * wy;
+                    }
+                }
             }
         }
+        for (out, v) in dst[y * dst_w * 3..(y + 1) * dst_w * 3].iter_mut().zip(&line) {
+            *out = v.round().clamp(0.0, 255.0) as u8;
+        }
     }
     dst
 }
 
-/// `otto-helper capture <pid>`: prints `U:<uniform>`, `S:<48x36 hex>`, then PNG base64.
+/// `otto-helper capture <pid> [window_handle]`: prints `U:<uniform>`, `S:<48x36 hex>`, then PNG base64.
 pub fn cmd_capture(args: &[String]) -> Result<(), String> {
     if args.is_empty() {
-        return Err("usage: capture <pid>".into());
+        return Err("usage: capture <pid> [window_handle]".into());
     }
     let pid: u32 = args[0].parse().map_err(|_| "invalid pid".to_string())?;
-    let Some(hwnd) = find_main_window(pid) else {
+    let Some(hwnd) = chosen_window(pid, args.get(1)) else {
         return Ok(());
     };
+    match_dpi(hwnd);
 
     let mut rect = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
@@ -494,7 +502,7 @@ pub fn cmd_capture(args: &[String]) -> Result<(), String> {
     let scale = (1024.0f64 / (w.max(h) as f64)).min(1.0);
     let out_w = ((w as f64 * scale).floor() as usize).max(1);
     let out_h = ((h as f64 * scale).floor() as usize).max(1);
-    let out_rgb = resize_bgra_to_rgb(&bgra, w, h, out_w, out_h);
+    let out_rgb = shrink(&bgra, w, h, 4, out_w, out_h);
 
     // Uniformity check matching ProcessManager::captureWindowPng
     let top = (out_h as f64 * 0.12) as usize;
@@ -523,7 +531,7 @@ pub fn cmd_capture(args: &[String]) -> Result<(), String> {
     let uniform = ((same as f64 / n.max(1) as f64) * 1000.0).round() / 1000.0;
 
     // 48x36 hex signature
-    let tiny = resize_rgb(&out_rgb, out_w, out_h, 48, 36);
+    let tiny = shrink(&out_rgb, out_w, out_h, 3, 48, 36);
     let mut sig = String::with_capacity(48 * 36 * 6);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for &b in &tiny {
@@ -545,7 +553,9 @@ pub fn cmd_capture(args: &[String]) -> Result<(), String> {
 enum Action {
     Click { x: i32, y: i32, right: bool, double: bool },
     Drag { x: i32, y: i32, x2: i32, y2: i32, right: bool },
-    Key { vk: u16 },
+    Key { vk: u16, mods: u8 },
+    /// `x` is None for the middle of the window; `dy` > 0 is down, `dx` > 0 is right, in wheel notches.
+    Scroll { at: Option<(i32, i32)>, dx: i32, dy: i32 },
     Text { text: String },
     Wait { ms: u64 },
 }
@@ -628,6 +638,9 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
         let mut t = String::new();
         let mut x = 0i32;
         let mut y = 0i32;
+        let mut has_x = false;
+        let (mut dx, mut dy) = (0i32, 0i32);
+        let mut mods = 0u8;
         let mut x2 = 0i32;
         let mut y2 = 0i32;
         let mut right = false;
@@ -684,7 +697,13 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
                 let num_str = std::str::from_utf8(&b[start..i]).unwrap_or("0");
                 let num = num_str.parse::<f64>().unwrap_or(0.0);
                 match key.as_str() {
-                    "x" => x = num.round() as i32,
+                    "x" => {
+                        x = num.round() as i32;
+                        has_x = true;
+                    }
+                    "dx" => dx = num.round().clamp(-50.0, 50.0) as i32,
+                    "dy" => dy = num.round().clamp(-50.0, 50.0) as i32,
+                    "mods" => mods = num.round().clamp(0.0, 7.0) as u8,
                     "y" => y = num.round() as i32,
                     "x2" => x2 = num.round() as i32,
                     "y2" => y2 = num.round() as i32,
@@ -698,10 +717,11 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
         match t.as_str() {
             "click" => actions.push(Action::Click { x, y, right, double }),
             "drag" => actions.push(Action::Drag { x, y, x2, y2, right }),
-            "key" => actions.push(Action::Key { vk }),
+            "key" => actions.push(Action::Key { vk, mods }),
+            "scroll" => actions.push(Action::Scroll { at: has_x.then_some((x, y)), dx, dy }),
             "text" => actions.push(Action::Text { text }),
             "wait" => actions.push(Action::Wait { ms }),
-            _ => {}
+            other => return Err(format!("unknown action \"{other}\"")),
         }
     }
     Ok(actions)
@@ -730,13 +750,17 @@ fn target_child(top: HWND, sx: i32, sy: i32) -> (HWND, i32, i32) {
 }
 
 fn send_mouse(flags: DWORD) {
+    send_mouse_data(flags, 0);
+}
+
+fn send_mouse_data(flags: DWORD, data: i32) {
     let inp = INPUT {
         r#type: 0,
         u: INPUT_UNION {
             mi: MOUSEINPUT {
                 dx: 0,
                 dy: 0,
-                mouse_data: 0,
+                mouse_data: data as DWORD,
                 dw_flags: flags,
                 time: 0,
                 dw_extra_info: 0,
@@ -748,6 +772,12 @@ fn send_mouse(flags: DWORD) {
     }
 }
 
+/// Arrows, Home/End, PageUp/Down, Insert, Delete and the Windows keys. Sent without the "extended"
+/// flag they are the number pad's keys, and Shift+arrow then moves without selecting.
+fn is_extended(vk: u16) -> bool {
+    matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C)
+}
+
 fn send_key(vk: u16, up: bool) {
     let scan = unsafe { MapVirtualKeyW(vk as UINT, 0) } as u16;
     let inp = INPUT {
@@ -756,7 +786,7 @@ fn send_key(vk: u16, up: bool) {
             ki: KEYBDINPUT {
                 w_vk: vk,
                 w_scan: scan,
-                dw_flags: if up { 2 } else { 0 },
+                dw_flags: if up { 2 } else { 0 } | if is_extended(vk) { 1 } else { 0 },
                 time: 0,
                 dw_extra_info: 0,
             },
@@ -827,10 +857,293 @@ fn owns_foreground(top: HWND) -> bool {
     }
 }
 
-/// `otto-helper input <pid> <actions_b64> [mode]`
+/// Waits for a pause in the person's own typing and mouse use (up to 10 s), so taking the window to
+/// the front does not mix their keys into the program, or ours into what they are writing.
+fn wait_for_pause() {
+    for _ in 0..100 {
+        let mut last = LASTINPUTINFO { cb_size: size_of::<LASTINPUTINFO>() as UINT, dw_time: 0 };
+        let quiet = unsafe {
+            if GetLastInputInfo(&mut last) == 0 {
+                return;
+            }
+            GetTickCount().wrapping_sub(last.dw_time)
+        };
+        if quiet >= 800 {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The window input goes to, and the scale of the screenshot the coordinates come from.
+struct Target {
+    top: HWND,
+    /// The program and everything it started: menus and dialogs may belong to any of them.
+    pids: HashSet<u32>,
+    size: (i32, i32),
+    scale: f64,
+    real: bool,
+}
+
+fn size_of_rect(r: &RECT) -> (i32, i32) {
+    ((r.right - r.left).max(1), (r.bottom - r.top).max(1))
+}
+
+impl Target {
+    fn rect(&self) -> RECT {
+        let mut r = RECT::default();
+        unsafe {
+            GetWindowRect(self.top, &mut r);
+        }
+        r
+    }
+
+    fn screen(&self, x: f64, y: f64) -> (i32, i32) {
+        let r = self.rect();
+        (r.left + (x / self.scale) as i32, r.top + (y / self.scale) as i32)
+    }
+
+    /// The control in the middle of the window: posted keys and text go there.
+    fn middle(&self) -> (HWND, i32, i32) {
+        let r = self.rect();
+        target_child(self.top, (r.left + r.right) / 2, (r.top + r.bottom) / 2)
+    }
+
+    fn is_ours(&self, h: HWND) -> bool {
+        let mut pid: DWORD = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+        }
+        self.pids.contains(&pid)
+    }
+
+    /// Err with the reason when the window can no longer take input.
+    fn ready(&self) -> Result<(), String> {
+        if unsafe { IsWindow(self.top) } == 0 {
+            return Err("the window closed".into());
+        }
+        if !self.real {
+            return Ok(());
+        }
+        // Closing a menu or dialog leaves no window active for a moment.
+        for _ in 0..12 {
+            if owns_foreground(self.top) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let front = unsafe { GetForegroundWindow() };
+        if !front.is_null() && self.is_ours(front) {
+            return Err("the program opened another window, which now has the focus".into());
+        }
+        Err("the window lost focus (someone else is using the PC)".into())
+    }
+
+    /// Screen position of a screenshot position, if a click there reaches this program.
+    fn point(&self, x: i32, y: i32) -> Result<(i32, i32), String> {
+        let r = self.rect();
+        if size_of_rect(&r) != self.size {
+            return Err("the window changed size, so positions from the last screenshot no longer fit".into());
+        }
+        let (sx, sy) = self.screen(x as f64, y as f64);
+        if self.real {
+            let h = unsafe { WindowFromPoint(POINT { x: sx, y: sy }) };
+            if h.is_null() || !self.is_ours(h) {
+                let inside = sx >= r.left && sx < r.right && sy >= r.top && sy < r.bottom;
+                return Err(if inside {
+                    format!("another program's window covers {x},{y}")
+                } else {
+                    format!("{x},{y} is outside the window")
+                });
+            }
+        }
+        Ok((sx, sy))
+    }
+
+    fn click(&self, x: i32, y: i32, right: bool, double: bool) -> Result<(), String> {
+        let (px, py) = self.point(x, y)?;
+        if self.real {
+            let (down, up) = if right { (0x0008, 0x0010) } else { (0x0002, 0x0004) };
+            unsafe {
+                SetCursorPos(px, py);
+            }
+            thread::sleep(Duration::from_millis(40));
+            for _ in 0..if double { 2 } else { 1 } {
+                send_mouse(down);
+                thread::sleep(Duration::from_millis(50));
+                send_mouse(up);
+                thread::sleep(Duration::from_millis(50));
+            }
+            return Ok(());
+        }
+        let (down, held): (UINT, WPARAM) = if right { (0x204, 2) } else { (0x201, 1) };
+        let (h, cx, cy) = target_child(self.top, px, py);
+        let lp = make_lparam(cx, cy);
+        unsafe {
+            PostMessageW(h, 0x200, 0, lp);
+            thread::sleep(Duration::from_millis(30));
+            PostMessageW(h, down, held, lp);
+            thread::sleep(Duration::from_millis(60));
+            PostMessageW(h, down + 1, 0, lp);
+            if double {
+                thread::sleep(Duration::from_millis(60));
+                PostMessageW(h, down + 2, held, lp);
+                thread::sleep(Duration::from_millis(40));
+                PostMessageW(h, down + 1, 0, lp);
+            }
+        }
+        Ok(())
+    }
+
+    fn drag(&self, (x, y): (i32, i32), (x2, y2): (i32, i32), right: bool) -> Result<(), String> {
+        let (px, py) = self.point(x, y)?;
+        let steps = ((((x2 - x) as f64).hypot((y2 - y) as f64) / 6.0) as usize).clamp(16, 120);
+        let along = |step: usize| {
+            let t = step as f64 / steps as f64;
+            self.screen(x as f64 + (x2 - x) as f64 * t, y as f64 + (y2 - y) as f64 * t)
+        };
+        if self.real {
+            let (down, up) = if right { (0x0008, 0x0010) } else { (0x0002, 0x0004) };
+            unsafe {
+                SetCursorPos(px, py);
+            }
+            thread::sleep(Duration::from_millis(40));
+            send_mouse(down);
+            for step in 1..=steps {
+                if !owns_foreground(self.top) {
+                    send_mouse(up);
+                    return Err("the window lost focus in the middle of the drag".into());
+                }
+                let (mx, my) = along(step);
+                unsafe {
+                    SetCursorPos(mx, my);
+                }
+                send_mouse(0x0001);
+                thread::sleep(Duration::from_millis(12));
+            }
+            send_mouse(up);
+            return Ok(());
+        }
+        let (down, held): (UINT, WPARAM) = if right { (0x204, 2) } else { (0x201, 1) };
+        let (h, cx, cy) = target_child(self.top, px, py);
+        let local = |(mx, my): (i32, i32)| make_lparam(mx + cx - px, my + cy - py);
+        unsafe {
+            PostMessageW(h, 0x200, 0, make_lparam(cx, cy));
+            thread::sleep(Duration::from_millis(30));
+            PostMessageW(h, down, held, make_lparam(cx, cy));
+            for step in 1..=steps {
+                PostMessageW(h, 0x200, held, local(along(step)));
+                thread::sleep(Duration::from_millis(12));
+            }
+            PostMessageW(h, down + 1, 0, local(along(steps)));
+        }
+        Ok(())
+    }
+
+    fn scroll(&self, at: Option<(i32, i32)>, dx: i32, dy: i32) -> Result<(), String> {
+        let (x, y) = at.unwrap_or((
+            (self.size.0 as f64 * self.scale / 2.0) as i32,
+            (self.size.1 as f64 * self.scale / 2.0) as i32,
+        ));
+        let (px, py) = self.point(x, y)?;
+        if self.real {
+            unsafe {
+                SetCursorPos(px, py);
+            }
+            send_mouse(0x0001);
+            thread::sleep(Duration::from_millis(40));
+        }
+        let (h, _, _) = target_child(self.top, px, py);
+        // Windows counts up and right as positive.
+        for (amount, flag, msg, sign) in [(dy, 0x0800, 0x20A, -1), (dx, 0x1000, 0x20E, 1)] {
+            for _ in 0..amount.abs() {
+                let delta = 120 * amount.signum() * sign;
+                if self.real {
+                    if !owns_foreground(self.top) {
+                        return Err("the window lost focus while scrolling".into());
+                    }
+                    send_mouse_data(flag, delta);
+                } else {
+                    unsafe {
+                        PostMessageW(h, msg, ((delta & 0xFFFF) << 16) as u32 as WPARAM, make_lparam(px, py));
+                    }
+                }
+                thread::sleep(Duration::from_millis(30));
+            }
+        }
+        Ok(())
+    }
+
+    /// `mods`: 1 ctrl, 2 shift, 4 alt.
+    fn key(&self, vk: u16, mods: u8) -> Result<(), String> {
+        let held: Vec<u16> = [(1, 0x11), (2, 0x10), (4, 0x12)]
+            .iter()
+            .filter(|(bit, _)| mods & bit != 0)
+            .map(|&(_, k)| k)
+            .collect();
+        if self.real {
+            for &m in &held {
+                send_key(m, false);
+                thread::sleep(Duration::from_millis(15));
+            }
+            send_key(vk, false);
+            thread::sleep(Duration::from_millis(40));
+            send_key(vk, true);
+            for &m in held.iter().rev() {
+                thread::sleep(Duration::from_millis(15));
+                send_key(m, true);
+            }
+            return Ok(());
+        }
+        if !held.is_empty() {
+            return Err("key combinations only work with the window in front, and Windows did not allow that".into());
+        }
+        let (h, _, _) = self.middle();
+        let mut lp = 1 | ((unsafe { MapVirtualKeyW(vk as UINT, 0) } as i64) << 16);
+        if is_extended(vk) {
+            lp |= 1 << 24;
+        }
+        unsafe {
+            PostMessageW(h, 0x100, vk as WPARAM, lp as LPARAM);
+            if (0x30..=0x5A).contains(&vk) {
+                PostMessageW(h, 0x102, (vk as u8 as char).to_ascii_lowercase() as WPARAM, lp as LPARAM);
+            }
+            thread::sleep(Duration::from_millis(40));
+            PostMessageW(h, 0x101, vk as WPARAM, (lp | 0xC000_0000) as LPARAM);
+        }
+        Ok(())
+    }
+
+    fn text(&self, text: &str) -> Result<(), String> {
+        let posted_to = if self.real { std::ptr::null_mut() } else { self.middle().0 };
+        for (typed, ch) in text.chars().enumerate() {
+            // Checked for every character: the rest must not end up in someone's other window.
+            if self.real && !owns_foreground(self.top) {
+                return Err(format!(
+                    "the window lost focus while typing; {typed} of {} characters were typed",
+                    text.chars().count()
+                ));
+            }
+            for &unit in ch.encode_utf16(&mut [0; 2]).iter() {
+                if self.real {
+                    send_unicode_char(unit);
+                } else {
+                    unsafe {
+                        PostMessageW(posted_to, 0x102, unit as WPARAM, 1);
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        Ok(())
+    }
+}
+
+/// `otto-helper input <pid> <actions_b64> [mode] [window_handle]`: prints `NOWINDOW`, or
+/// `OK <actions done> <real|post> <why it stopped early>`.
 pub fn cmd_input(args: &[String]) -> Result<(), String> {
     if args.len() < 2 {
-        return Err("usage: input <pid> <actions_b64> [mode]".into());
+        return Err("usage: input <pid> <actions_b64> [mode] [window_handle]".into());
     }
     let pid: u32 = args[0].parse().map_err(|_| "invalid pid".to_string())?;
     let mode_override = args.get(2).map(|s| s.as_str()).unwrap_or("");
@@ -838,153 +1151,45 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
     let json = String::from_utf8(raw_bytes).map_err(|e| format!("invalid utf8: {e}"))?;
     let actions = parse_actions_json(&json)?;
 
-    let Some(top) = find_main_window(pid) else {
+    let Some(top) = chosen_window(pid, args.get(3)) else {
         println!("NOWINDOW");
         return Ok(());
     };
 
-    let mut r = RECT::default();
-    unsafe {
-        GetWindowRect(top, &mut r);
+    if mode_override != "post" {
+        wait_for_pause();
     }
-    let w = (r.right - r.left).max(1) as f64;
-    let hh = (r.bottom - r.top).max(1) as f64;
-    let scale = (1024.0 / w.max(hh)).min(1.0);
-    let sx = |x: f64| -> i32 { r.left + (x / scale) as i32 };
-    let sy = |y: f64| -> i32 { r.top + (y / scale) as i32 };
-
     let prev_win = unsafe { GetForegroundWindow() };
     let mut prev_pos = POINT::default();
     unsafe {
+        SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2);
         GetCursorPos(&mut prev_pos);
     }
+    match_dpi(top);
 
+    // Before measuring: a minimized window only gets its real size back here.
     let real = mode_override != "post" && bring_to_front(top);
-    let mode = if real { "real" } else { "post" };
-    let mut done = 0usize;
-    let mut note = "";
+    let mut target = Target { top, pids: process_tree_pids(&[pid]).0, size: (1, 1), scale: 1.0, real };
+    target.size = size_of_rect(&target.rect());
+    target.scale = (1024.0 / target.size.0.max(target.size.1) as f64).min(1.0);
 
+    let mut done = 0usize;
+    let mut note = String::new();
     for a in &actions {
-        if real && !owns_foreground(top) {
-            note = "stopped: the window lost focus (someone else is using the PC)";
-            break;
-        }
-        match *a {
-            Action::Click { x, y, right, double } => {
-                let down_msg: UINT = if right { 0x204 } else { 0x201 };
-                let mk: WPARAM = if right { 2 } else { 1 };
-                let mdown: DWORD = if right { 0x0008 } else { 0x0002 };
-                let mup: DWORD = if right { 0x0010 } else { 0x0004 };
-                if real {
-                    unsafe {
-                        SetCursorPos(sx(x as f64), sy(y as f64));
-                    }
-                    thread::sleep(Duration::from_millis(40));
-                    let n = if double { 2 } else { 1 };
-                    for _ in 0..n {
-                        send_mouse(mdown);
-                        thread::sleep(Duration::from_millis(50));
-                        send_mouse(mup);
-                        thread::sleep(Duration::from_millis(50));
-                    }
-                } else {
-                    let (h, cx, cy) = target_child(top, sx(x as f64), sy(y as f64));
-                    let lp = make_lparam(cx, cy);
-                    unsafe {
-                        PostMessageW(h, 0x200, 0, lp);
-                        thread::sleep(Duration::from_millis(30));
-                        PostMessageW(h, down_msg, mk, lp);
-                        thread::sleep(Duration::from_millis(60));
-                        PostMessageW(h, down_msg + 1, 0, lp);
-                        if double {
-                            thread::sleep(Duration::from_millis(60));
-                            PostMessageW(h, down_msg + 2, mk, lp);
-                            thread::sleep(Duration::from_millis(40));
-                            PostMessageW(h, down_msg + 1, 0, lp);
-                        }
-                    }
-                }
-            }
-            Action::Drag { x, y, x2, y2, right } => {
-                let down_msg: UINT = if right { 0x204 } else { 0x201 };
-                let mk: WPARAM = if right { 2 } else { 1 };
-                let mdown: DWORD = if right { 0x0008 } else { 0x0002 };
-                let mup: DWORD = if right { 0x0010 } else { 0x0004 };
-                let dist = (((x2 - x) as f64).hypot((y2 - y) as f64) / 6.0) as usize;
-                let steps = dist.clamp(16, 120);
-                if real {
-                    unsafe {
-                        SetCursorPos(sx(x as f64), sy(y as f64));
-                    }
-                    thread::sleep(Duration::from_millis(40));
-                    send_mouse(mdown);
-                    for step in 1..=steps {
-                        let px = x as f64 + (x2 - x) as f64 * (step as f64 / steps as f64);
-                        let py = y as f64 + (y2 - y) as f64 * (step as f64 / steps as f64);
-                        unsafe {
-                            SetCursorPos(sx(px), sy(py));
-                        }
-                        send_mouse(0x0001);
-                        thread::sleep(Duration::from_millis(12));
-                    }
-                    send_mouse(mup);
-                } else {
-                    let (h, cx, cy) = target_child(top, sx(x as f64), sy(y as f64));
-                    let dx = cx - sx(x as f64);
-                    let dy = cy - sy(y as f64);
-                    unsafe {
-                        PostMessageW(h, 0x200, 0, make_lparam(cx, cy));
-                        thread::sleep(Duration::from_millis(30));
-                        PostMessageW(h, down_msg, mk, make_lparam(cx, cy));
-                        for step in 1..=steps {
-                            let px = x as f64 + (x2 - x) as f64 * (step as f64 / steps as f64);
-                            let py = y as f64 + (y2 - y) as f64 * (step as f64 / steps as f64);
-                            PostMessageW(h, 0x200, mk, make_lparam(sx(px) + dx, sy(py) + dy));
-                            thread::sleep(Duration::from_millis(12));
-                        }
-                        PostMessageW(h, down_msg + 1, 0, make_lparam(sx(x2 as f64) + dx, sy(y2 as f64) + dy));
-                    }
-                }
-            }
-            Action::Key { vk } => {
-                if real {
-                    send_key(vk, false);
-                    thread::sleep(Duration::from_millis(40));
-                    send_key(vk, true);
-                } else {
-                    let (h, _, _) = target_child(top, sx(w * scale / 2.0), sy(hh * scale / 2.0));
-                    let sc = unsafe { MapVirtualKeyW(vk as UINT, 0) } as isize;
-                    unsafe {
-                        PostMessageW(h, 0x100, vk as WPARAM, 1 | (sc << 16));
-                        if (0x30..=0x5A).contains(&vk) {
-                            let lower = (vk as u8 as char).to_ascii_lowercase() as WPARAM;
-                            PostMessageW(h, 0x102, lower, 1 | (sc << 16));
-                        }
-                        thread::sleep(Duration::from_millis(40));
-                        let up_lp = (1i64 | ((sc as i64) << 16) | 0xC000_0000i64) as LPARAM;
-                        PostMessageW(h, 0x101, vk as WPARAM, up_lp);
-                    }
-                }
-            }
-            Action::Text { ref text } => {
-                if real {
-                    for unit in text.encode_utf16() {
-                        send_unicode_char(unit);
-                        thread::sleep(Duration::from_millis(15));
-                    }
-                } else {
-                    let (h, _, _) = target_child(top, sx(w * scale / 2.0), sy(hh * scale / 2.0));
-                    for unit in text.encode_utf16() {
-                        unsafe {
-                            PostMessageW(h, 0x102, unit as WPARAM, 1);
-                        }
-                        thread::sleep(Duration::from_millis(15));
-                    }
-                }
-            }
+        let result = target.ready().and_then(|_| match *a {
+            Action::Click { x, y, right, double } => target.click(x, y, right, double),
+            Action::Drag { x, y, x2, y2, right } => target.drag((x, y), (x2, y2), right),
+            Action::Scroll { at, dx, dy } => target.scroll(at, dx, dy),
+            Action::Key { vk, mods } => target.key(vk, mods),
+            Action::Text { ref text } => target.text(text),
             Action::Wait { ms } => {
                 thread::sleep(Duration::from_millis(ms));
+                Ok(())
             }
+        });
+        if let Err(why) = result {
+            note = why;
+            break;
         }
         done += 1;
         thread::sleep(Duration::from_millis(60));
@@ -992,14 +1197,17 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
 
     if real {
         unsafe {
+            SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2);
             SetCursorPos(prev_pos.x, prev_pos.y);
-            if !prev_win.is_null() && prev_win != top {
+            // Not if the person already moved on to another window themselves.
+            let front = GetForegroundWindow();
+            if !prev_win.is_null() && prev_win != top && (front.is_null() || target.is_ours(front)) {
                 let _ = bring_to_front(prev_win);
             }
         }
     }
 
-    println!("OK {done} {mode} {note}");
+    println!("OK {done} {} {note}", if real { "real" } else { "post" });
     Ok(())
 }
 
