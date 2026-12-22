@@ -110,6 +110,23 @@ unsafe fn runtime_id(e: &IUIAutomationElement) -> String {
     parts.join(".")
 }
 
+/// Minimize, maximize, close and the system menu: the window's frame, not the program.
+unsafe fn title_bar_ids(root: &IUIAutomationElement, any: &IUIAutomationCondition, cache: &IUIAutomationCacheRequest) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    let children = root.FindAllBuildCache(TreeScope_Children, any, cache)?;
+    for i in 0..children.Length()? {
+        let child = children.GetElement(i)?;
+        if child.CachedControlType()? != UIA_TitleBarControlTypeId {
+            continue;
+        }
+        let parts = child.FindAllBuildCache(TreeScope_Descendants, any, cache)?;
+        for n in 0..parts.Length()? {
+            ids.push(runtime_id(&parts.GetElement(n)?));
+        }
+    }
+    Ok(ids)
+}
+
 /// Every control of the window, in the order of the program's own tree.
 ///
 /// `wake`: Chromium (Electron, web apps) only builds its list once someone asks, so read again until
@@ -158,7 +175,9 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<Vec<Control>> {
             cache.AddProperty(p)?;
         }
         let root = uia.ElementFromHandle(HWND(hwnd))?;
-        let found = root.FindAllBuildCache(TreeScope_Descendants, &uia.ControlViewCondition()?, &cache)?;
+        let any = uia.ControlViewCondition()?;
+        let found = root.FindAllBuildCache(TreeScope_Descendants, &any, &cache)?;
+        let frame = title_bar_ids(&root, &any, &cache).unwrap_or_default();
         let mut out = Vec::new();
         for i in 0..found.Length()?.min(MAX_ELEMENTS) {
             let Ok(e) = found.GetElement(i) else { continue };
@@ -166,8 +185,7 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<Vec<Control>> {
             let rect = e.CachedBoundingRectangle().unwrap_or_default();
             let offscreen = e.CachedIsOffscreen().is_ok_and(|b| b.as_bool());
             let id = runtime_id(&e);
-            // Without an id: the system menu. With this mark: the title bar's own buttons.
-            if id.is_empty() || id.contains(".fffffffe.") || (!offscreen && (rect.right <= rect.left || rect.bottom <= rect.top)) {
+            if id.is_empty() || frame.contains(&id) || (!offscreen && (rect.right <= rect.left || rect.bottom <= rect.top)) {
                 continue;
             }
             let secret = e.CachedIsPassword().is_ok_and(|b| b.as_bool());

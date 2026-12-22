@@ -207,7 +207,7 @@ export class ToolEngine {
       await this.processes.settle(rec.id, 3000);
       windows = await this.processes.windowsOf(rec.id);
     }
-    const text = describeProcess(rec, windows);
+    const text = describeProcess(rec, windows) + (rec.exitCode === null ? await this.listControls(rec.id, windows[0]) : '');
     this.onShellMirror(`${text}\n`);
     return `${text}${rec.exitCode === null ? `\nNext: check_process(id="${rec.id}") to look again (screenshot=true to see the window), stop_process(id="${rec.id}") to close it.` : ''}`;
   }
@@ -1109,7 +1109,7 @@ export class ToolEngine {
         if (!win) return `Nothing was sent: no open window is called "${wanted}".\n${describeProcess(rec, windows)}`;
         const stale = byNumber && shown?.hwnd !== win.hwnd;
         const unknown = resolveNumbers(actions, stale ? [] : shown?.controls || []);
-        if (unknown) return `Nothing was sent: ${stale && shown?.controls.length ? `the last list of controls was for another window, not "${win.title}"` : unknown.problem}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
+        if (unknown) return `Nothing was sent: ${!shown ? 'the controls had not been listed yet' : stale && shown.controls.length ? `the last list of controls was for another window, not "${win.title}"` : unknown.problem}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
         const before = (await this.processes.captureWindowPng(win.pid, win.hwnd)).sig;
         const printed = rec.output;
         const sent = await sendWindowInput(win.pid, actions, win.hwnd);
