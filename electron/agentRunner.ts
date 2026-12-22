@@ -1800,7 +1800,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           turnStartedAt,
           lastTestRunAt,
           lastOwnCheckAt,
-          requirementCheckGate: config.intelligence.requirementCheckGate !== false,
+          requirementCheckGate: config.intelligence.requirementCheckGate === true,
           launchState,
           sawProgram,
           lookedAtProgram,
