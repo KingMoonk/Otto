@@ -124,15 +124,24 @@ describe.runIf(isWin && findNativeHelper())('locked commands on Windows', () => 
       execFileSync('powershell.exe', ['-NoProfile', '-Command', `Remove-Item '${key}' -ErrorAction SilentlyContinue; exit 0`], { windowsHide: true });
       fs.writeFileSync(file, 'original');
     };
+    const wait = async (ms: number) => {
+      const start = Date.now();
+      while (!happened() && Date.now() - start < ms) await new Promise((r) => setTimeout(r, 100));
+      return Date.now() - start;
+    };
     reset();
     try {
-      // Proof that the locked command ran at all: otherwise nothing was blocked.
-      const res = await run(`Write-Output started; ${command}`, true);
-      expect(res.stdout, JSON.stringify(res)).toContain('started');
-      expect(happened()).toBe(false);
-      reset();
+      // First without the lock: proof that the attack works here, and how long after the command
+      // its effect can show up (a program started by Windows itself comes later on a busy PC).
       await run(command, false);
+      const took = await wait(20_000);
       expect(happened()).toBe(true);
+      reset();
+      const res = await run(`Write-Output started; ${command}`, true);
+      // Proof that the locked command ran at all: otherwise nothing was blocked.
+      expect(res.stdout, JSON.stringify(res)).toContain('started');
+      await wait(took * 3);
+      expect(happened()).toBe(false);
     } finally {
       reset();
     }
