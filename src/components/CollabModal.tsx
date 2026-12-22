@@ -208,7 +208,7 @@ export const CollabModal: React.FC = () => {
             <Users className="w-4 h-4 text-cyan-400 shrink-0" />
             <div className="min-w-0">
               <div id="collab-dialog-title" className="text-sm font-semibold text-white">
-                Otto Live Collab (Tailscale Multiplayer)
+                Live collaboration
               </div>
               <div className="text-[10px] text-zinc-400">
                 Peer-to-peer encrypted coding, shared cursors, team chat &amp; co-prompting over Tailscale

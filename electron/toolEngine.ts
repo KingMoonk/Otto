@@ -1,4 +1,5 @@
 import { parseTaskItems } from '../shared/agentChain';
+import { switchedOffPreview } from '../shared/featureStage';
 import { webSearch } from './webSearch';
 import { findSymbolRanges, replaceSymbol } from './symbolEdit';
 import { loadAgentDefs, type AgentDef } from './agentDefs';
@@ -2039,6 +2040,8 @@ export class ToolEngine {
           });
           return 'Opened Otto Settings.';
         }
+        const off = switchedOffPreview(this.store.getConfig(), panel);
+        if (off) return `${off.name} is a preview feature and it is switched off. The user can switch it on in Settings > Preview features (app_open_panel with panel "settings" and settingsSection "preview").`;
         this.onUiAction?.({ type: 'open_panel', panelId: panel as PanelId });
         return `Opened ${panel} panel.`;
       }

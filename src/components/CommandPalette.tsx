@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { AppThemeId } from '../../shared/types';
 import { useApp } from '../context/AppContext';
+import { switchedOffPreview } from '../../shared/featureStage';
 import { getApi } from '../lib/ipc';
 import { formatVoiceHotkey, useFocusTrap } from './dialogHelpers';
 
@@ -116,7 +117,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-mcp-hub',
-        label: 'Open MCP Server Marketplace',
+        label: 'Open MCP servers',
         subtitle: '1-click connect Blender, Playwright, Context7, DesktopCommander, OpenStreetMap, Serena & more',
         icon: <Wrench className="w-4 h-4 text-fuchsia-400" />,
         run: () => openSettings('marketplace'),
@@ -210,7 +211,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-models',
-        label: 'Open Model Hub',
+        label: 'Open Models',
         subtitle: 'Install or switch Ollama models & tune context size',
         icon: <Cpu className="w-4 h-4 text-violet-400" />,
         run: () => {
@@ -220,7 +221,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-training',
-        label: 'Open Training',
+        label: 'Open Training (Preview)',
         subtitle: 'Fine-tune a local model on your Otto history; Auto Train while idle',
         icon: <Cpu className="w-4 h-4 text-emerald-400" />,
         run: () => {
@@ -230,7 +231,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-boards',
-        label: 'Open Message Boards',
+        label: 'Open Boards (Preview)',
         subtitle: 'Shared boards Otto and its Ottobots join, post to and leave; @name wakes an Ottobot',
         icon: <MessagesSquare className="w-4 h-4 text-teal-400" />,
         run: () => {
@@ -240,7 +241,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-tools',
-        label: 'Open Tool Studio',
+        label: 'Open Tools',
         subtitle: 'Create or edit custom JS tools side-by-side with Ollama',
         icon: <Wrench className="w-4 h-4 text-amber-400" />,
         run: () => {
@@ -250,7 +251,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-graphify',
-        label: 'Open Graphify Knowledge Graph',
+        label: 'Open Graphify (Beta)',
         subtitle: 'Explore workspace symbols, imports, and long-term memories',
         icon: <Network className="w-4 h-4 text-fuchsia-400" />,
         run: () => {
@@ -276,7 +277,7 @@ export const CommandPalette: React.FC = () => {
       },
       {
         id: 'open-permissions',
-        label: 'Open Permissions & Safety',
+        label: 'Open Permissions',
         subtitle: 'Configure safety rules, system prompt, MCP servers, and connectors',
         icon: <Shield className="w-4 h-4 text-rose-400" />,
         run: () => {
@@ -284,12 +285,12 @@ export const CommandPalette: React.FC = () => {
           focusPanel('permissions');
         },
       },
-    ];
+    ].filter((c) => !(c.id.startsWith('open-') && switchedOffPreview(config, c.id.slice(5))));
   }, [
     activeSessionId,
     activeThreadId,
     api,
-    config?.voice?.hotkey,
+    config,
     continueInCodeMode,
     cycleThread,
     focusPanel,

@@ -15,6 +15,8 @@ import type {
   SplitNode,
 } from '../../shared/types';
 import { PANEL_CATALOG } from '../../shared/types';
+import { stageOfPanel, switchedOffPreview } from '../../shared/featureStage';
+import { StageBadge } from './StageBadge';
 import { useApp } from '../context/AppContext';
 import { PanelIcon } from './PanelIcon';
 
@@ -358,6 +360,7 @@ const DockPane: React.FC<DockPaneProps> = ({
   onApplyPreset,
   renderPanel,
 }) => {
+  const { config } = useApp();
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
@@ -505,7 +508,7 @@ const DockPane: React.FC<DockPaneProps> = ({
               <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-500">
                 Open Panel
               </div>
-              {ALL_PANEL_IDS.map((pid) => (
+              {ALL_PANEL_IDS.filter((pid) => !switchedOffPreview(config, pid)).map((pid) => (
                 <button
                   key={pid}
                   type="button"
@@ -518,6 +521,7 @@ const DockPane: React.FC<DockPaneProps> = ({
                 >
                   <PanelIcon panelId={pid} />
                   <span className="truncate">{PANEL_CATALOG[pid].title}</span>
+                  <StageBadge stage={stageOfPanel(pid)} />
                   {pane.tabs.includes(pid) && (
                     <span className="ml-auto text-[10px] text-zinc-500 shrink-0">open</span>
                   )}

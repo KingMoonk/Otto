@@ -3,6 +3,7 @@ import { Check, GraduationCap, Loader2, Play, Trash2, Wrench } from 'lucide-reac
 import type { FineTuneRun, FineTuneState } from '../../shared/types';
 import { baseModelLabel } from '../../shared/fineTune';
 import { useApp } from '../context/AppContext';
+import { isPreviewOn } from '../../shared/featureStage';
 import { getApi } from '../lib/ipc';
 import { useConfirmClick } from './dialogHelpers';
 
@@ -103,6 +104,8 @@ export const CustomModelsSection: React.FC = () => {
       setBusy(null);
     }
   };
+
+  if (!isPreviewOn(config, 'training') && rows.length === 0 && !training) return null;
 
   return (
     <section className="space-y-2">

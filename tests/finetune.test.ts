@@ -58,7 +58,7 @@ describe('training examples database', () => {
 });
 
 describe('Auto Train gating', () => {
-  function make(opts: { idle: number; battery?: boolean; busy?: boolean; enabled?: boolean; examples?: number }) {
+  function make(opts: { idle: number; battery?: boolean; busy?: boolean; enabled?: boolean; examples?: number; preview?: boolean }) {
     const dataDir = tmp();
     const traces = new TraceRecorder(dataDir);
     seed(traces, opts.examples ?? 60);
@@ -72,6 +72,7 @@ describe('Auto Train gating', () => {
     const config = {
       activeModel: 'qwen3.5:9b',
       ollamaBaseUrl: 'http://127.0.0.1:1',
+      previewFeatures: { training: opts.preview ?? true },
       intelligence: { autoTrain: { enabled: opts.enabled ?? true, idleMinutes: 20, minNewExamples: 50 } },
     };
     const ft = new FineTuner({
@@ -96,12 +97,13 @@ describe('Auto Train gating', () => {
     await tick(ft);
     expect(train).toHaveBeenCalledWith(expect.objectContaining({ auto: true }));
   });
-  it('waits while the user is active, on battery, mid-turn, disabled, or short on examples', async () => {
+  it('waits while the user is active, on battery, mid-turn, disabled, short on examples, or with the preview switched off', async () => {
     for (const o of [
       { idle: 60 },
       { idle: 25 * 60, battery: true },
       { idle: 25 * 60, busy: true },
       { idle: 25 * 60, enabled: false },
+      { idle: 25 * 60, preview: false },
       { idle: 25 * 60, examples: 10 },
     ]) {
       const { ft, train } = make(o);

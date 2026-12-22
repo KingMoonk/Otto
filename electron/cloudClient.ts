@@ -45,7 +45,7 @@ export class CloudFallbackClient {
   }): Promise<{ content: string; model: string }> {
     const { cloud, apiKey, messages, onToken, signal } = params;
     if (!apiKey) {
-      throw new Error('Cloud fallback API key is not configured. Add it in Permissions & Settings → Hybrid Cloud.');
+      throw new Error('Cloud fallback API key is not configured. Add it in Permissions → Hybrid Cloud.');
     }
 
     if (cloud.provider === 'anthropic') {

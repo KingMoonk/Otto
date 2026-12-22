@@ -33,6 +33,7 @@ import {
 } from '../../shared/defaults';
 import { estimateVramUsageGB } from '../../shared/models';
 import { useApp } from '../context/AppContext';
+import { StageBadge } from '../components/StageBadge';
 import { getApi } from '../lib/ipc';
 import {
   DraftField,
@@ -544,7 +545,8 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                     onChange={(e) => void updateConfig((c) => ({ ...c, safety: { ...c.safety, lockCommands: e.target.checked } }))}
                     className="accent-rose-500"
                   />
-                  <span>Lock commands to the project folder (experimental)</span>
+                  <span>Lock commands to the project folder</span>
+                  <StageBadge stage="preview" />
                 </label>
                 <p className="text-[11px] text-slate-400">
                   Windows stops Otto's commands from changing anything outside your project. They can still read files and use the internet, but cannot commit to Git or install programs globally. The first command in a big project takes a few seconds longer, and programs built in the project stay limited while this is on.

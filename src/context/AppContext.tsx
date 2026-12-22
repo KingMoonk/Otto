@@ -49,7 +49,8 @@ import type {
 } from '../../shared/types';
 import { chainAddThinking, chainAddTool, type AgentChainStep } from '../../shared/agentChain';
 import { findSlash } from '../../shared/slashCommands';
-import { dropUnknownPanels, getLayoutPreset, withSessionsPane } from '../../shared/defaults';
+import { dropUnknownPanels, getLayoutPreset, withoutPanels, withSessionsPane } from '../../shared/defaults';
+import { PREVIEW_FEATURES, isPreviewOn, switchedOffPreview } from '../../shared/featureStage';
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
 import { getApi } from '../lib/ipc';
@@ -1424,6 +1425,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const focusPanel = useCallback(
     (panelId: PanelId) => {
+      // A link to a feature that is switched off leads to its switch.
+      if (switchedOffPreview(configRef.current, panelId)) return openSettings('preview');
       setLayoutState((prev) => {
         const next = findPanelInLayout(prev, panelId)
           ? activatePanelInLayout(prev, panelId)
@@ -1432,8 +1435,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
     },
-    [api]
+    [api, openSettings]
   );
+
+  // Switching a preview feature off closes its panel.
+  const closedPreviewPanels = config
+    ? PREVIEW_FEATURES.filter((f) => f.panel && !isPreviewOn(config, f.id)).map((f) => f.panel as string).join()
+    : '';
+  useEffect(() => {
+    if (!closedPreviewPanels) return;
+    setLayoutState((prev) => {
+      const next = withoutPanels(prev, closedPreviewPanels.split(','));
+      if (next !== prev) void api.saveLayout(next);
+      return next;
+    });
+  }, [api, closedPreviewPanels]);
 
   const openSideChatSplit = useCallback(
     async (side: 'left' | 'right' | 'bottom' = 'right') => {

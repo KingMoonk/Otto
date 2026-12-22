@@ -6,7 +6,7 @@
 | --- | --- |
 | `Ctrl + Shift + Space` | Toggle floating real-time Voice Companion HUD (Whisper/Speech → Ollama → TTS) |
 | `Ctrl + K` | Open Global Command Palette |
-| `Ctrl + ,` | Open Settings, Themes & GitHub MCP Hub |
+| `Ctrl + ,` | Open Settings |
 | `Ctrl + Shift + M` | Toggle between Chat Mode and Code IDE Mode |
 | `F1` | Open In-App Field Manual & Architecture Guide |
 
