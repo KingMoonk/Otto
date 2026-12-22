@@ -143,6 +143,7 @@ const FAMILY: Record<string, ToolFamily> = {
   message_board: 'agent',
   horizon_update_plan: 'agent',
   ask_user_question: 'agent',
+  take_screenshot: 'app',
 };
 
 export function toolFamily(name: string): ToolFamily {
@@ -155,6 +156,25 @@ export function toolFamily(name: string): ToolFamily {
 export function toolSubject(tc: Pick<ToolCallRecord, 'name' | 'arguments'>): string {
   const a = tc.arguments || {};
   const str = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : '');
+  if (tc.name === 'interact_process') {
+    const acts = Array.isArray(a.actions)
+      ? (a.actions as unknown[]).map((x) => String(x).trim()).filter(Boolean)
+      : [];
+    const win = str('window').trim();
+    const preview = acts.slice(0, 3).join(' · ') + (acts.length > 3 ? ` (+${acts.length - 3})` : '');
+    const out = [preview, win ? `[${win}]` : ''].filter(Boolean).join(' ') || str('id');
+    return out.replace(/\s+/g, ' ').trim().slice(0, 140);
+  }
+  if (tc.name === 'check_process' || tc.name === 'stop_process') {
+    const id = str('id').trim();
+    const win = str('window').trim();
+    const out = [id, win ? `"${win}"` : '', a.screenshot === true ? 'screenshot' : ''].filter(Boolean).join(' · ');
+    return out.slice(0, 140);
+  }
+  if (tc.name === 'take_screenshot') {
+    const scr = a.screen !== undefined && a.screen !== null && String(a.screen).trim() !== '' ? `screen ${String(a.screen).trim()}` : 'screen';
+    return scr;
+  }
   if (Array.isArray(a.paths)) return (a.paths as unknown[]).map(String).slice(0, 3).join(', ');
   const v =
     str('path') ||

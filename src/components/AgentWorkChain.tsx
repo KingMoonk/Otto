@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './AgentWorkChain.css';
 import {
+  AlertTriangle,
   Brain,
+  Camera,
   CheckCircle2,
   ChevronRight,
   Code2,
@@ -10,6 +12,7 @@ import {
   FileText,
   Globe,
   Loader2,
+  Monitor,
   Network,
   PenLine,
   Search,
@@ -26,6 +29,12 @@ import {
   toolSubject,
   type AgentChainStep,
   type ToolFamily, type AgentTask } from '../../shared/agentChain';
+import {
+  isComputerUseTool,
+  parseComputerUseResult,
+  type ComputerUseBadge,
+  type ComputerUseSummary,
+} from '../lib/computerUseSummary';
 
 const FAMILY_ICON: Record<ToolFamily, React.ComponentType<{ className?: string }>> = {
   read: FileText,
@@ -102,6 +111,218 @@ function clip(text: string, max = 6000): string {
   return text.length > max ? `${text.slice(0, max)}\n… (${(text.length - max).toLocaleString()} more characters)` : text;
 }
 
+const BADGE_TONE: Record<ComputerUseBadge['tone'], string> = {
+  emerald: 'bg-emerald-500/12 text-emerald-200 border-emerald-500/30',
+  amber: 'bg-amber-500/14 text-amber-200 border-amber-500/35',
+  rose: 'bg-rose-500/14 text-rose-200 border-rose-500/35',
+  cyan: 'bg-cyan-500/12 text-cyan-200 border-cyan-500/30',
+};
+
+const STATE_TONE: Record<string, string> = {
+  disabled: 'bg-rose-500/15 text-rose-200 border-rose-500/30',
+  focused: 'bg-cyan-500/15 text-cyan-200 border-cyan-500/30',
+  selected: 'bg-cyan-500/15 text-cyan-200 border-cyan-500/30',
+  on: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/30',
+  'out of view': 'bg-amber-500/15 text-amber-200 border-amber-500/30',
+};
+
+const ComputerUseCard: React.FC<{ cu: ComputerUseSummary; rawResult: string }> = ({ cu, rawResult }) => {
+  const inlineControls = cu.controls.slice(0, 10);
+  const extraControls = cu.controls.slice(10);
+
+  return (
+    <div className="space-y-2">
+      {/* Header strip: window / process / screenshot pill */}
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        {cu.kind === 'screenshot' ? (
+          <Camera className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+        ) : (
+          <Monitor className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+        )}
+        {cu.windowTitle && <span className="font-medium text-slate-100 truncate max-w-[260px]">{cu.windowTitle}</span>}
+        {cu.badge && (
+          <span className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono ${BADGE_TONE[cu.badge.tone]}`}>
+            {cu.badge.text}
+          </span>
+        )}
+        {cu.postedInBackground && (
+          <span className="px-1.5 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-200 text-[10px]">
+            background input
+          </span>
+        )}
+        {cu.screenshotUnchanged && (
+          <span className="px-1.5 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-200 text-[10px]">
+            screen unchanged
+          </span>
+        )}
+      </div>
+
+      {/* Stopped early or refused callout */}
+      {cu.stopReason && (
+        <div
+          className={`rounded-lg border px-2.5 py-1.5 text-[11px] space-y-1 ${
+            cu.outcome === 'blocked'
+              ? 'border-rose-500/35 bg-rose-950/30 text-rose-100'
+              : 'border-amber-500/35 bg-amber-950/25 text-amber-100'
+          }`}
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{cu.stopReason}</span>
+          </div>
+          {cu.notDone.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px]">
+              <span className="text-slate-400">Not done:</span>
+              {cu.notDone.map((step, i) => (
+                <span key={`${step}-${i}`} className="px-1.5 py-0.5 rounded bg-black/35 border border-white/10 font-mono text-slate-200">
+                  {step}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {cu.skippedActions && (
+        <div className="text-[10.5px] text-amber-200/90 font-mono px-2 py-1 rounded bg-amber-500/10 border border-amber-500/20">
+          Skipped: {cu.skippedActions}
+        </div>
+      )}
+
+      {cu.newWindowOpened && (
+        <div className="text-[11px] text-cyan-100 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/25">
+          New window opened: <span className="font-mono font-medium">“{cu.newWindowOpened}”</span>
+        </div>
+      )}
+
+      {cu.pageError && (
+        <div className="text-[11px] text-rose-100 px-2.5 py-1.5 rounded-lg bg-rose-500/12 border border-rose-500/30 font-mono">
+          Page JS error: {cu.pageError}
+        </div>
+      )}
+
+      {cu.screenshotInfo && (
+        <div className="text-[11px] text-slate-300">{cu.screenshotInfo}</div>
+      )}
+
+      {/* Numbered UI Automation controls */}
+      {(cu.controls.length > 0 || cu.texts.length > 0 || cu.pageTexts.length > 0) && (
+        <div className="rounded-lg bg-black/30 border border-white/8 p-2 space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.12em] text-slate-400">
+            <span>
+              Controls{cu.controlsTitle ? ` · ${cu.controlsTitle}` : ''}
+            </span>
+            <span className="font-mono">
+              {cu.controls.length + cu.texts.length}
+              {cu.moreControlsCount ? ` (+${cu.moreControlsCount} more)` : ''}
+            </span>
+          </div>
+          {inlineControls.length > 0 && (
+            <ul className="space-y-1">
+              {inlineControls.map((c) => (
+                <li key={c.num} className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                  <span className="text-cyan-300 font-semibold shrink-0">#{c.num}</span>
+                  <span className="text-slate-400 shrink-0">{c.role}</span>
+                  <span className="text-slate-100 truncate max-w-[260px]">
+                    {c.name.startsWith('without a name') ? c.name : `“${c.name}”`}
+                  </span>
+                  {c.value !== undefined && c.value !== '' && (
+                    <span className="text-emerald-300/90 truncate max-w-[180px]">= “{c.value}”</span>
+                  )}
+                  {c.states.map((st) => (
+                    <span
+                      key={st}
+                      className={`px-1.5 py-0 rounded border text-[9.5px] ${
+                        STATE_TONE[st] || 'bg-white/5 text-slate-300 border-white/10'
+                      }`}
+                    >
+                      {st}
+                    </span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          )}
+          {extraControls.length > 0 && (
+            <details className="pt-0.5">
+              <summary className="text-[10.5px] text-cyan-300/80 hover:text-cyan-200 cursor-pointer select-none">
+                Show {extraControls.length} more controls
+              </summary>
+              <ul className="space-y-1 pt-1.5">
+                {extraControls.map((c) => (
+                  <li key={c.num} className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                    <span className="text-cyan-300 font-semibold shrink-0">#{c.num}</span>
+                    <span className="text-slate-400 shrink-0">{c.role}</span>
+                    <span className="text-slate-100 truncate max-w-[260px]">
+                      {c.name.startsWith('without a name') ? c.name : `“${c.name}”`}
+                    </span>
+                    {c.value !== undefined && c.value !== '' && (
+                      <span className="text-emerald-300/90 truncate max-w-[180px]">= “{c.value}”</span>
+                    )}
+                    {c.states.map((st) => (
+                      <span
+                        key={st}
+                        className={`px-1.5 py-0 rounded border text-[9.5px] ${
+                          STATE_TONE[st] || 'bg-white/5 text-slate-300 border-white/10'
+                        }`}
+                      >
+                        {st}
+                      </span>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {cu.texts.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
+              {cu.texts.slice(0, 12).map((t) => (
+                <span key={t.num} className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] font-mono text-slate-300">
+                  <span className="text-cyan-300/80">#{t.num}</span> {t.text}
+                </span>
+              ))}
+              {cu.texts.length > 12 && (
+                <span className="text-[10px] text-slate-500 self-center">+{cu.texts.length - 12} texts</span>
+              )}
+            </div>
+          )}
+          {cu.pageTexts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-white/5">
+              <span className="text-[9.5px] uppercase tracking-wider text-slate-500 mr-0.5">Page text:</span>
+              {cu.pageTexts.slice(0, 10).map((t, i) => (
+                <span key={`${t}-${i}`} className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-slate-300">
+                  {t}
+                </span>
+              ))}
+              {cu.pageTexts.length > 10 && (
+                <span className="text-[10px] text-slate-500">+{cu.pageTexts.length - 10} more</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Process metadata & stdout/stderr */}
+      {cu.processLine && (
+        <div className="text-[10.5px] font-mono text-slate-400">
+          {cu.processLine}
+          {cu.processCommand ? ` · ${cu.processCommand}` : ''}
+        </div>
+      )}
+      {cu.processOutput && (
+        <Block label="Program output" tone="text-slate-300">
+          {clip(cu.processOutput, 3000)}
+        </Block>
+      )}
+      {!cu.processOutput && !cu.controls.length && !cu.stopReason && !cu.screenshotInfo && rawResult && (
+        <Block label="Output" tone="text-slate-300">
+          {clip(rawResult, 3000)}
+        </Block>
+      )}
+    </div>
+  );
+};
+
 interface ToolDetailProps {
   tc: ToolCallRecord;
   workspacePath?: string;
@@ -115,7 +336,12 @@ const ToolDetail: React.FC<ToolDetailProps> = ({ tc, workspacePath, onOpenFile, 
   const a = tc.arguments || {};
   const result = tc.result || '';
   const img = inlineImage(result);
-  const failed = tc.status === 'error' || tc.status === 'denied' || /^(Edit failed|Error|File not found)/.test(result);
+  const cu = isComputerUseTool(tc.name) ? parseComputerUseResult(tc.name, result) : null;
+  const failed =
+    tc.status === 'error' ||
+    tc.status === 'denied' ||
+    cu?.outcome === 'blocked' ||
+    /^(Edit failed|Error|File not found)/.test(result);
   const filePath = typeof a.path === 'string' ? a.path : '';
   const fullPath =
     filePath && workspacePath && !/^([a-zA-Z]:[\\/]|\/)/.test(filePath)
@@ -178,6 +404,8 @@ const ToolDetail: React.FC<ToolDetailProps> = ({ tc, workspacePath, onOpenFile, 
         {result && <Block label="What Otto saw" tone={failed ? 'text-rose-300' : 'text-slate-300'}>{clip(result)}</Block>}
       </>
     );
+  } else if (cu) {
+    body = <ComputerUseCard cu={cu} rawResult={result} />;
   } else if (fam === 'run') {
     const cmd = typeof a.command === 'string' ? a.command : tc.name.replace(/_/g, ' ');
     body = (
@@ -324,8 +552,13 @@ const ToolStep: React.FC<
   const fam = toolFamily(tc.name);
   const Icon = FAMILY_ICON[fam];
   const running = tc.status === 'running' || tc.status === 'pending_approval';
+  const cu = !running && isComputerUseTool(tc.name) ? parseComputerUseResult(tc.name, tc.result) : null;
+  const partialStop = cu?.outcome === 'partial';
   const failed =
-    tc.status === 'error' || tc.status === 'denied' || /^(Edit failed|Error|File not found)/.test(tc.result || '');
+    tc.status === 'error' ||
+    tc.status === 'denied' ||
+    cu?.outcome === 'blocked' ||
+    /^(Edit failed|Error|File not found)/.test(tc.result || '');
   const subject = toolSubject(tc);
   const resultCount = tc.name === 'web_search' ? parseSearchResults(tc.result || '').length : 0;
 
@@ -342,12 +575,21 @@ const ToolStep: React.FC<
             {running ? (
               <Loader2 className="w-3.5 h-3.5 text-emerald-300 animate-spin shrink-0" />
             ) : (
-              <Icon className={`w-3.5 h-3.5 shrink-0 ${failed ? 'text-rose-300' : 'text-emerald-300/85'}`} />
+              <Icon
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  failed ? 'text-rose-300' : partialStop ? 'text-amber-300' : 'text-emerald-300/85'
+                }`}
+              />
             )}
             <span className={`font-mono font-medium shrink-0 ${running ? 'text-glimmer-active' : 'text-slate-100'}`}>{tc.name}</span>
             {subject && <span className="truncate text-slate-400 font-mono text-[10.5px] min-w-0">{subject}</span>}
           </button>
           {extra}
+          {cu?.badge && (
+            <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono shrink-0 ${BADGE_TONE[cu.badge.tone]}`}>
+              {cu.badge.text}
+            </span>
+          )}
           <span className="otto-chain-meta">
             {tc.status === 'pending_approval' && 'waiting for you · '}
             {resultCount > 0 && `${resultCount} results · `}
@@ -357,6 +599,8 @@ const ToolStep: React.FC<
           {!running &&
             (failed ? (
               <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            ) : partialStop ? (
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             ) : (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400/90 shrink-0" />
             ))}
