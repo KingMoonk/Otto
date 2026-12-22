@@ -34,6 +34,8 @@ export interface ProcessWindow {
   pid: number;
   processName: string;
   title: string;
+  /** Window handle, to pick one of several windows. */
+  hwnd?: number;
 }
 
 const MAX_OUTPUT = 12_000;
@@ -164,19 +166,20 @@ export class ProcessManager {
   /** The screenshot helper types, for warming the window host up early. */
   static readonly captureTypes = CAPTURE_TYPES;
 
-  async captureWindowPng(pid: number): Promise<{ b64: string; uniform: number; sig: string }> {
+  async captureWindowPng(pid: number, hwnd = 0): Promise<{ b64: string; uniform: number; sig: string }> {
     if (os.platform() !== 'win32') return { b64: '', uniform: 0, sig: '' };
-    const native = await runNativeCapture(pid);
+    const native = await runNativeCapture(pid, hwnd);
     if (native !== null) return native;
-    const body = `$h = [OttoProc]::MainWin(${Math.floor(pid)})
+    const body = `$h = [OttoProc]::PickWin(${Math.floor(pid)}, ${Math.floor(hwnd)})
 if ($h -eq [IntPtr]::Zero) { return }
+$oldDpi = [OttoProc]::MatchDpi($h)
 $r = New-Object OttoWin+RECT
 [void][OttoWin]::GetWindowRect($h, [ref]$r)
 $w = $r.R - $r.L; $hh = $r.B - $r.T
 if ($w -le 0 -or $hh -le 0) { return }
 $bmp = New-Object System.Drawing.Bitmap $w, $hh
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-$dc = $g.GetHdc(); [void][OttoWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc)
+$dc = $g.GetHdc(); [void][OttoWin]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); [OttoProc]::SetDpi($oldDpi)
 $scale = [Math]::Min(1.0, 1024.0 / [Math]::Max($w, $hh))
 $out = New-Object System.Drawing.Bitmap ([int]($w * $scale)), ([int]($hh * $scale))
 $g2 = [System.Drawing.Graphics]::FromImage($out); $g2.DrawImage($bmp, 0, 0, $out.Width, $out.Height)
@@ -219,6 +222,26 @@ $g.Dispose(); $g2.Dispose(); $bmp.Dispose(); $out.Dispose()`;
     });
   }
 
+  /**
+   * After input: waits until the window has reacted and stopped changing. A window that keeps moving
+   * (a game) is not waited for beyond 0.7 s; one that has not reacted yet gets up to 2 s.
+   */
+  async settleWindow(id: string, win: ProcessWindow, before: string): Promise<void> {
+    const start = Date.now();
+    let last = '';
+    for (;;) {
+      await this.settle(id, 250);
+      if (this.get(id)?.exitCode !== null) return;
+      const { sig } = await this.captureWindowPng(win.pid, win.hwnd);
+      const waited = Date.now() - start;
+      if (!sig) return waited < 700 ? this.settle(id, 700 - waited) : undefined;
+      const reacted = signatureChange(before, sig) !== 0;
+      if (reacted && signatureChange(last, sig) === 0) return;
+      if (waited >= (reacted ? 700 : 2000)) return;
+      last = sig;
+    }
+  }
+
   /** Waits up to `ms`, returning early if the process exits. */
   async settle(id: string, ms: number): Promise<void> {
     const end = Date.now() + ms;
@@ -234,7 +257,7 @@ function parseWindowLines(stdout: string): ProcessWindow[] {
     .split(/\r?\n/)
     .map((l) => l.split('\t'))
     .filter((p) => p.length >= 3 && p[2].trim())
-    .map(([pid, name, title]) => ({ pid: Number(pid), processName: name, title: title.trim() }));
+    .map(([pid, name, title, hwnd]) => ({ pid: Number(pid), processName: name, title: title.trim(), ...(Number(hwnd) ? { hwnd: Number(hwnd) } : {}) }));
 }
 
 /** PowerShell wraps stderr of a hidden shell in CLIXML: keep the text, drop the markup. */
@@ -252,6 +275,13 @@ export function cleanProcessOutput(out: string): string {
       )
       .replace(/^\[[\d:/.]+:(?:ERROR|WARNING):(?:cache_util_win|disk_cache|gpu_disk_cache|network_service_instance_impl|gpu_process_host|gpu_init|command_buffer_proxy_impl|shared_image)[^\n]*\n?/gm, '')
   );
+}
+
+/** The open window whose title is `wanted` (or contains it); the main one when nothing is asked for. */
+export function pickWindow(windows: ProcessWindow[], wanted: string): ProcessWindow | undefined {
+  const t = wanted.trim().toLowerCase();
+  if (!t) return windows[0];
+  return windows.find((w) => w.title.toLowerCase() === t) || windows.find((w) => w.title.toLowerCase().includes(t));
 }
 
 /** The text a tool returns about a managed process. */

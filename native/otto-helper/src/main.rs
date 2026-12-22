@@ -2,8 +2,8 @@
 //! - `search <root> <query> [--glob <pat>] [--max <n>] [--max-bytes <n>]`
 //! - `index <root> [--max-files <n>] [--max-bytes <n>]`
 //! - `windows <pid> [pid...]` (Windows only)
-//! - `capture <pid>` (Windows only)
-//! - `input <pid> <actions_b64> [mode]` (Windows only)
+//! - `capture <pid> [window_handle]` (Windows only)
+//! - `input <pid> <actions_b64> [mode] [window_handle]` (Windows only)
 //! - `os <key|list-windows|window|minimize-all> ...` (Windows only)
 //! - `orphans <parent_pid> [since_filetime_utc]` (Windows only)
 //! - `lock ... -- <command>` / `mark <dir>` / `unlock <dir>`: run a command that can only write to given folders (Windows only)

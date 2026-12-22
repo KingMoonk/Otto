@@ -100,12 +100,13 @@ export async function runNativeWindows(pids: number[]): Promise<string | null> {
 
 /** Native Win32 PrintWindow screenshot + uniformity + 48x36 hex signature. */
 export async function runNativeCapture(
-  pid: number
+  pid: number,
+  hwnd = 0
 ): Promise<{ b64: string; uniform: number; sig: string } | null> {
   if (os.platform() !== 'win32') return null;
   const helper = findNativeHelper();
   if (!helper) return null;
-  const out = await execHelper(helper, ['capture', String(Math.floor(pid))], {
+  const out = await execHelper(helper, ['capture', String(Math.floor(pid)), String(Math.floor(hwnd))], {
     timeoutMs: 15_000,
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -125,18 +126,28 @@ export async function runNativeCapture(
   return /^[A-Za-z0-9+/=]{200,}$/.test(b64) ? { b64, uniform, sig } : { b64: '', uniform: 0, sig: '' };
 }
 
-/** Native Win32 SendInput / PostMessageW action runner. */
+/**
+ * Native Win32 SendInput / PostMessageW action runner. Null only when nothing was sent: a run that
+ * broke off half-way must not be repeated through the PowerShell fallback.
+ */
 export async function runNativeInput(
   pid: number,
   b64Actions: string,
-  mode?: string
+  opts: { hwnd?: number; mode?: string; timeoutMs?: number } = {}
 ): Promise<string | null> {
   if (os.platform() !== 'win32') return null;
   const helper = findNativeHelper();
   if (!helper) return null;
-  const args = ['input', String(Math.floor(pid)), b64Actions];
-  if (mode) args.push(mode);
-  return execHelper(helper, args, { timeoutMs: 60_000 });
+  const args = ['input', String(Math.floor(pid)), b64Actions, opts.mode ?? '', String(Math.floor(opts.hwnd ?? 0))];
+  return new Promise((resolve) => {
+    execFile(helper, args, { windowsHide: true, timeout: opts.timeoutMs ?? 60_000 }, (err, stdout) => {
+      if (!err) return resolve(String(stdout || ''));
+      // Could not start (a text code like ENOENT), or refused the list before sending anything (exit 1).
+      const code = (err as { code?: string | number }).code;
+      if (typeof code === 'string' || code === 1) return resolve(null);
+      resolve(err.killed ? 'the input took too long and was stopped part-way' : 'the input helper stopped part-way');
+    });
+  });
 }
 
 /** Native Win32 OS control subcommands (`key`, `list-windows`, `window`, `minimize-all`). */
