@@ -14,6 +14,7 @@ import {
   type FeatureCheck,
 } from './featureChecks';
 import { changedSince, checkWebPages, isCodeFile, isTestFile } from './finishChecks';
+import { buildRequirementNudge, uncheckedRequirements } from './requirementCheck';
 import { checkWebPagesRuntime } from './webRuntimeCheck';
 import type { HorizonLedger } from './horizonLedger';
 
@@ -21,7 +22,7 @@ import type { HorizonLedger } from './horizonLedger';
  * Finish-Gate Pipeline for `AgentRunner`:
  * Evaluates all completion guards in priority order whenever the model emits no tool calls and
  * tries to conclude a turn (crashed app, uninspected GUI, unanswered Ottobot question, broken
- * web page static/runtime checks, unrun tests, observed failures, stale-code retest, untested
+ * web page static/runtime checks, unrun tests, unchecked requirements, observed failures, stale-code retest, untested
  * features, unasked permission prompts, unclosed running app, unresolved compiler diagnostics).
  * Extracted from `agentRunner.ts` so every gate is cleanly unit-testable in isolation.
  */
@@ -31,6 +32,7 @@ export interface FinishGateCounters {
   questionNudged: boolean;
   pageCheckNudges: number;
   testRunNudged: boolean;
+  requirementsNudged: boolean;
   failureNudged: boolean;
   retestNudged: boolean;
   featureNudges: number;
@@ -45,6 +47,7 @@ export function createFinishGateCounters(): FinishGateCounters {
     questionNudged: false,
     pageCheckNudges: 0,
     testRunNudged: false,
+    requirementsNudged: false,
     failureNudged: false,
     retestNudged: false,
     featureNudges: 0,
@@ -65,6 +68,10 @@ export interface FinishGateInput {
   workspacePath: string;
   turnStartedAt: number;
   lastTestRunAt: number;
+  /** When the model last ran a check it wrote itself this turn (0: never). */
+  lastOwnCheckAt?: number;
+  /** Setting: ask for a check of every requirement before finishing. */
+  requirementCheckGate?: boolean;
   launchState: LaunchState;
   sawProgram: boolean;
   lookedAtProgram: boolean;
@@ -140,7 +147,7 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
     };
   }
 
-  if (!inp.readOnly && inp.hasTools && (c.pageCheckNudges < 2 || !c.testRunNudged) && step < budgetCap - 2 && inp.workspacePath) {
+  if (!inp.readOnly && inp.hasTools && (c.pageCheckNudges < 2 || !c.testRunNudged || !c.requirementsNudged) && step < budgetCap - 2 && inp.workspacePath) {
     const changed = changedSince(inp.workspacePath, inp.turnStartedAt);
     let pageIssues = c.pageCheckNudges < 2 ? checkWebPages(inp.workspacePath, changed) : [];
     if (pageIssues.length === 0 && c.pageCheckNudges < 2) {
@@ -170,7 +177,9 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
         }
       })
     );
-    if (!c.testRunNudged && tests.length > 0 && lastCodeChange > inp.lastTestRunAt) {
+    // The project's own tests count too, also when the model left those files alone.
+    const hasTests = tests.length > 0 || (inp.requirementCheckGate && lastCodeChange > 0 && changedSince(inp.workspacePath, 0).some(isTestFile));
+    if (!c.testRunNudged && hasTests && lastCodeChange > inp.lastTestRunAt) {
       c.testRunNudged = true;
       return {
         action: 'nudge',
@@ -178,8 +187,30 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
         extraSteps: 3,
         logWarn: `${stepModel} tried to finish without running the tests after the last change — nudging`,
         status: 'The tests have not run since the last change — asking Otto to run them...',
-        nudgePrompt: `[HARNESS] Before you finish: the code changed after the tests last ran${inp.lastTestRunAt ? '' : ' (they never ran this turn)'}. Run them now (${tests.slice(0, 3).join(', ')}) and fix any failure, then report the real result.`,
+        nudgePrompt: `[HARNESS] Before you finish: the code changed after the tests last ran${inp.lastTestRunAt ? '' : ' (they never ran this turn)'}. Run them now${tests.length ? ` (${tests.slice(0, 3).join(', ')})` : ''} and fix any failure, then report the real result.`,
       };
+    }
+
+    // One round at most, and only with room left to act on it.
+    if (inp.requirementCheckGate && inp.editedAnyFile && !inp.sawProgram && !c.requirementsNudged && step < budgetCap - 8) {
+      const open = uncheckedRequirements({
+        prompt: userPrompt,
+        changed,
+        lastCodeChange,
+        lastTestRunAt: inp.lastTestRunAt,
+        lastOwnCheckAt: inp.lastOwnCheckAt ?? 0,
+      });
+      if (open.length > 0) {
+        c.requirementsNudged = true;
+        return {
+          action: 'nudge',
+          reason: 'unchecked_requirements',
+          extraSteps: 6,
+          logWarn: `${stepModel} tried to finish without checking ${open.length} requirement(s) itself — nudging`,
+          status: 'Asking Otto to check everything you asked for...',
+          nudgePrompt: buildRequirementNudge(open),
+        };
+      }
     }
   }
 

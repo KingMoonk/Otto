@@ -1331,6 +1331,8 @@ export interface IntelligenceConfig {
   astPrefetchEnabled?: boolean;
   /** Numbered buttons and fields of a program's window, for clicking them by number. */
   windowControlList?: boolean;
+  /** Before finishing, ask for a check of every requirement in the request that was not tested. */
+  requirementCheckGate?: boolean;
   kvCacheStablePrefix?: boolean;
   compressToolOutputs?: boolean;
   stuckStepEscalation?: boolean;

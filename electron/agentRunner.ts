@@ -94,6 +94,7 @@ import { ageOldToolResultsInMessages, compactTurnMessagesIfNeeded, HorizonLedger
 import { buildAstPrefetchBlock } from './astPrefetch';
 import { describeToolStatus, shortModelName } from '../shared/liveStatus';
 import { changedSince, checkWebPages, isTestCommand } from './finishChecks';
+import { isOwnCheck } from './requirementCheck';
 import { createFinishGateCounters, evaluateFinishGate } from './agentFinishGate';
 import { preExecuteParallelReadBatch } from './agentToolBatch';
 import { compressToolOutput, getDefaultSpillDir, spillToolOutputToFile } from './toolOutputCompressor';
@@ -1189,6 +1190,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     const turnStartedAt = Date.now() - 1000;
     /** When a test command last ran this turn (0: never). */
     let lastTestRunAt = 0;
+    /** When a check the model wrote itself last ran this turn (0: never). */
+    let lastOwnCheckAt = 0;
     /** Ollama's real prompt size over our estimate, from the last step (1 until known). */
     let promptScale = 1;
     // True when the last executed step ended with tool results the model never got to see
@@ -1796,6 +1799,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           workspacePath: config.workspacePath,
           turnStartedAt,
           lastTestRunAt,
+          lastOwnCheckAt,
+          requirementCheckGate: config.intelligence.requirementCheckGate !== false,
           launchState,
           sawProgram,
           lookedAtProgram,
@@ -2003,6 +2008,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           }
           if (call.name === 'interact_process' || (call.name === 'check_process' && callArgs.screenshot === true)) justTested = true;
           if (call.name === 'run_tests' || (call.name === 'run_shell' && isTestCommand(String(callArgs.command || '')))) lastTestRunAt = Date.now();
+          if (call.name === 'run_shell' && isOwnCheck(String(callArgs.command || ''), changedSince(config.workspacePath, turnStartedAt))) lastOwnCheckAt = Date.now();
           const pageErr = /The page's JavaScript failed: ([^\n]*?)\. Code after/.exec(execRes.result);
           if (pageErr && (launchName === 'start_process' || call.name === 'check_process' || call.name === 'interact_process')) {
             failureSeen = `The page's JavaScript failed: ${pageErr[1]}`;
