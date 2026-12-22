@@ -60,7 +60,7 @@ it('sees that a run tested nothing', () => {
     fs.writeFileSync(path.join(root, 'src', 'inline.mjs'), "import { test } from 'node:test';\ntest('a', () => {});\n");
     fs.writeFileSync(path.join(root, 'check.mjs'), "import assert from 'node:assert';\nassert.equal(1, 1);\n");
     fs.writeFileSync(path.join(root, 'test', 'ver.test.mjs'), '');
-    for (const cmd of ['node --test src/ver.mjs', 'node --test "src\\ver.mjs" 2>&1 | Select-Object -First 5', 'cd src; node --test ver.mjs', 'node --test src/v*.mjs']) {
+    for (const cmd of ['node --test src/ver.mjs', 'node --test "src/ver.mjs" 2>&1 | Select-Object -First 5', ...(process.platform === 'win32' ? ['node --test src\\ver.mjs'] : []), 'cd src; node --test ver.mjs', 'node --test src/v*.mjs']) {
       expect(filesWithoutTests(cmd, root), cmd).toEqual(['src/ver.mjs']);
     }
     for (const cmd of ['node --test', 'node --test test/ver.test.mjs', 'node --test src/ver.mjs test/ver.test.mjs', 'node --test src/inline.mjs', 'node --test check.mjs', 'node --test src/gone.mjs', 'node src/ver.mjs', 'npm test']) {
