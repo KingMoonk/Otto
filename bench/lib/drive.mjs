@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,11 +48,7 @@ export async function openApp(dir, command = 'powershell -NoProfile -ExecutionPo
         }
       }
     },
-    /** Asks first: the program then finishes, and records, what it is still doing. */
     async close() {
-      const win = await window().catch(() => null);
-      if (win) await new Promise((done) => execFile('taskkill', ['/PID', String(win.pid)], { windowsHide: true }, () => done()));
-      await pm.settle(rec.id, 5000);
       pm.stopAll();
       await pm.settle(rec.id, 3000);
     },
