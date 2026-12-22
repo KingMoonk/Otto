@@ -128,12 +128,16 @@ export function uncheckedRequirements(inp: {
   return found.length >= 2 ? found : [];
 }
 
+/**
+ * Asks for printed results, not for tests: asked for tests, a 4B model worked out expected values wrongly,
+ * then broke correct code to match them or dismissed a real failure as one more bad test.
+ */
 export function buildRequirementNudge(requirements: string[]): string {
   return (
     '[HARNESS] Before you finish: the tests that were already there passing does not show that everything asked for works. You have not checked these yourself:\n' +
     `${requirements.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n` +
-    'Write one short test file next to the existing tests (or a script) with at least one exact example per point: the input, and the result the request calls for. Include the edge cases it names. ' +
-    'Work out each expected result from the request, not from what the code returns now. Run it, fix the code where it is wrong, and run it again. If the project has no tests, delete the script afterwards. ' +
-    'Then give your final answer, and say plainly if a point does not work or could not be checked.'
+    'Write one short script that uses the changed code and prints, for each point, the input and what really comes back (or the error). Include every example and edge case the request names. Print only: do not write expected values or assertions into it. ' +
+    'Run it once and compare each printed result with the words of the request. Where a result contradicts the request, fix the code and run the script again. Where it matches, leave the code as it is. ' +
+    'Delete the script afterwards. Then give your final answer, and say plainly if a point does not work or could not be checked.'
   );
 }
