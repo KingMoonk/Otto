@@ -25,6 +25,8 @@ export type InputAction =
   /** In wheel notches: dy > 0 is down, dx > 0 is right. Without x/y: the middle of the window. */
   | { t: 'scroll'; x?: number; y?: number; dx: number; dy: number; on?: ControlRef }
   | { t: 'text'; text: string }
+  /** Replaces everything in a text box. */
+  | { t: 'fill'; text: string; x?: number; y?: number; on?: ControlRef }
   | { t: 'wait'; ms: number };
 
 const NAMED_KEYS: Record<string, number> = {
@@ -87,6 +89,23 @@ function parseControlRef(raw: string): ControlRef | null {
 
 const describeRef = (r: ControlRef): string => (r.number ? `#${r.number}${r.name ? ` (${r.name})` : ''}` : `"${r.name}"`);
 
+/** `fill #1 new text`, `fill "Your name" new text`, `fill 100 70 new text`, or {type:"fill", target, text}. */
+function parseFill(rest: string, a: Record<string, unknown>): InputAction | null {
+  const m = /^(#\s*\d{1,3}|["\u201c][^"\u201d]+["\u201d]|'[^']+'|(\d+)[\s,]+(\d+))(?:\s*[:=]\s*|\s+(?:with\s+)?|$)([\s\S]*)$/i.exec(rest);
+  if (m) {
+    const text = m[4].slice(0, 2000);
+    if (m[2]) return { t: 'fill', x: Number(m[2]), y: Number(m[3]), text };
+    const on = parseControlRef(m[1]);
+    return on && { t: 'fill', on, text };
+  }
+  if (a.text === undefined && a.value === undefined) return null;
+  const text = String(a.text ?? a.value ?? '').slice(0, 2000);
+  if (isNum(a.x) && isNum(a.y)) return { t: 'fill', x: num(a.x), y: num(a.y), text };
+  const target = a.target ?? a.control ?? a.element ?? a.name;
+  const on = parseControlRef(typeof target === 'number' ? `#${target}` : String(target ?? ''));
+  return on && { t: 'fill', on, text };
+}
+
 /** Fills in what each "#number" stands for in the list the model was shown. */
 export function resolveNumbers(actions: InputAction[], shown: WindowControl[]): { problem: string } | null {
   for (const a of actions) {
@@ -117,6 +136,8 @@ export function describeAction(a: InputAction): string {
       const at = a.on ? `${describeRef(a.on)} ` : a.x === undefined ? '' : `${a.x} ${a.y} `;
       return `scroll ${at}${a.dy ? `${a.dy > 0 ? 'down' : 'up'} ${Math.abs(a.dy)}` : `${a.dx > 0 ? 'right' : 'left'} ${Math.abs(a.dx)}`}`;
     }
+    case 'fill':
+      return `fill ${a.on ? describeRef(a.on) : `${a.x} ${a.y}`} ${a.text.length > 30 ? `${a.text.slice(0, 27)}...` : a.text}`;
     case 'text':
       return `type ${a.text.length > 30 ? `${a.text.slice(0, 27)}...` : a.text}`;
     default:
@@ -202,7 +223,11 @@ export function parseInputActions(raw: unknown): { actions: InputAction[]; probl
       .replace(/^(left_?|l_?)(?=down|up|click|button)/, '')
       .replace(/_/g, '')
       .replace(/^button(down|up)$/, '$1');
-    if (base.startsWith('scroll')) {
+    if (base === 'fill' || base === 'settext') {
+      const f = parseFill(words, a);
+      if (f) actions.push(f);
+      else problems.push(`"${JSON.stringify(item)}": say which text box: "fill #3 new text"`);
+    } else if (base.startsWith('scroll')) {
       const s = parseScroll(type, words, a);
       if (s) actions.push(s);
       else problems.push(`"${JSON.stringify(item)}": say how to scroll: "scroll X Y down 3"`);
@@ -254,7 +279,7 @@ export function parseInputActions(raw: unknown): { actions: InputAction[]; probl
       // "wait 1" / "wait 2" mean seconds: nobody waits 1 ms on purpose.
       actions.push({ t: 'wait', ms: Math.min(5000, Math.max(0, v < 20 ? v * 1000 : v)) });
     } else {
-      problems.push(`"${JSON.stringify(item)}": unknown action (use click, rightclick, doubleclick, drag, scroll, key, type, wait)`);
+      problems.push(`"${JSON.stringify(item)}": unknown action (use click, rightclick, doubleclick, drag, scroll, key, type, fill, wait)`);
     }
   }
   return { actions, problems };
@@ -504,7 +529,7 @@ export function inputReport(title: string, actions: InputAction[], r: InputResul
 
 /** Longest the actions can take, so a long list is not cut off half-way. */
 const inputTimeout = (actions: InputAction[]): number =>
-  40_000 + actions.reduce((ms, a) => ms + (a.t === 'wait' ? a.ms + 100 : a.t === 'text' ? a.text.length * 40 + 100 : a.t === 'key' ? 250 : 'on' in a && a.on ? 8000 : 2500), 0);
+  40_000 + actions.reduce((ms, a) => ms + (a.t === 'wait' ? a.ms + 100 : a.t === 'text' || a.t === 'fill' ? a.text.length * 40 + 9000 : a.t === 'key' ? 250 : 'on' in a && a.on ? 8000 : 2500), 0);
 
 /** Sends the actions to a window of process `pid`: the one with handle `hwnd`, else its main one. */
 export async function sendWindowInput(pid: number, actions: InputAction[], hwnd = 0): Promise<InputResult> {
@@ -519,7 +544,7 @@ export async function sendWindowInput(pid: number, actions: InputAction[], hwnd 
   const timeoutMs = inputTimeout(actions);
   const nativeOut = await runNativeInput(pid, b64, { hwnd, timeoutMs });
   if (nativeOut !== null) return readInputResult(nativeOut, actions.length);
-  if (actions.some((a) => 'on' in a && a.on)) return { ok: false, done: 0, posted: false, why: 'controls cannot be picked here: use coordinates from the screenshot' };
+  if (actions.some((a) => a.t === 'fill' || ('on' in a && a.on))) return { ok: false, done: 0, posted: false, why: 'picking controls and fill need the native helper, which is missing: use "click X Y" and "type TEXT"' };
   const hosted = await psHost.run(
     `$env:OTTO_INPUT_B64='${b64}'; $env:OTTO_INPUT_PID='${Math.floor(pid)}'; $env:OTTO_INPUT_HWND='${Math.floor(hwnd)}'; $env:OTTO_INPUT_MODE='';\n${IN_BODY}`,
     timeoutMs,

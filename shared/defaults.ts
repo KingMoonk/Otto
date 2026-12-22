@@ -203,7 +203,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
         actions: {
           type: 'array',
           description:
-            'Steps in order, as strings: "click #3" (control 3 of the list), "click X Y", "rightclick X Y", "doubleclick X Y", "drag X1 Y1 X2 Y2", "rightdrag X1 Y1 X2 Y2", "scroll X Y down 3" (or up, left, right), "key NAME" (a-z, 0-9, space, enter, esc, tab, backspace, left, right, up, down, f1-f12; "key ctrl+s" for a combination; "key left*20" presses it 20 times), "type TEXT", "wait MS"',
+            'Steps in order, as strings: "click #3" (control 3 of the list), "click X Y", "rightclick X Y", "doubleclick X Y", "drag X1 Y1 X2 Y2", "rightdrag X1 Y1 X2 Y2", "scroll X Y down 3" (or up, left, right), "key NAME" (a-z, 0-9, space, enter, esc, tab, backspace, left, right, up, down, f1-f12; "key ctrl+s" for a combination; "key left*20" presses it 20 times), "type TEXT", "fill #3 TEXT" (replaces what is in text box 3), "wait MS"',
         },
         window: { type: 'string', description: 'Title of the window to use when several are open, e.g. a dialog (default: the main one)' },
       },

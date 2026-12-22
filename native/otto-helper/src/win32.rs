@@ -568,6 +568,8 @@ enum Action {
     /// In wheel notches: `dy` > 0 is down, `dx` > 0 is right.
     Scroll { at: Place, dx: i32, dy: i32 },
     Text { text: String },
+    /// Replace everything in a text box.
+    Fill { at: Place, text: String },
     Wait { ms: u64 },
 }
 
@@ -746,6 +748,7 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
             "key" => actions.push(Action::Key { vk, mods }),
             "scroll" => actions.push(Action::Scroll { at, dx, dy }),
             "text" => actions.push(Action::Text { text }),
+            "fill" => actions.push(Action::Fill { at, text }),
             "wait" => actions.push(Action::Wait { ms }),
             other => return Err(format!("unknown action \"{other}\"")),
         }
@@ -997,21 +1000,21 @@ impl Target {
                 let half = |v: i32| (v as f64 * self.scale / 2.0) as i32;
                 self.point(half(self.size.0), half(self.size.1))
             }
-            Place::Control { id, role, name } => self.control(id, role, name),
+            Place::Control { id, role, name } => self.control(id, role, name).map(|(at, _)| at),
         }
     }
 
     /// Finds the control now, not where it was in the last list: earlier steps may have moved it.
-    fn control(&self, id: &str, role: &str, name: &str) -> Result<(i32, i32), String> {
+    fn control(&self, id: &str, role: &str, name: &str) -> Result<((i32, i32), crate::controls::Control), String> {
         let mut why = String::new();
         // The step before may still be opening what this one needs.
         for attempt in 0..6 {
             if attempt > 0 {
                 thread::sleep(Duration::from_millis(250));
             }
-            let all = crate::controls::read(self.top, attempt == 0 && is_chromium(self.top)).map_err(|e| e.message())?;
+            let mut all = crate::controls::read(self.top, attempt == 0 && is_chromium(self.top)).map_err(|e| e.message())?;
             let c = match crate::controls::find(&all, id, role, name) {
-                Ok(c) => c,
+                Ok(i) => all.swap_remove(i),
                 Err(e) => {
                     why = e;
                     continue;
@@ -1026,12 +1029,12 @@ impl Target {
                 c.scroll_into_view();
                 continue;
             }
-            let r = control_rect(self.top, c);
+            let r = control_rect(self.top, &c);
             let (sx, sy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
             if self.real && !self.reaches(sx, sy) {
                 return Err(format!("another program's window covers {}", c.describe()));
             }
-            return Ok((sx, sy));
+            return Ok(((sx, sy), c));
         }
         Err(why)
     }
@@ -1209,6 +1212,28 @@ impl Target {
         Ok(())
     }
 
+    /// Sets the text directly where the control allows it, else selects what is there and types over it.
+    fn fill(&self, at: &Place, text: &str) -> Result<(), String> {
+        if let Place::Control { id, role, name } = at {
+            let (_, c) = self.control(id, role, name)?;
+            if c.set_text(text)? {
+                return Ok(());
+            }
+            if c.role != "text box" {
+                return Err(format!("{} did not take that text", c.describe()));
+            }
+        }
+        if !self.real {
+            return Err("replacing text here needs the window in front, and Windows did not allow that".into());
+        }
+        self.click(at, false, false)?;
+        // Not Ctrl+A: older Windows text boxes ignore it.
+        self.key(0x24, 1)?;
+        self.key(0x23, 1 | 2)?;
+        self.key(0x2E, 0)?;
+        self.text(text)
+    }
+
     fn text(&self, text: &str) -> Result<(), String> {
         let posted_to = if self.real { std::ptr::null_mut() } else { self.middle().0 };
         for (typed, ch) in text.chars().enumerate() {
@@ -1278,6 +1303,7 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
             Action::Scroll { ref at, dx, dy } => target.scroll(at, dx, dy),
             Action::Key { vk, mods } => target.key(vk, mods),
             Action::Text { ref text } => target.text(text),
+            Action::Fill { ref at, ref text } => target.fill(at, text),
             Action::Wait { ms } => {
                 thread::sleep(Duration::from_millis(ms));
                 Ok(())

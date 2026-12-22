@@ -2,7 +2,7 @@
 //! so a model can pick a control by number instead of guessing pixels. Programs that draw everything
 //! themselves (games, most of tkinter) expose nothing here.
 
-use windows::core::{Interface, Result};
+use windows::core::{Interface, Result, BSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, SAFEARRAY, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound};
@@ -35,6 +35,31 @@ impl Control {
         }
     }
 
+    /// Replaces the control's whole text. False when it can't be set this way (or did not take it).
+    pub fn set_text(&self, text: &str) -> std::result::Result<bool, String> {
+        let same = |a: &str| a.replace("\r\n", "\n") == text.replace("\r\n", "\n");
+        unsafe {
+            let Ok(p) = self.element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) else { return Ok(false) };
+            if p.CurrentIsReadOnly().is_ok_and(|b| b.as_bool()) {
+                return Err(format!("{} is read-only", self.describe()));
+            }
+            if p.SetValue(&BSTR::from(text)).is_err() {
+                return Ok(false);
+            }
+            if self.element.CurrentIsPassword().is_ok_and(|b| b.as_bool()) {
+                return Ok(true);
+            }
+            // The program applies it in its own time.
+            for _ in 0..10 {
+                if p.CurrentValue().is_ok_and(|v| same(&v.to_string())) {
+                    return Ok(true);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        Ok(false)
+    }
+
     pub fn describe(&self) -> String {
         format!("{} \"{}\"", self.role, self.name)
     }
@@ -42,30 +67,32 @@ impl Control {
 
 /// The control with this id; if it was rebuilt since (web pages do that), or without an id, the only
 /// one with that name. `role` narrows down which.
-pub fn find<'a>(all: &'a [Control], id: &str, role: &str, name: &str) -> std::result::Result<&'a Control, String> {
-    if let Some(c) = all.iter().find(|c| !id.is_empty() && c.id == id) {
-        return Ok(c);
+pub fn find(all: &[Control], id: &str, role: &str, name: &str) -> std::result::Result<usize, String> {
+    if let Some(i) = all.iter().position(|c| !id.is_empty() && c.id == id) {
+        return Ok(i);
     }
     let wanted = name.trim().to_lowercase();
     if wanted.is_empty() {
         return Err("that control is no longer there".into());
     }
-    let fits = |c: &&Control| role.is_empty() || c.role == role;
-    let exact = |c: &&Control| c.name.trim().to_lowercase() == wanted;
-    let partly = |c: &&Control| c.name.to_lowercase().contains(&wanted);
-    let is_text = |c: &&Control| c.role == "text";
     // A label often has the same name as the field it belongs to: the field is meant.
-    let tries: [Vec<&Control>; 4] = [
-        all.iter().filter(fits).filter(exact).filter(|c| !is_text(c)).collect(),
-        all.iter().filter(fits).filter(exact).collect(),
-        all.iter().filter(fits).filter(partly).filter(|c| !is_text(c)).collect(),
-        all.iter().filter(fits).filter(partly).collect(),
-    ];
-    match tries.into_iter().find(|t| !t.is_empty()) {
-        None => Err(format!("there is no control called \"{}\"", name.trim())),
-        Some(t) if t.len() == 1 => Ok(t[0]),
-        Some(t) => Err(format!("{} controls match \"{}\": use the #number of the right one", t.len(), name.trim())),
+    for (exact, texts) in [(true, false), (true, true), (false, false), (false, true)] {
+        let hits: Vec<usize> = (0..all.len())
+            .filter(|&i| {
+                let c = &all[i];
+                let has = c.name.trim().to_lowercase();
+                (role.is_empty() || c.role == role)
+                    && (texts || c.role != "text")
+                    && if exact { has == wanted } else { has.contains(&wanted) }
+            })
+            .collect();
+        match hits.len() {
+            0 => continue,
+            1 => return Ok(hits[0]),
+            n => return Err(format!("{n} controls match \"{}\": use the #number of the right one", name.trim())),
+        }
     }
+    Err(format!("there is no control called \"{}\"", name.trim()))
 }
 
 /// More than this is a huge list or page: reading it all would take seconds.
@@ -154,6 +181,8 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<Vec<Control>> {
             // A hung program must not hang Otto.
             let _ = limits.SetConnectionTimeout(2000);
             let _ = limits.SetTransactionTimeout(3000);
+            // Setting a text would first wait up to 2 s for the field to get the focus.
+            let _ = limits.SetAutoSetFocus(false);
         }
         // Fetch everything in one round trip: asking per property takes seconds on a web page.
         let cache = uia.CreateCacheRequest()?;

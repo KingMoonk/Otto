@@ -94,7 +94,7 @@ export function countActionKinds(actions: InputAction[]): Partial<Record<ActionK
         add('press');
       }
     } else if (a.t === 'key') add('key');
-    else if (a.t === 'text') add('text');
+    else if (a.t === 'text' || a.t === 'fill') add('text');
   }
   return n;
 }

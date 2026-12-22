@@ -168,3 +168,18 @@ describe('steps that name a control', () => {
     expect(text).toContain('"click #2 (Task)"');
   });
 });
+
+describe('fill', () => {
+  const one = (step: unknown) => parseInputActions([step]).actions[0];
+  it('takes a control or a position, then the text as written', () => {
+    expect(one('fill #1 Grace Hopper')).toEqual({ t: 'fill', on: { number: 1, name: '' }, text: 'Grace Hopper' });
+    expect(one('fill "Your name" Ada: 2')).toEqual({ t: 'fill', on: { name: 'Your name' }, text: 'Ada: 2' });
+    expect(one('fill 100 70 42')).toEqual({ t: 'fill', x: 100, y: 70, text: '42' });
+    expect(one('fill #2 = 5')).toMatchObject({ text: '5' });
+    expect(one('fill #2')).toMatchObject({ text: '' });
+    expect(one({ type: 'fill', target: 'Task', text: 'milk' })).toEqual({ t: 'fill', on: { name: 'Task' }, text: 'milk' });
+  });
+  it('asks which box when none is named', () => {
+    expect(parseInputActions(['fill hello']).problems[0]).toMatch(/which text box/);
+  });
+});
