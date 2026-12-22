@@ -35,6 +35,11 @@ import {
   type RepairKind,
   type RepairTask,
 } from '../lib/spiderMaintenance';
+import {
+  clampXToPlatform,
+  findFloorSupport,
+  findMatchingLivePlatform,
+} from '../lib/spiderSurface';
 import type { TypedGlyph } from '../lib/caretRect';
 import type { ClipBand, FireSourceRequest } from './VolumetricFireCanvas';
 import { HeatWarpLayer, type HeatSpot } from './spiderHeatWarp';
@@ -815,8 +820,23 @@ function stepDesk(s: AnticsState, host: AnticsHost, dt: number, now: number): vo
         host.emote('startled', 1000);
         s.lastComputerFireAt = now;
       }
-      const backX = d.deskX - d.dir * 26;
-      const sprayX = d.deskX - d.dir * 17;
+      const liveSupport = d.inMaint
+        ? null
+        : findFloorSupport(d.deskX, d.deskY + host.foot, host.platforms(), 12);
+      if (!d.inMaint && !liveSupport) {
+        // The text/ledge beneath the desk vanished or scrolled away: never hover in mid-air.
+        s.move = null;
+        s.desk = null;
+        p.surface = 'air';
+        p.currentPlatform = null;
+        p.fallStartY = p.y;
+        p.fallCatchAttempted = false;
+        return;
+      }
+      const rawBackX = d.deskX - d.dir * 26;
+      const rawSprayX = d.deskX - d.dir * 17;
+      const backX = liveSupport ? clampXToPlatform(rawBackX, liveSupport, 5) : rawBackX;
+      const sprayX = liveSupport ? clampXToPlatform(rawSprayX, liveSupport, 5) : rawSprayX;
       let x = d.deskX;
       let yOff = 0;
       if (t < 0.45) {
@@ -832,6 +852,7 @@ function stepDesk(s: AnticsState, host: AnticsHost, dt: number, now: number): vo
       p.y = d.deskY + yOff;
       p.moveSpeed = Math.min(80, Math.abs(p.vx));
       p.surface = 'floor';
+      if (liveSupport) p.currentPlatform = liveSupport;
       p.angle = 0;
       p.lastActivityAt = Date.now();
       s.lookAt = { x: d.deskX, y: d.deskY };
@@ -1758,8 +1779,9 @@ export function anticsKinematic(s: AnticsState, host: AnticsHost, dt: number, no
       return true;
     }
     if (mv.t < mv.windup) {
-      // Brake, turn toward the target, shoot the line.
-      p.x += p.vx * dt;
+      // Brake, turn toward the target, shoot the line — staying strictly on the supporting platform.
+      const nextX = p.x + p.vx * dt;
+      p.x = p.surface === 'floor' && p.currentPlatform ? clampXToPlatform(nextX, p.currentPlatform, 2) : nextX;
       p.vx *= Math.pow(0.82, dt * 60);
       p.vy = 0;
       p.moveSpeed = Math.abs(p.vx);
@@ -1794,8 +1816,24 @@ export function anticsKinematic(s: AnticsState, host: AnticsHost, dt: number, no
       p.vx = 0;
       p.vy = 0;
       p.angle = 0;
-      p.surface = mv.plat || mv.then === 'maint' ? 'floor' : 'air';
-      p.currentPlatform = mv.plat;
+      if (mv.then === 'maint') {
+        p.surface = 'floor';
+        p.currentPlatform = null;
+      } else {
+        // Re-verify the landing platform is still visibly there (e.g. chat wasn't scrolled or cleared mid-flight).
+        const livePlats = host.platforms();
+        const liveLand =
+          findMatchingLivePlatform(mv.plat, livePlats, mv.x1, 14) ||
+          findFloorSupport(mv.x1, mv.y1 + host.foot, livePlats, 12);
+        if (liveLand) {
+          p.y = liveLand.top - host.foot;
+          p.surface = 'floor';
+          p.currentPlatform = liveLand;
+        } else {
+          p.surface = 'air';
+          p.currentPlatform = null;
+        }
+      }
       p.targetX = p.x;
       p.targetY = p.y;
       p.fallStartY = p.y;

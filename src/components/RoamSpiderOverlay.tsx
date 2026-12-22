@@ -74,6 +74,17 @@ import {
   type HorizontalDividerSpan,
   type SolidDividerSpan,
 } from '../lib/spiderDividers';
+import {
+  findFloorSupport,
+  findMatchingLivePlatform,
+  hasVisibleBorder,
+  hasVisibleColor,
+  intersectClipBounds,
+  isWalkableUiControl,
+  pickSupportedTunnelTarget,
+  shiftPlatformsOnScroll,
+  type ClipBounds,
+} from '../lib/spiderSurface';
 
 import {
   anticsBusy,
@@ -112,6 +123,10 @@ interface RectBox {
   textColor?: string;
   bgColor?: string;
   borderColor?: string;
+  /** Scroll container owning this element + its visible vertical clip window (for zero-reflow scroll sync) */
+  scrollContainer?: HTMLElement | null;
+  clipTop?: number;
+  clipBottom?: number;
 }
 
 interface VerticalWall {
@@ -354,6 +369,60 @@ function sampleStreamingBoxOnly(): { left: number; top: number; right: number; b
   return null;
 }
 
+function buildDomVisibilityContext(vw: number, vh: number) {
+  const fullClip: ClipBounds = { left: 4, top: CEILING_Y + 2, right: vw - 4, bottom: vh - 4 };
+  const visCache = new Map<Element, boolean>();
+  const clipCache = new Map<Element, { clip: ClipBounds; scrollContainer: HTMLElement | null }>();
+
+  const isVisiblyRendered = (el: Element | null): boolean => {
+    if (!el || el === document.documentElement || el === document.body) return true;
+    const cached = visCache.get(el);
+    if (cached !== undefined) return cached;
+    const cs = window.getComputedStyle(el);
+    const opacity = parseFloat(cs.opacity || '1');
+    const selfOk =
+      cs.display !== 'none' &&
+      cs.visibility !== 'hidden' &&
+      cs.visibility !== 'collapse' &&
+      opacity >= 0.15 &&
+      cs.clipPath !== 'inset(100%)';
+    const ok = selfOk && isVisiblyRendered(el.parentElement);
+    visCache.set(el, ok);
+    return ok;
+  };
+
+  const getAncestorClip = (el: Element | null): { clip: ClipBounds; scrollContainer: HTMLElement | null } => {
+    if (!el || el === document.documentElement || el === document.body) {
+      return { clip: fullClip, scrollContainer: null };
+    }
+    const cached = clipCache.get(el);
+    if (cached) return cached;
+    const parentRes = getAncestorClip(el.parentElement);
+    const cs = window.getComputedStyle(el);
+    const ox = cs.overflowX;
+    const oy = cs.overflowY;
+    let clip = parentRes.clip;
+    let scrollContainer = parentRes.scrollContainer;
+    if (ox !== 'visible' || oy !== 'visible') {
+      const r = el.getBoundingClientRect();
+      clip = {
+        left: ox !== 'visible' ? Math.max(clip.left, r.left) : clip.left,
+        right: ox !== 'visible' ? Math.min(clip.right, r.right) : clip.right,
+        top: oy !== 'visible' ? Math.max(clip.top, r.top) : clip.top,
+        bottom: oy !== 'visible' ? Math.min(clip.bottom, r.bottom) : clip.bottom,
+      };
+      if (!scrollContainer && (oy === 'auto' || oy === 'scroll') && el instanceof HTMLElement) {
+        scrollContainer = el;
+      }
+    }
+    const out = { clip, scrollContainer };
+    clipCache.set(el, out);
+    return out;
+  };
+
+  return { isVisiblyRendered, getAncestorClip };
+}
+
 /**
  * Tier 1: Ultra-fast (<0.2ms) structural panel & divider wall pass.
  * Samples explicit `[role="separator"]` split handles PLUS structural panel edges (`[data-panel-wall]`,
@@ -429,15 +498,19 @@ function sampleStructuralGeometry(): {
         kind: 'panel',
       };
       panels.push(box);
-      structuralPlatforms.push({
-        left: box.left,
-        top: box.top,
-        right: box.right,
-        bottom: box.top + 8,
-        width: box.width,
-        height: 8,
-        kind: 'ledge',
-      });
+      // Only create a walkable floor ledge for panels whose top sits below the ceiling bar
+      // (top-of-window panels share the ceiling and must not create a phantom upright floor at CEILING_Y).
+      if (box.top > CEILING_Y + 14) {
+        structuralPlatforms.push({
+          left: box.left,
+          top: box.top,
+          right: box.right,
+          bottom: box.top + 8,
+          width: box.width,
+          height: 8,
+          kind: 'ledge',
+        });
+      }
 
       if (box.height >= 120) {
         const snapTop = box.top <= CEILING_Y + 48 ? CEILING_Y : box.top;
@@ -450,17 +523,26 @@ function sampleStructuralGeometry(): {
       }
     });
 
-  // Top ledge of chat composer form (walkable platform, not a vertical wall)
+  // Top ledge of visible chat/shell composer forms (walkable platform only when visibly bordered/filled)
+  const visCtx = buildDomVisibilityContext(vw, vh);
   document.querySelectorAll<HTMLElement>('form').forEach((el) => {
     if (el.closest('[data-spider-ui="true"]')) return;
+    if (!visCtx.isVisiblyRendered(el)) return;
+    const cs = window.getComputedStyle(el);
+    const hasTopEdge =
+      hasVisibleBorder(cs.borderTopWidth, cs.borderTopStyle, cs.borderTopColor) ||
+      hasVisibleColor(cs.backgroundColor);
+    if (!hasTopEdge) return;
     const r = el.getBoundingClientRect();
-    if (r.width >= 160 && r.height >= 40 && r.top > CEILING_Y + 20 && r.top < vh - 8) {
+    const { clip } = visCtx.getAncestorClip(el.parentElement);
+    const clipped = intersectClipBounds(r, clip, { width: vw, height: vh, ceilingY: CEILING_Y }, 120, 24);
+    if (clipped && clipped.top > CEILING_Y + 20 && clipped.top < vh - 8) {
       structuralPlatforms.push({
-        left: Math.max(6, r.left),
-        top: r.top,
-        right: Math.min(vw - 6, r.right),
-        bottom: r.top + 8,
-        width: r.width,
+        left: Math.max(6, clipped.left),
+        top: clipped.top,
+        right: Math.min(vw - 6, clipped.right),
+        bottom: clipped.top + 8,
+        width: clipped.right - clipped.left,
         height: 8,
         kind: 'ledge',
       });
@@ -566,11 +648,13 @@ function sampleTextAndUiPlatforms(): RectBox[] {
   const rawTextRects: RectBox[] = [];
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const viewport = { width: vw, height: vh, ceilingY: CEILING_Y };
   const tStart = performance.now();
+  const { isVisiblyRendered, getAncestorClip } = buildDomVisibilityContext(vw, vh);
 
   const range = document.createRange();
   const textContainers = document.querySelectorAll<HTMLElement>(
-    '.md-body p, .md-body li, .md-body pre, .md-body h1, .md-body h2, .md-body h3, .cm-line, pre, code, [data-panel-wall] p'
+    '.md-body p, .md-body li, .md-body pre, .md-body h1, .md-body h2, .md-body h3, .cm-line, pre, code, [data-panel-wall] p, [data-spider-text="true"]'
   );
   let textCount = 0;
   const seenTextNodes = new Set<Node>();
@@ -579,8 +663,11 @@ function sampleTextAndUiPlatforms(): RectBox[] {
     if ((i & 7) === 7 && performance.now() - tStart > TEXT_SAMPLE_BUDGET_MS) break;
     const el = textContainers[i];
     if (el.closest('[data-spider-ui="true"]')) continue;
+    if (!isVisiblyRendered(el)) continue;
     const containerRect = el.getBoundingClientRect();
     if (containerRect.bottom < CEILING_Y + 4 || containerRect.top > vh - 8 || containerRect.width < 16) continue;
+    const { clip: containerClip, scrollContainer } = getAncestorClip(el.parentElement);
+    if (containerClip.bottom <= containerClip.top + 6 || containerClip.right <= containerClip.left + 12) continue;
 
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let node: Node | null;
@@ -590,6 +677,7 @@ function sampleTextAndUiPlatforms(): RectBox[] {
       const rawTxt = node.nodeValue || '';
       if (!rawTxt.trim()) continue;
       const parentEl = node.parentElement || el;
+      if (parentEl !== el && !isVisiblyRendered(parentEl)) continue;
       let style = styleCache.get(parentEl);
       if (!style) {
         const cs = window.getComputedStyle(parentEl);
@@ -604,6 +692,7 @@ function sampleTextAndUiPlatforms(): RectBox[] {
         styleCache.set(parentEl, style);
       }
       const { textColor, font, bgColor } = style;
+      const nodeClipInfo = parentEl === el ? { clip: containerClip, scrollContainer } : getAncestorClip(parentEl);
       try {
         range.selectNodeContents(node);
         const rects = range.getClientRects();
@@ -611,19 +700,23 @@ function sampleTextAndUiPlatforms(): RectBox[] {
         for (let ri = 0; ri < rects.length && textCount < 115; ri++) {
           const r = rects[ri];
           if (r.width < 12 || r.height < 7 || r.height > 44) continue;
-          if (r.bottom < CEILING_Y + 6 || r.top > vh - 10) continue;
+          const clipped = intersectClipBounds(r, nodeClipInfo.clip, viewport, 12, 7);
+          if (!clipped) continue;
           rawTextRects.push({
-            left: Math.max(6, r.left),
-            top: r.top,
-            right: Math.min(vw - 6, r.right),
-            bottom: r.bottom,
-            width: r.width,
-            height: r.height,
+            left: Math.max(6, clipped.left),
+            top: clipped.top,
+            right: Math.min(vw - 6, clipped.right),
+            bottom: clipped.bottom,
+            width: Math.min(vw - 6, clipped.right) - Math.max(6, clipped.left),
+            height: clipped.bottom - clipped.top,
             kind: 'text',
             text: trimmedTxt,
             font,
             textColor,
             bgColor,
+            scrollContainer: nodeClipInfo.scrollContainer,
+            clipTop: Math.max(CEILING_Y + 2, nodeClipInfo.clip.top),
+            clipBottom: Math.min(vh - 4, nodeClipInfo.clip.bottom),
           });
           textCount++;
         }
@@ -640,6 +733,7 @@ function sampleTextAndUiPlatforms(): RectBox[] {
     if (
       prev &&
       prev.kind === 'text' &&
+      prev.scrollContainer === r.scrollContainer &&
       Math.abs(prev.top - r.top) <= 5 &&
       r.left <= prev.right + 14 &&
       r.right >= prev.left - 4
@@ -656,31 +750,56 @@ function sampleTextAndUiPlatforms(): RectBox[] {
     }
   }
 
-  // Interactive UI controls (only if still inside our frame time budget)
+  // Visible, unclipped interactive UI controls (rejects opacity-0 hover bars, scrolled-off buttons,
+  // and borderless transparent textarea/input interiors so Otto never walks on empty space!)
   if (performance.now() - tStart <= TEXT_SAMPLE_BUDGET_MS + 1.5) {
     const uiEls = document.querySelectorAll<HTMLElement>('button, textarea, input');
     let uiCount = 0;
     for (let i = 0; i < uiEls.length && uiCount < 40; i++) {
       const el = uiEls[i];
       if (el.closest('[data-spider-ui="true"]')) continue;
+      if (!isVisiblyRendered(el)) continue;
       const r = el.getBoundingClientRect();
-      if (r.width < 24 || r.height < 12 || r.bottom < CEILING_Y + 6 || r.top > vh - 8) continue;
-      if (el.tagName === 'BUTTON' && (r.width > 320 || r.height > 64)) continue;
+      if (r.width < 20 || r.height < 12 || r.bottom < CEILING_Y + 6 || r.top > vh - 8) continue;
+      const { clip, scrollContainer } = getAncestorClip(el.parentElement);
+      const clipped = intersectClipBounds(r, clip, viewport, 20, 12);
+      if (!clipped) continue;
       const cs = window.getComputedStyle(el);
+      const cw = clipped.right - clipped.left;
+      const ch = clipped.bottom - clipped.top;
+      const hasVisibleBg = hasVisibleColor(cs.backgroundColor);
+      const hasBorder =
+        hasVisibleBorder(cs.borderTopWidth, cs.borderTopStyle, cs.borderTopColor) ||
+        hasVisibleBorder(cs.borderBottomWidth, cs.borderBottomStyle, cs.borderBottomColor);
+      const textStr = (el.textContent || '').trim();
+      const walkable = isWalkableUiControl({
+        tagName: el.tagName,
+        inputType: el instanceof HTMLInputElement ? el.type : undefined,
+        width: cw,
+        height: ch,
+        opacity: parseFloat(cs.opacity || '1'),
+        hasText: textStr.length > 0,
+        hasIcon: Boolean(el.querySelector('svg, img')),
+        hasVisibleBg,
+        hasVisibleBorder: hasBorder,
+      });
+      if (!walkable) continue;
       out.push({
-        left: Math.max(6, r.left),
-        top: r.top,
-        right: Math.min(vw - 6, r.right),
-        bottom: r.bottom,
-        width: r.width,
-        height: r.height,
+        left: Math.max(6, clipped.left),
+        top: clipped.top,
+        right: Math.min(vw - 6, clipped.right),
+        bottom: clipped.bottom,
+        width: Math.min(vw - 6, clipped.right) - Math.max(6, clipped.left),
+        height: ch,
         kind: 'text',
-        text: (el.textContent || (el as HTMLInputElement).placeholder || '').trim().slice(0, 48),
+        text: (textStr || (el as HTMLInputElement).placeholder || '').trim().slice(0, 48),
         font: `${cs.fontWeight || '500'} ${cs.fontSize || '12px'} ${cs.fontFamily || 'Inter, sans-serif'}`,
         textColor: cs.color || '#e4e4e7',
-        bgColor:
-          cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : '#111622',
+        bgColor: hasVisibleBg ? cs.backgroundColor : '#111622',
         borderColor: cs.borderColor || '#334155',
+        scrollContainer,
+        clipTop: Math.max(CEILING_Y + 2, clip.top),
+        clipBottom: Math.min(vh - 4, clip.bottom),
       });
       uiCount++;
     }
@@ -3219,11 +3338,48 @@ export const RoamSpiderOverlay: React.FC = () => {
       wallsDirty = true;
       platformsDirty = true;
     };
-    const onScrollPassive = () => {
+    const scrollTopByTarget = new WeakMap<HTMLElement, number>();
+    const onScrollPassive = (ev: Event) => {
       // Scrolling inside Chat / Code view NEVER moves structural dividers, and must NEVER stall on
-      // Range.getClientRects() mid-scroll: pause text remeshing until 240ms after scrolling settles.
+      // Range.getClientRects() mid-scroll: pause full text remeshing until 240ms after scrolling settles,
+      // while applying a zero-reflow delta shift so Otto never floats in empty space while you scroll!
       scrollQuietUntil = performance.now() + SCROLL_QUIET_MS;
       platformsDirty = true;
+      const target = ev.target;
+      if (!(target instanceof HTMLElement)) return;
+      const curTop = target.scrollTop;
+      const prevTop = scrollTopByTarget.get(target);
+      scrollTopByTarget.set(target, curTop);
+      if (prevTop === undefined) return;
+      const deltaY = curTop - prevTop;
+      if (Math.abs(deltaY) < 0.5) return;
+
+      const w = worldRef.current;
+      const { next, removed } = shiftPlatformsOnScroll(w.textPlatforms, target, deltaY);
+      w.textPlatforms = next;
+      w.platforms = [...w.structuralPlatforms, ...next];
+
+      const pCur = physRef.current;
+      if (
+        !pCur.grabbed &&
+        pCur.surface === 'floor' &&
+        pCur.currentPlatform &&
+        pCur.currentPlatform.scrollContainer === target
+      ) {
+        if (!removed.has(pCur.currentPlatform) && Math.abs(deltaY) <= 18) {
+          // Gentle scroll: ride smoothly with the text line as it moves.
+          pCur.y = Math.max(CEILING_Y + FOOT_OFFSET, Math.min(window.innerHeight - FOOT_OFFSET - 2, pCur.y - deltaY));
+        } else {
+          // Fast scroll or text scrolled out of view: lose footing and fall naturally instead of hovering!
+          pCur.surface = 'air';
+          pCur.currentPlatform = null;
+          pCur.sleeping = false;
+          pCur.deskUntil = 0;
+          pCur.fireUntil = 0;
+          pCur.fallStartY = pCur.y;
+          pCur.fallCatchAttempted = false;
+        }
+      }
     };
 
     window.addEventListener('resize', markStructureDirty);
@@ -4309,59 +4465,18 @@ export const RoamSpiderOverlay: React.FC = () => {
         };
       };
 
-      /** Pick an interesting distant destination in another panel, section, or tab for subterranean tunneling! */
-      const pickCrossSectionTunnelTarget = (): { x: number; y: number } => {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const candidates: { x: number; y: number; score: number }[] = [];
-
-        const sectionEls = document.querySelectorAll<HTMLElement>(
-          '[data-panel-id], .cm-editor, .xterm, .md-body, button[role="tab"], [data-tab-bar]'
-        );
-        sectionEls.forEach((el) => {
-          const r = el.getBoundingClientRect();
-          if (r.width < 40 || r.height < 20) return;
-          if (r.bottom < CEILING_Y + 12 || r.top > vh - 10) return;
-          const cx = Math.max(36, Math.min(vw - 36, r.left + r.width * (0.25 + Math.random() * 0.5)));
-          const cy = Math.max(
-            CEILING_Y + 34,
-            Math.min(vh - 28, r.height < 60 ? r.bottom - 2 : r.top + Math.min(r.height * 0.65, 180))
-          );
-          const dist = Math.hypot(cx - p.x, cy - p.y);
-          if (dist >= 150 && dist <= 720) {
-            const crossesDiv = solidDividers.some(
-              (d) => (p.x < d.x && cx > d.x) || (p.x > d.x && cx < d.x)
-            );
-            candidates.push({ x: cx, y: cy, score: (crossesDiv ? 80 : 30) + Math.random() * 40 });
-          }
+      /** Pick an interesting distant destination strictly on a real walkable surface for subterranean tunneling! */
+      const pickCrossSectionTunnelTarget = (): { x: number; y: number } =>
+        pickSupportedTunnelTarget({
+          platforms,
+          dividers: solidDividers,
+          originX: p.x,
+          originY: p.y,
+          vw: window.innerWidth,
+          vh: window.innerHeight,
+          ceilingY: CEILING_Y,
+          footOffset: FOOT_OFFSET,
         });
-
-        for (let i = 0; i < platforms.length && i < 60; i++) {
-          const pl = platforms[i];
-          if (pl.right - pl.left < 36) continue;
-          const px = (pl.left + pl.right) * 0.5;
-          const py = pl.top - FOOT_OFFSET;
-          const d = Math.hypot(px - p.x, py - p.y);
-          if (d >= 165 && d <= 680 && py >= CEILING_Y + 32 && py <= vh - 24) {
-            const crossesDiv = solidDividers.some(
-              (div) => (p.x < div.x && px > div.x) || (p.x > div.x && px < div.x)
-            );
-            candidates.push({ x: px, y: py, score: (crossesDiv ? 72 : 24) + Math.random() * 35 });
-          }
-        }
-
-        if (candidates.length > 0) {
-          candidates.sort((a, b) => b.score - a.score);
-          const pick = candidates[Math.floor(Math.random() * Math.min(4, candidates.length))];
-          return { x: pick.x, y: pick.y };
-        }
-
-        const dir = p.x < vw * 0.5 ? 1 : -1;
-        return {
-          x: Math.max(48, Math.min(vw - 48, p.x + dir * (210 + Math.random() * 190))),
-          y: Math.max(CEILING_Y + 48, Math.min(vh - 30, p.y + (Math.random() - 0.5) * 140)),
-        };
-      };
 
       /**
        * Launch a full Subterranean Excavation & Tunneling run!
@@ -4685,9 +4800,15 @@ export const RoamSpiderOverlay: React.FC = () => {
           methodOverride || (roll < 0.48 ? 'burn' : roll < 0.78 ? 'dig' : 'tazer');
 
         if (p.surface === 'leftWall' || p.surface === 'rightWall' || p.surface === 'ceiling') {
-          p.surface = 'floor';
+          const floorBelow = findFloorSupport(p.x, p.y + FOOT_OFFSET, platforms, 11);
+          p.surface = floorBelow ? 'floor' : 'air';
+          p.currentPlatform = floorBelow;
           p.currentWall = null;
           p.wallDetachUntil = now + 900;
+          if (!floorBelow) {
+            p.fallStartY = p.y;
+            p.fallCatchAttempted = false;
+          }
         }
 
         breachTaskRef.current = {
@@ -5224,14 +5345,20 @@ export const RoamSpiderOverlay: React.FC = () => {
                 p.targetX = Math.max(60, Math.min(window.innerWidth - 60, p.x + (Math.random() < 0.5 ? -1 : 1) * (140 + Math.random() * 200)));
                 p.wallDetachUntil = now + 850;
               } else {
-                const pl =
-                  platforms.find((q) => q.left === reel.platform!.left && q.top === reel.platform!.top) ?? reel.platform!;
-                p.surface = 'floor';
-                p.currentPlatform = pl;
-                p.angle = 0;
-                p.y = pl.top - FOOT_OFFSET;
-                p.x = targetMountX;
-                p.targetX = p.x;
+                const pl = findMatchingLivePlatform(reel.platform, platforms, targetMountX, 14);
+                if (pl) {
+                  p.surface = 'floor';
+                  p.currentPlatform = pl;
+                  p.angle = 0;
+                  p.y = pl.top - FOOT_OFFSET;
+                  p.x = targetMountX;
+                  p.targetX = p.x;
+                } else {
+                  p.surface = 'air';
+                  p.currentPlatform = null;
+                  p.fallStartY = p.y;
+                  p.fallCatchAttempted = true;
+                }
               }
               applyImpactShock(0.22, 0, -1);
               startCuriousPause(1600);
@@ -5425,15 +5552,26 @@ export const RoamSpiderOverlay: React.FC = () => {
           p.lookY = Math.max(-1, Math.min(1, p.vy / 380));
 
           if (p.surface === 'ragdoll' && speedNow < 42 && Math.abs(p.y - maxY) < 6) {
-            p.surface = 'floor';
-            p.vx = 0;
-            p.vy = 0;
-            p.angle = 0;
-            p.angVel = 0;
-            p.targetX = p.x;
-            p.targetY = p.y;
-            startCuriousPause(2800);
-            p.nextDecisionAt = nowDate + 3800;
+            const settleFloor = findFloorSupport(p.x, p.y + FOOT_OFFSET, platforms, 11);
+            if (settleFloor) {
+              p.surface = 'floor';
+              p.currentPlatform = settleFloor;
+              p.y = settleFloor.top - FOOT_OFFSET;
+              p.vx = 0;
+              p.vy = 0;
+              p.angle = 0;
+              p.angVel = 0;
+              p.targetX = p.x;
+              p.targetY = p.y;
+              startCuriousPause(2800);
+              p.nextDecisionAt = nowDate + 3800;
+            } else {
+              // Panel bottom isn't a real floor ledge -> keep falling cleanly under gravity!
+              p.surface = 'air';
+              p.currentPlatform = null;
+              p.fallStartY = p.y;
+              p.fallCatchAttempted = false;
+            }
           }
         }
       } else {
@@ -5723,6 +5861,20 @@ export const RoamSpiderOverlay: React.FC = () => {
                 }
                 brainRef.current?.recordSkillOutcome('breach_divider', 0.95);
                 setTemporaryEmotion('happy', 1800);
+                const farFloor = findFloorSupport(p.x, p.y + FOOT_OFFSET, platforms, 11);
+                if (farFloor) {
+                  p.surface = 'floor';
+                  p.currentPlatform = farFloor;
+                  p.y = farFloor.top - FOOT_OFFSET;
+                } else {
+                  // Nothing under feet on the far side of the divider -> drop cleanly into air!
+                  p.surface = 'air';
+                  p.currentPlatform = null;
+                  p.vx = dir * 75;
+                  p.vy = -30;
+                  p.fallStartY = p.y;
+                  p.fallCatchAttempted = false;
+                }
                 p.targetX = activeTask.destX;
                 p.targetY = activeTask.destY;
                 breachTaskRef.current = null;
@@ -6354,21 +6506,43 @@ export const RoamSpiderOverlay: React.FC = () => {
                     );
                     p.wallDetachUntil = now + 850;
                   } else if (p.y <= activeWall.top + FOOT_OFFSET + 6 && activeWall.isDivider) {
-                    p.surface = 'floor';
+                    const topX = activeWall.x - activeWall.nx * 6;
+                    const topY = activeWall.top - FOOT_OFFSET;
+                    const topFloor = findFloorSupport(topX, activeWall.top, platforms, 11);
                     p.currentWall = null;
                     p.desiredWall = null;
-                    p.y = activeWall.top - FOOT_OFFSET;
-                    p.x = activeWall.x - activeWall.nx * 6;
+                    p.y = topY;
+                    p.x = topX;
                     p.vy = 0;
                     p.wallDetachUntil = now + 900;
-                    startCuriousPause(2800, Math.random() < 0.5 ? -1 : 1);
+                    if (topFloor) {
+                      p.surface = 'floor';
+                      p.currentPlatform = topFloor;
+                      p.y = topFloor.top - FOOT_OFFSET;
+                      startCuriousPause(2800, Math.random() < 0.5 ? -1 : 1);
+                    } else {
+                      p.surface = 'air';
+                      p.currentPlatform = null;
+                      p.fallStartY = p.y;
+                      p.fallCatchAttempted = false;
+                    }
                   } else if (p.y >= activeWall.bottom - FOOT_OFFSET - 6) {
-                    p.surface = 'floor';
+                    const botFloor = findFloorSupport(p.x, p.y + FOOT_OFFSET, platforms, 11);
                     p.currentWall = null;
                     p.desiredWall = null;
                     p.vy = 0;
                     p.wallDetachUntil = now + 900;
-                    startCuriousPause(2400);
+                    if (botFloor) {
+                      p.surface = 'floor';
+                      p.currentPlatform = botFloor;
+                      p.y = botFloor.top - FOOT_OFFSET;
+                      startCuriousPause(2400);
+                    } else {
+                      p.surface = 'air';
+                      p.currentPlatform = null;
+                      p.fallStartY = p.y;
+                      p.fallCatchAttempted = false;
+                    }
                   } else if (Math.abs(p.vy) < 4) {
                     startCuriousPause(3200 + Math.random() * 2400, Math.random() < 0.5 ? -1 : 1);
                     p.nextDecisionAt = nowDate + 4200 + Math.random() * 3200;
@@ -6415,15 +6589,9 @@ export const RoamSpiderOverlay: React.FC = () => {
               }
             }
           } else {
-            // Floor or Air (strictly backed by exact Range.getClientRects() text boxes, buttons, ledges & floor!)
+            // Floor or Air (strictly backed by visible clipped text boxes, buttons, ledges & floor!)
             const curFootY = p.y + FOOT_OFFSET;
-            const support = platforms.find(
-              (pl) =>
-                p.x >= pl.left + 1 &&
-                p.x <= pl.right - 1 &&
-                Math.abs(curFootY - pl.top) <= 9 &&
-                p.vy >= 0
-            );
+            const support = p.vy >= 0 ? findFloorSupport(p.x, curFootY, platforms, 9) : null;
 
             if (support) {
               if (p.surface === 'air' && p.vy > 75) {
@@ -6520,13 +6688,7 @@ export const RoamSpiderOverlay: React.FC = () => {
                   p.lookY = Math.max(-0.5, Math.min(0.5, dy / 220));
 
                   if (p.x < support.left + 1 || p.x > support.right - 1) {
-                    const nextSupport = platforms.find(
-                      (pl) =>
-                        pl !== support &&
-                        p.x >= pl.left + 1 &&
-                        p.x <= pl.right - 1 &&
-                        Math.abs(curFootY - pl.top) <= 10
-                    );
+                    const nextSupport = findFloorSupport(p.x, curFootY, platforms, 10);
                     if (nextSupport) {
                       p.currentPlatform = nextSupport;
                       p.y = nextSupport.top - FOOT_OFFSET;
@@ -6705,6 +6867,38 @@ export const RoamSpiderOverlay: React.FC = () => {
           p.currentWall = null;
           st.active = null;
           breachTaskRef.current = null;
+        }
+      }
+
+      // ---- STRICT NO-EMPTY-SPACE FLOOR SUPPORT INVARIANT ----
+      // Otto may NEVER stand, sleep, fire a laser, sit at a desk, or web-yank on empty background space
+      // (e.g., if text/buttons beneath it scrolled away, collapsed, or the chat cleared).
+      {
+        const sprintingSlab =
+          breachTaskRef.current?.kind === 'divider' && breachTaskRef.current.phase === 'sprinting';
+        const tunnelingNow = breachTaskRef.current?.kind === 'tunnel';
+        const inMaintBox = anticsClickThrough(ants);
+        if (!p.grabbed && p.surface === 'floor' && !sprintingSlab && !tunnelingNow && !inMaintBox) {
+          const liveFloor = findFloorSupport(p.x, p.y + FOOT_OFFSET, platforms, 11);
+          if (liveFloor) {
+            p.currentPlatform = liveFloor;
+          } else {
+            p.surface = 'air';
+            p.currentPlatform = null;
+            p.sleeping = false;
+            p.deskUntil = 0;
+            p.fireUntil = 0;
+            fireEmitterRef.current.active = false;
+            if (st.active && (st.active.mode === 'webYank' || st.active.mode === 'webPull')) {
+              if (ripTaskRef.current) {
+                relaxRip(ripTaskRef.current.chunk);
+                ripTaskRef.current = null;
+              }
+              st.active = null;
+            }
+            p.fallStartY = p.y;
+            p.fallCatchAttempted = false;
+          }
         }
       }
 
@@ -7215,9 +7409,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         (w) => Math.abs(p.x - (w.x + w.nx * FOOT_OFFSET)) <= 14 && p.y >= w.top + 8 && p.y <= w.bottom - 8
       );
       const curFootY = p.y + FOOT_OFFSET;
-      const restingSupport = geo.platforms.find(
-        (pl) => p.x >= pl.left + 1 && p.x <= pl.right - 1 && Math.abs(curFootY - pl.top) <= 11
-      );
+      const restingSupport = findFloorSupport(p.x, curFootY, geo.platforms, 11);
 
       if (restingSupport) {
         p.y = restingSupport.top - FOOT_OFFSET;

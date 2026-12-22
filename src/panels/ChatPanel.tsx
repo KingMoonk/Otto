@@ -528,7 +528,7 @@ const MessageBubble = React.memo(function MessageBubble({
               {msg.voiceOrigin && (
                 <Mic className="w-3.5 h-3.5 text-cyan-200 shrink-0 mt-1" aria-label="Sent by voice" />
               )}
-              <span className="min-w-0">{msg.content}</span>
+              <span data-spider-text="true" className="min-w-0">{msg.content}</span>
             </div>
           ) : msg.error ? (
             <ErrorFixBar raw={msg.error} onRetry={onRegenerate} />
