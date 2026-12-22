@@ -60,6 +60,11 @@ jobs:
       - name: Run unit tests (shard ${{ matrix.shard }}/2)
         run: npx vitest run --shard=${{ matrix.shard }}/2
 
+      # The window tasks are checked with Otto's own window code.
+      - name: Build Electron code
+        if: matrix.shard == 1
+        run: npm run build:electron
+
       - name: Check benchmark tasks
         if: matrix.shard == 1
         run: npm run bench:check

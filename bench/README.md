@@ -8,6 +8,7 @@ npm run bench:check                                             # are the tasks 
 npm run bench -- --model qwen3.5:4b                             # every dev task, 3 seeds
 npm run bench -- --model qwen3.5:4b --off astPrefetchEnabled    # does this feature help?
 npm run bench -- --model qwen3.5:4b --variant 'top3={"intelligence":{"graphTopK":3}}'
+npm run bench -- --suite window --model qwen3.5:4b              # using programs with a window (Windows only)
 npm run bench -- report --out bench/results/latest.jsonl
 ```
 
@@ -24,6 +25,15 @@ An interrupted run continues where it stopped when you run the same command on t
 4. Otto is asked to end with `RESULT: DONE` or `RESULT: NOT DONE`, which shows how often it claims success wrongly.
 
 Otto runs without `--yes`, so writes outside the project and risky commands are refused. This guards against accidents. It is not an OS sandbox: a program Otto runs has your account's permissions. Only use models you would let run commands on your PC.
+
+## Window tasks
+
+`--suite window` measures whether Otto can use a program: fill in a form, find a row in a long list, click a drawn shape, or find a bug by using the app and then fix it. It has its own folder, `window-tasks/`, so the coding score keeps its meaning.
+
+- The programs record what was done in them, outside the project folder. The hidden tests read that record, or use the repaired program themselves. What the model says does not count.
+- Everything runs on a desktop nobody sees, so your mouse and keyboard stay yours. Whatever Otto leaves open is closed when the run ends.
+- On that desktop Windows accepts no real mouse or keyboard input, so Otto posts it to the program, as it does when it cannot bring a window to the front. Key combinations such as Ctrl+S do not work that way. `--visible` uses the real mouse and keyboard on your screen; leave the PC alone meanwhile. Results of the two are never mixed.
+- `--off windowControlList` measures what the numbered list of buttons and fields is worth.
 
 ## Reading the results
 
@@ -50,7 +60,10 @@ Otto runs without `--yes`, so writes outside the project and risky commands are 
 | `allowedChanges` | the only files that may change |
 | `initGit` | default `true` |
 | `configOverrides` | settings for this task |
+| `window` | `true`: the task is done in a program's window |
 
 Name the test files in `testCommand`. A bare `node --test` would also count tests Otto adds. To check for regressions, copy the project's own tests into `hidden/`, so an edited copy is replaced before grading.
+
+A window task (in `window-tasks/`) that changes no files has a `reference.mjs` instead of `solution/`: a script that does the task in the window, without a model. Its programs are Windows Forms scripts for the PowerShell that comes with Windows. They write to the file in `APP_LOG`, and take what they show from `APP_SEED`, so that the answer is not in the source.
 
 State everything the hidden tests check in the prompt. Tasks must work offline, without installs, on Windows, macOS and Linux.

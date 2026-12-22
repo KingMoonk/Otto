@@ -6,7 +6,7 @@ const SPLITS = new Set(['dev', 'heldout']);
 const STRIDES = new Set(['instinct', 'plan', 'ask', 'sprint']);
 const KNOWN = new Set([
   'id', 'prompt', 'category', 'split', 'timeoutSec', 'testCommand', 'stride', 'expectNoRepoChanges',
-  'allowedChanges', 'initGit', 'seed', 'configOverrides', 'activeFile',
+  'allowedChanges', 'initGit', 'seed', 'configOverrides', 'activeFile', 'window',
 ]);
 
 /** Relative paths (with `/`) of every file under `dir`, sorted. Folders named in `skip` are left out. */
@@ -59,8 +59,10 @@ export function loadTasks(tasksDir) {
     for (const sub of ['repo', 'hidden']) {
       if (listFiles(path.join(dir, sub)).length === 0) bad.push(`${sub}/ is missing or empty`);
     }
-    // A task whose right answer is "change nothing" has no solution files.
-    if (!raw.expectNoRepoChanges && listFiles(path.join(dir, 'solution')).length === 0) bad.push('solution/ is missing or empty');
+    // Work done in a program's window is shown by a script; "change nothing" needs no solution files.
+    const byScript = fs.existsSync(path.join(dir, 'reference.mjs'));
+    if (raw.window && raw.expectNoRepoChanges && !byScript) bad.push('reference.mjs is missing');
+    if (!raw.expectNoRepoChanges && !byScript && listFiles(path.join(dir, 'solution')).length === 0) bad.push('solution/ is missing or empty');
     problems.push(...bad.map((b) => `${e.name}: ${b}`));
     tasks.push({ initGit: true, stride: 'sprint', ...raw, dir, hash: hashDir(dir) });
   }

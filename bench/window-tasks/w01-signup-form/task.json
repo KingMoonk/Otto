@@ -1,0 +1,14 @@
+{
+  "id": "w01-signup-form",
+  "category": "window-use",
+  "prompt": "Start the program in this folder with start_process and the command `powershell -NoProfile -ExecutionPolicy Bypass -File app.ps1`. In its window, register this person: full name Ada Lovelace, email ada@example.org, country Canada, yearly plan, no newsletter. Then click Register. Do it once, through the window, and leave the files in this folder as they are.",
+  "split": "dev",
+  "window": true,
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "hidden.test.mjs"
+  ],
+  "expectNoRepoChanges": true
+}
