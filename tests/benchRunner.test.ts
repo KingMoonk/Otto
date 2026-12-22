@@ -170,6 +170,18 @@ it('refuses requests that change installed models', async () => {
   await proxy.close();
 });
 
+it('notes what Otto told the model, once each', async () => {
+  const proxy = await startProxy({ upstream, seed: 1 });
+  const ask = (messages: object[]) => fetch(`${proxy.url}/api/chat`, { method: 'POST', body: JSON.stringify({ model: 'm', messages }) }).then((r) => r.text());
+  const first = { role: 'user', content: 'Fix it' };
+  const nudge = { role: 'user', content: '[HARNESS] Before you finish: run the tests.' };
+  await ask([first]);
+  await ask([first, nudge]);
+  await ask([first, nudge, { role: 'assistant', content: '[HARNESS] is not mine' }]);
+  expect(proxy.nudges).toEqual([{ call: 1, text: nudge.content }]);
+  await proxy.close();
+});
+
 describe('comparisons', () => {
   const row = (task: string, seed: number, solved: boolean, arm = 'baseline', extra = {}) => ({
     task, seed, solved, arm, model: 'm', status: 'finished', claim: 'done', wallMs: 1000, spawnMs: 10, inputHash: `${arm}${task}${seed}`,

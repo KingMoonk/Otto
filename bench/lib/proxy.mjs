@@ -15,11 +15,13 @@ export function callSeed(runSeed, callIndex) {
 
 /**
  * Sits between Otto and Ollama: sets the seed and records tokens and timings of every model call, including
- * those made by subagents and background features, without Otto having to report them.
+ * those made by subagents and background features, without Otto having to report them. `nudges` lists what
+ * Otto itself told the model during the task, and before which call, so a feature's effect can be traced.
  */
 export async function startProxy({ upstream, seed }) {
   const target = new URL(upstream);
   const calls = [];
+  const nudges = [];
   let index = 0;
 
   const server = http.createServer((req, res) => {
@@ -51,6 +53,10 @@ export async function startProxy({ upstream, seed }) {
               loadMs: 0, promptMs: 0, evalMs: 0, wallMs: 0, doneReason: null, completed: false, error: null,
             };
             calls.push(call);
+            for (const m of json.messages ?? []) {
+              const text = m.role === 'user' ? String(m.content ?? '') : '';
+              if (text.startsWith('[HARNESS]') && !nudges.some((n) => n.text === text)) nudges.push({ call: callIndex, text });
+            }
             body = Buffer.from(JSON.stringify(json));
           }
         } catch {
@@ -132,6 +138,7 @@ export async function startProxy({ upstream, seed }) {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     calls,
+    nudges,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());
