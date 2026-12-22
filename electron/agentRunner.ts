@@ -29,6 +29,7 @@ export {
 };
 import { withTextToolProtocol } from './textToolProtocol';
 import { buildLostCallNudge, buildPromiseNudge, relaunchExample, endsWithUnkeptPromise, looksLikeLostToolCall, nextLaunchState, type LaunchState, repeatsEarlierStep, endsNamingOwnTool } from './promiseNudge';
+import { buildRunawayNudge, emptyAnswer, ReplyWatch, runawayNote, type RunawayReason, withoutRepeats } from './replyGuard';
 import { formatEnvBlock, probeEnv } from './envProbe';
 import {
   countActionKinds,
@@ -1169,6 +1170,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     let totalPromiseNudges = 0;
     const succeededToolNames = new Set<string>();
     let lostCallRetries = 0;
+    // Replies that ran away (looping, or cut off by a full context) and were sent back to work.
+    let runawayRecoveries = 0;
+    let thinkingOffNextStep = false;
+    let endedBy: RunawayReason | null = null;
     let lostCallReplays = 0;
     let launchState: LaunchState = 'none';
     const finishGateCounters = createFinishGateCounters();
@@ -1295,8 +1300,19 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       let stepBuffer = '';
       const streamIntercept: { hit: { language?: string; lines?: number } | null } = { hit: null };
 
+      const stepWithoutThinking = thinkingOffNextStep;
+      thinkingOffNextStep = false;
+      const working = ollamaTools.length > 0 && (createIntent || toolRecords.length > 0);
+      let watch = new ReplyWatch({ working, numCtx: stepNumCtx });
+      let runaway: RunawayReason | null = null;
+      const watchReply = (kind: 'text' | 'thinking', chunk: string) => {
+        if (runaway || config.intelligence.replyGuard === false) return;
+        runaway = watch.push(kind, chunk);
+        if (runaway) stepAbort.abort();
+      };
+
       const handleStreamToken = (tok: string) => {
-        if (streamIntercept.hit) return;
+        if (streamIntercept.hit || runaway) return;
         stepBuffer += tok;
         // Only re-scan when a line could have completed: the detector counts lines, so scanning
         // the whole growing buffer on every token was O(n^2) per step for no benefit.
@@ -1309,6 +1325,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           }
         }
         callbacks.onToken(tok);
+        watchReply('text', tok);
       };
 
       let res: {
@@ -1335,29 +1352,39 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         replayMessages?: OllamaChatMessage[];
         /** Send these messages instead of stepMessages, still streaming to the UI. */
         messages?: OllamaChatMessage[];
-      }) =>
-        this.ollama.streamChat({
+      }) => {
+        watch = new ReplyWatch({ working, numCtx: opts.numCtx });
+        const thinkNow = !isVoice && !stepWithoutThinking && Boolean(config.enableThinking);
+        return this.ollama.streamChat({
           baseUrl: config.ollamaBaseUrl,
           model: stepModel,
           messages: opts.replayMessages ?? opts.messages ?? stepMessages,
           tools: opts.withTools && stepOllamaTools.length > 0 ? stepOllamaTools : undefined,
-          think: opts.withThink ? (isVoice ? false : Boolean(config.enableThinking)) : undefined,
+          think: opts.withThink ? thinkNow : undefined,
           keepAlive: stepKeepAlive ?? resolveOllamaKeepAlive(config.intelligence.idleUnloadMinutes),
           options: {
             // Vendor-recommended sampling for this model family (unless turned off in Models)
-            ...resolveSampling(config, stepModel, opts.withThink && !isVoice && Boolean(config.enableThinking)),
+            ...resolveSampling(config, stepModel, opts.withThink && thinkNow),
             num_ctx: opts.numCtx,
             num_gpu: config.numGpu,
           },
           signal: stepAbort.signal,
           onToken: opts.replayMessages ? undefined : handleStreamToken,
-          onThinking: opts.replayMessages ? undefined : (th) => callbacks.onThinking(th),
+          onThinking: opts.replayMessages
+            ? undefined
+            : (th) => {
+                if (runaway) return;
+                callbacks.onThinking(th);
+                watchReply('thinking', th);
+              },
           onRetractContent: () => {
             // What streamed so far was the model thinking out loud (lone </think>): move it out of the answer.
             stepBuffer = '';
+            watch.retract();
             callbacks.onResetStream?.('Thinking...');
           },
         });
+      };
 
       // If a failed attempt already streamed partial text, wipe it before the retry re-streams.
       const resetBeforeRetry = (reason: string) => {
@@ -1382,6 +1409,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             res = { content: stepBuffer, thinking: '', toolCalls: [] };
           } else if (controller.signal.aborted) {
             throw err;
+          } else if (runaway) {
+            res = { content: watch.text, thinking: watch.thinking, toolCalls: [] };
           } else {
             const msg = err instanceof Error ? err.message : String(err);
             const lowerMsg = msg.toLowerCase();
@@ -1463,6 +1492,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         } else if (controller.signal.aborted) {
           // User pressed Stop mid-stream: keep what was already streamed instead of failing the turn
           res = { content: stepBuffer, thinking: '', toolCalls: [] };
+        } else if (runaway) {
+          res = { content: watch.text, thinking: watch.thinking, toolCalls: [] };
         } else {
           throw outerErr;
         }
@@ -1497,6 +1528,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           ...stepTelemetry,
           toolsCompactedForSmallModel: compactedForStep.compacted,
         });
+      }
+      if (runaway) {
+        this.logger?.warn('agent', `${stepModel}: stopped a reply that was ${runaway} after ${watch.text.length + watch.thinking.length} characters`);
+        res = { ...res, content: withoutRepeats(res.content), thinking: withoutRepeats(res.thinking) };
       }
       finalThinking += res.thinking;
       let calls = res.toolCalls.map((c) => ({ ...c, name: canonicalToolName(c.name) }));
@@ -1534,7 +1569,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           failureEpoch = codeEpoch;
         }
       }
-      const stuckRepeat = calls.length === 0 && promiseNudges > 0 && replyText.length > 20 && replyText === lastReplyText;
+      const stuckRepeat = !runaway && calls.length === 0 && promiseNudges > 0 && replyText.length > 20 && replyText === lastReplyText;
       // The nudge limit counts misses in a row: a step that does call a tool earns them back, so a
       // long build-and-test turn does not run out of nudges early.
       if (calls.length > 0) promiseNudges = 0;
@@ -1581,7 +1616,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       }
 
       // ---- CODE CAPTURE: save code the model wrote in its reply as real files ----
-      if (calls.length === 0 && enforceRealFileEdits && fullToolMap.has('write_file') && res.content.includes('```')) {
+      if (calls.length === 0 && !runaway && enforceRealFileEdits && fullToolMap.has('write_file') && res.content.includes('```')) {
         const remote = Boolean(config.collabRemote);
         const pairMode = effectiveCopilotMode === 'pair' && fullToolMap.has('propose_edit');
         const captured = captureCodeBlocks(res.content, {
@@ -1623,7 +1658,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
 
       // ---- CODE-IN-CHAT INTERCEPTOR & REAL-FILE TOOL ENFORCER ----
       // Catches local models (like qwen2.5:7b) dumping raw code into chat instead of calling write_file / edit_file!
-      if (calls.length === 0 && guardActiveThisStep && createIntent && step < maxSteps - 1) {
+      if (calls.length === 0 && !runaway && guardActiveThisStep && createIntent && step < maxSteps - 1) {
         const hit = streamIntercept.hit;
         const postDet = hit
           ? {
@@ -1713,6 +1748,30 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         ollamaMessages.push({ role: 'assistant', content: res.content.trim() ? res.content.slice(0, 600) : '[no readable reply]' });
         ollamaMessages.push({ role: 'user', content: buildLostCallNudge(res.doneReason) });
         continue;
+      }
+
+      // The reply ran away or the context ran out in the middle of it. It is not an answer, so do not
+      // end on it: drop it, and ask for the next action with thinking off.
+      const badEnd: RunawayReason | null =
+        runaway ?? (res.doneReason === 'length' && config.intelligence.replyGuard !== false ? 'cut-off' : null);
+      if (calls.length === 0 && badEnd) {
+        if (working && runawayRecoveries < 2 && step < budgetCap - 1) {
+          runawayRecoveries += 1;
+          grantSteps(1);
+          thinkingOffNextStep = true;
+          callbacks.onResetStream?.('The reply went in circles. Asking for the next step...');
+          const said = (res.content || res.thinking).trim();
+          ollamaMessages.push({ role: 'assistant', content: `${said.slice(0, 400)}\n[stopped here]` });
+          ollamaMessages.push({ role: 'user', content: buildRunawayNudge(badEnd) });
+          continue;
+        }
+        endedBy = badEnd;
+        callbacks.onResetStream?.('Otto stopped the reply');
+        if (res.content.trim()) {
+          callbacks.onToken(res.content);
+          finalContent += res.content;
+        }
+        break;
       }
 
       // The model names a tool it was not given ("I need spawn_ottobot… but I don't see it") and calls nothing:
@@ -2411,7 +2470,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     let unfinished: { progressed: boolean } | undefined;
     // ---- 7a. Step budget exhausted while the model was still calling tools ----
     // The last tool results were never shown to the model, so the reply would otherwise be just
-    // intermediate narration (or "(Completed tool execution)"). Ask for one tool-free wrap-up.
+    // intermediate narration (or nothing at all). Ask for one tool-free wrap-up.
     if (endedWithUnseenToolResults && !controller.signal.aborted) {
       try {
         callbacks.onStatus('Step budget reached — summarizing results...');
@@ -2422,7 +2481,15 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             minCharsToFold: 240,
           }).messages;
         }
-        const wrap = await this.ollama.streamChat({
+        const wrapWatch = new ReplyWatch({ working: false, numCtx: stepNumCtx });
+        const wrapStop = new AbortController();
+        let wrapRepeats = false;
+        const watchWrap = (kind: 'text' | 'thinking', chunk: string) => {
+          if (config.intelligence.replyGuard === false || wrapRepeats || !wrapWatch.push(kind, chunk)) return;
+          wrapRepeats = true;
+          wrapStop.abort();
+        };
+        const wrapReply = this.ollama.streamChat({
           baseUrl: config.ollamaBaseUrl,
           model: stepModel,
           messages: [
@@ -2440,9 +2507,19 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             num_ctx: stepNumCtx,
             num_gpu: config.numGpu,
           },
-          signal: controller.signal,
-          onToken: (tok) => callbacks.onToken(tok),
-          onThinking: (th) => callbacks.onThinking(th),
+          signal: AbortSignal.any([controller.signal, wrapStop.signal]),
+          onToken: (tok) => {
+            callbacks.onToken(tok);
+            watchWrap('text', tok);
+          },
+          onThinking: (th) => {
+            callbacks.onThinking(th);
+            watchWrap('thinking', th);
+          },
+        });
+        const wrap = await wrapReply.catch((err) => {
+          if (!wrapRepeats) throw err;
+          return { content: withoutRepeats(wrapWatch.text) };
         });
         const wrapText = stripToolCallMarkup(wrap.content).trim();
         if (wrapText) finalContent += `${finalContent.endsWith('\n') || !finalContent ? '' : '\n'}${wrapText}`;
@@ -2466,6 +2543,14 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       } catch {
         // best-effort wrap-up; keep whatever content we already have
       }
+    }
+
+    if (endedBy && !controller.signal.aborted) {
+      const note = `\n\n_${runawayNote(endedBy, toolRecords.length > 0)}_`;
+      finalContent += note;
+      callbacks.onToken(note);
+      // `progressed: false`: the app must not continue by itself into the same loop.
+      if (toolRecords.length > 0) unfinished = { progressed: false };
     }
 
     // Say plainly which requested features were never exercised, whatever the model claimed.
@@ -2723,7 +2808,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       turnId,
       role: 'assistant',
       ...(unconsumedSteers.length > 0 ? { unconsumedSteers } : {}),
-      content: finalContent.trim() || '(Completed tool execution)',
+      content: finalContent.trim() || emptyAnswer(controller.signal.aborted, toolRecords.length > 0),
       thinking: finalThinking.trim() || undefined,
       timestamp: Date.now(),
       model: chosenModel,

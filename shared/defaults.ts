@@ -1949,6 +1949,7 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
       astPrefetchEnabled: true,
       windowControlList: true,
       requirementCheckGate: false,
+      replyGuard: true,
       kvCacheStablePrefix: true,
       compressToolOutputs: true,
       stuckStepEscalation: true,

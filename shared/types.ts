@@ -1336,6 +1336,8 @@ export interface IntelligenceConfig {
    * benchmark a 4B took 2 to 3 times as long with it and solved no more tasks.
    */
   requirementCheckGate?: boolean;
+  /** Stop a reply that repeats itself or goes in circles, and ask for the next step instead. On when unset. */
+  replyGuard?: boolean;
   kvCacheStablePrefix?: boolean;
   compressToolOutputs?: boolean;
   stuckStepEscalation?: boolean;
