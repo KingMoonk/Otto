@@ -53,8 +53,7 @@ import { describeProcess, looksLikeGuiLaunch, pickWindow, ProcessManager, type P
 import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, textGoesNowhere, warmWindowTools } from './windowInput';
 import { chooseControls, describeControls, readControls, type WindowControl } from './windowControls';
 import { captureScreen } from './screenCapture';
-import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
-import { runFastSearch } from './nativeHelper';
+import { searchWorkspace } from './workspaceSearch';
 import { checkLeadingCd, mapForeignRootedPath, stripRepeatedWorkspacePrefix } from './pathMapping';
 import { LEAD_AGENT_ID } from './agentBoards';
 import type { RsiJournal } from './rsiJournal';
@@ -983,55 +982,7 @@ export class ToolEngine {
         const query = String(args.query || '').trim();
         const glob = String(args.glob || '').trim();
         if (!query) return 'Missing search query.';
-        const fastHits = await runFastSearch({
-          root: config.workspacePath,
-          query,
-          glob: glob || undefined,
-          maxHits: 60,
-          maxBytes: 200_000,
-          signal,
-        });
-        if (fastHits !== null) {
-          return fastHits.length > 0 ? fastHits.join('\n') : `No matches found for "${query}".`;
-        }
-        const globOk = makeGlobMatcher(glob);
-        const hits: string[] = [];
-        const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-
-        const scan = (dir: string, depth: number) => {
-          if (depth > 5 || hits.length >= 60) return;
-          let entries: fs.Dirent[] = [];
-          try {
-            entries = fs.readdirSync(dir, { withFileTypes: true });
-          } catch {
-            return;
-          }
-          for (const e of entries) {
-            if (SEARCH_SKIP_DIRS.has(e.name)) continue;
-            const full = path.join(dir, e.name);
-            if (e.isDirectory()) {
-              scan(full, depth + 1);
-            } else if (e.isFile()) {
-              if (glob && !globOk(path.relative(config.workspacePath, full))) continue;
-              try {
-                const st = fs.statSync(full);
-                if (st.size > 200_000) continue;
-                const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
-                for (let i = 0; i < lines.length; i++) {
-                  if (regex.test(lines[i])) {
-                    const rel = path.relative(config.workspacePath, full).replace(/\\/g, '/');
-                    hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
-                    if (hits.length >= 60) break;
-                  }
-                }
-              } catch {
-                // ignore unreadable
-              }
-            }
-          }
-        };
-        scan(config.workspacePath, 0);
-        return hits.length > 0 ? hits.join('\n') : `No matches found for "${query}".`;
+        return searchWorkspace(config.workspacePath, query, glob, signal);
       }
 
       case 'run_shell': {

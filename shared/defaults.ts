@@ -117,7 +117,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'search_files',
     name: 'search_files',
-    description: 'Search for text or regex pattern across files in the workspace.',
+    description: 'Search the text of all files in the workspace. When no text matches, file names are searched too.',
     category: 'filesystem',
     builtin: true,
     enabled: true,
@@ -125,8 +125,8 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Text or regex pattern to search for' },
-        glob: { type: 'string', description: 'Optional file extension filter like .ts or .py' },
+        query: { type: 'string', description: 'Text or regex, e.g. "loadConfig" or "save|store", or part of a file name' },
+        glob: { type: 'string', description: 'Optional file filter like .ts, *.test.js or src/**/*.py' },
       },
       required: ['query'],
     },
