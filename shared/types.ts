@@ -1329,6 +1329,8 @@ export interface IntelligenceConfig {
   pinEmbeddingsToCpu?: boolean;
   reflexionEnabled?: boolean;
   astPrefetchEnabled?: boolean;
+  /** Numbered buttons and fields of a program's window, for clicking them by number. */
+  windowControlList?: boolean;
   kvCacheStablePrefix?: boolean;
   compressToolOutputs?: boolean;
   stuckStepEscalation?: boolean;

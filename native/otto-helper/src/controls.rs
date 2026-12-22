@@ -2,6 +2,7 @@
 //! so a model can pick a control by number instead of guessing pixels. Programs that draw everything
 //! themselves (games, most of tkinter) expose nothing here.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use windows::core::{Interface, Result, BSTR};
@@ -24,6 +25,8 @@ pub struct Control {
     pub rect: RECT,
     /// Scrolled out of view, further down a page or list.
     pub offscreen: bool,
+    /// The window of its own that older toolkits give every control; null without one.
+    pub hwnd: *mut std::ffi::c_void,
     element: IUIAutomationElement,
 }
 
@@ -142,6 +145,31 @@ unsafe fn runtime_id(e: &IUIAutomationElement) -> String {
     parts.join(".")
 }
 
+/// Tells an element apart from the others. List items, tabs and menu items of classic Windows controls
+/// come without an id: what they are and where they are has to do.
+unsafe fn identity(e: &IUIAutomationElement) -> String {
+    let id = runtime_id(e);
+    if !id.is_empty() {
+        return id;
+    }
+    let r = e.CachedBoundingRectangle().unwrap_or_default();
+    format!("{}/{}/{} {} {} {}", e.CachedControlType().unwrap_or_default().0, e.CachedName().unwrap_or_default(), r.left, r.top, r.right, r.bottom)
+}
+
+/// Adds the elements not met before. True when some of the list were already there.
+unsafe fn add_new(list: &IUIAutomationElementArray, seen: &mut HashSet<String>, elements: &mut Vec<IUIAutomationElement>) -> Result<bool> {
+    let mut repeats = false;
+    for i in 0..list.Length()?.min(MAX_ELEMENTS) {
+        let Ok(e) = list.GetElement(i) else { continue };
+        if seen.insert(identity(&e)) {
+            elements.push(e);
+        } else {
+            repeats = true;
+        }
+    }
+    Ok(repeats)
+}
+
 /// Minimize, maximize, close and the system menu: the window's frame, not the program.
 unsafe fn title_bar_ids(root: &IUIAutomationElement, any: &IUIAutomationCondition, cache: &IUIAutomationCacheRequest) -> Result<Vec<String>> {
     let mut ids = Vec::new();
@@ -153,7 +181,7 @@ unsafe fn title_bar_ids(root: &IUIAutomationElement, any: &IUIAutomationConditio
         }
         let parts = child.FindAllBuildCache(TreeScope_Descendants, any, cache)?;
         for n in 0..parts.Length()? {
-            ids.push(runtime_id(&parts.GetElement(n)?));
+            ids.push(identity(&parts.GetElement(n)?));
         }
     }
     Ok(ids)
@@ -204,6 +232,7 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<(Vec<Control>, Vec<IUIAutoma
             UIA_IsOffscreenPropertyId,
             UIA_HasKeyboardFocusPropertyId,
             UIA_IsPasswordPropertyId,
+            UIA_NativeWindowHandlePropertyId,
         ] {
             cache.AddProperty(p)?;
         }
@@ -217,10 +246,25 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<(Vec<Control>, Vec<IUIAutoma
         let any = uia.ControlViewCondition()?;
         let found = root.FindAllBuildCache(TreeScope_Descendants, &any, &cache)?;
         let frame = title_bar_ids(&root, &any, &cache).unwrap_or_default();
-        let mut out = Vec::new();
+        let mut out: Vec<Control> = Vec::new();
         let mut documents = Vec::new();
-        for i in 0..found.Length()?.min(MAX_ELEMENTS) {
-            let Ok(e) = found.GetElement(i) else { continue };
+        let mut seen = HashSet::new();
+        let mut elements = Vec::new();
+        if add_new(&found, &mut seen, &mut elements)? {
+            // Older programs go round in circles while a dropdown is open, and what comes after it is
+            // never reached: ask window by window.
+            for child in crate::win32::child_windows(hwnd) {
+                let Ok(e) = uia.ElementFromHandleBuildCache(HWND(child), &cache) else { continue };
+                let parts = e.FindAllBuildCache(TreeScope_Children, &any, &cache);
+                if seen.insert(identity(&e)) {
+                    elements.push(e);
+                }
+                if let Ok(parts) = parts {
+                    add_new(&parts, &mut seen, &mut elements)?;
+                }
+            }
+        }
+        for e in elements {
             let kind = e.CachedControlType().unwrap_or_default();
             if kind == UIA_DocumentControlTypeId {
                 documents.push(e);
@@ -229,8 +273,8 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<(Vec<Control>, Vec<IUIAutoma
             let Some(role) = role_of(kind) else { continue };
             let rect = e.CachedBoundingRectangle().unwrap_or_default();
             let offscreen = e.CachedIsOffscreen().is_ok_and(|b| b.as_bool());
-            let id = runtime_id(&e);
-            if id.is_empty() || frame.contains(&id) || (!offscreen && (rect.right <= rect.left || rect.bottom <= rect.top)) {
+            let id = identity(&e);
+            if frame.contains(&id) || (!offscreen && (rect.right <= rect.left || rect.bottom <= rect.top)) {
                 continue;
             }
             let secret = e.CachedIsPassword().is_ok_and(|b| b.as_bool());
@@ -258,6 +302,7 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<(Vec<Control>, Vec<IUIAutoma
                     .is_ok_and(|b| b.as_bool()),
                 rect,
                 offscreen,
+                hwnd: e.CachedNativeWindowHandle().map(|h| h.0).unwrap_or(std::ptr::null_mut()),
                 element: e,
             });
         }
@@ -288,6 +333,7 @@ unsafe fn add_page_text(document: &IUIAutomationElement, out: &mut Vec<Control>)
             selected: false,
             rect: RECT::default(),
             offscreen,
+            hwnd: std::ptr::null_mut(),
             element: document.clone(),
         });
     }

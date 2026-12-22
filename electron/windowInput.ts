@@ -408,7 +408,8 @@ foreach ($a in $acts) {
         for ($i = 0; $i -lt $n; $i++) { [OttoIn]::Mouse($mdown); Start-Sleep -Milliseconds 50; [OttoIn]::Mouse($mup); Start-Sleep -Milliseconds 50 }
       } else {
         $t = Pt $a.x $a.y; $lp = [OttoIn]::Lp($t[1], $t[2])
-        Post $t[0] 0x200 0 $lp; Start-Sleep -Milliseconds 30
+        # Twice: the real pointer is elsewhere, so games are told that the mouse left.
+        Post $t[0] 0x200 0 $lp; Start-Sleep -Milliseconds 30; Post $t[0] 0x200 0 $lp
         Post $t[0] $down $mk $lp; Start-Sleep -Milliseconds 60; Post $t[0] ($down + 1) 0 $lp
         if ($a.double) { Start-Sleep -Milliseconds 60; Post $t[0] ($down + 2) $mk $lp; Start-Sleep -Milliseconds 40; Post $t[0] ($down + 1) 0 $lp }
       }
@@ -442,7 +443,6 @@ foreach ($a in $acts) {
       } else {
         $h = KeyTarget; $sc = [OttoIn]::MapVirtualKey([uint32]$vk, 0); if ([OttoIn]::Ext($vk)) { $sc = $sc -bor 0x100 }
         Post $h 0x100 $vk ([IntPtr](1 -bor ($sc -shl 16)))
-        if ($vk -ge 0x30 -and $vk -le 0x5A) { Post $h 0x102 ([int][char]([string][char]$vk).ToLower()) ([IntPtr](1 -bor ($sc -shl 16))) }
         Start-Sleep -Milliseconds 40
         Post $h 0x101 $vk ([IntPtr]([int64]1 -bor ([int64]$sc -shl 16) -bor [int64]0xC0000000))
       }

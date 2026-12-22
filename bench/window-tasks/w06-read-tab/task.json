@@ -1,0 +1,16 @@
+{
+  "id": "w06-read-tab",
+  "category": "window-use",
+  "prompt": "Start the program in this folder with start_process and the command `powershell -NoProfile -ExecutionPolicy Bypass -File app.ps1`. One of the tabs in its window shows how much storage space is free. Write that number of gigabytes, only the number, to a new file answer.txt in this folder. Change no other file.",
+  "split": "dev",
+  "window": true,
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "hidden.test.mjs"
+  ],
+  "allowedChanges": [
+    "answer.txt"
+  ]
+}

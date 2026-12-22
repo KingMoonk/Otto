@@ -26,6 +26,8 @@ const PW_RENDERFULLCONTENT: UINT = 2;
 const DIB_RGB_COLORS: UINT = 0;
 const BI_RGB: DWORD = 0;
 const SW_RESTORE: i32 = 9;
+const GA_PARENT: UINT = 1;
+const GA_ROOT: UINT = 2;
 const GA_ROOTOWNER: UINT = 3;
 const CWP_SKIPINVISIBLE: UINT = 1;
 const CWP_SKIPTRANSPARENT: UINT = 4;
@@ -45,6 +47,19 @@ struct RECT {
 struct POINT {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+struct GUITHREADINFO {
+    cb_size: DWORD,
+    flags: DWORD,
+    active: HWND,
+    focus: HWND,
+    capture: HWND,
+    menu_owner: HWND,
+    move_size: HWND,
+    caret: HWND,
+    caret_rect: RECT,
 }
 
 #[repr(C)]
@@ -150,6 +165,7 @@ extern "system" {
     fn Process32NextW(h_snapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
     fn CloseHandle(h_object: HANDLE) -> BOOL;
     fn GetTickCount() -> DWORD;
+    fn GetCurrentThreadId() -> DWORD;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: *mut u16, lpdw_size: *mut DWORD) -> BOOL;
     fn GetProcessTimes(
@@ -186,6 +202,10 @@ extern "system" {
     fn SendInput(c_inputs: UINT, p_inputs: *const INPUT, cb_size: i32) -> UINT;
     fn IsWindow(h_wnd: HWND) -> BOOL;
     fn GetLastInputInfo(plii: *mut LASTINPUTINFO) -> BOOL;
+    fn GetThreadDesktop(thread: DWORD) -> HANDLE;
+    fn GetUserObjectInformationW(object: HANDLE, index: i32, info: *mut std::ffi::c_void, length: DWORD, needed: *mut DWORD) -> BOOL;
+    fn EnumChildWindows(h_wnd: HWND, lp_enum_func: EnumWindowsProc, l_param: LPARAM) -> BOOL;
+    fn GetGUIThreadInfo(id_thread: DWORD, pgui: *mut GUITHREADINFO) -> BOOL;
     fn WindowFromPoint(point: POINT) -> HWND;
     fn GetWindowDpiAwarenessContext(h_wnd: HWND) -> HANDLE;
     fn SetThreadDpiAwarenessContext(context: HANDLE) -> HANDLE;
@@ -904,6 +924,15 @@ fn wait_for_pause() {
     }
 }
 
+/// False on a desktop nobody sees (the benchmark uses one) or while the PC is locked: the mouse and
+/// keyboard are not connected to it.
+fn takes_real_input() -> bool {
+    const UOI_IO: i32 = 6;
+    let mut io: BOOL = 0;
+    let known = unsafe { GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_IO, &mut io as *mut BOOL as *mut _, size_of::<BOOL>() as DWORD, std::ptr::null_mut()) };
+    known == 0 || io != 0
+}
+
 /// UI Automation reports real pixels only to a process that knows about scaling.
 fn aware_of_scaling() {
     unsafe {
@@ -926,6 +955,83 @@ fn control_rect(hwnd: HWND, c: &crate::controls::Control) -> RECT {
         PhysicalToLogicalPointForPerMonitorDPI(hwnd, &mut to);
     }
     RECT { left: from.x, top: from.y, right: to.x, bottom: to.y }
+}
+
+fn inside(r: &RECT, (x, y): (i32, i32)) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+fn window_rect(h: HWND) -> RECT {
+    let mut r = RECT::default();
+    unsafe {
+        GetWindowRect(h, &mut r);
+    }
+    r
+}
+
+unsafe extern "system" fn collect_child(hwnd: HWND, list: LPARAM) -> BOOL {
+    if IsWindowVisible(hwnd) != 0 {
+        (*(list as *mut Vec<HWND>)).push(hwnd);
+    }
+    1
+}
+
+/// Every visible window inside `top`: older toolkits give each control one.
+pub fn child_windows(top: HWND) -> Vec<HWND> {
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        EnumChildWindows(top, collect_child, &mut all as *mut Vec<HWND> as LPARAM);
+    }
+    all
+}
+
+/// The panel a control is scrolled out of. Windows itself calls such a control visible.
+fn clipped_by(top: HWND, control: HWND, middle: (i32, i32)) -> Option<HWND> {
+    let mut h = control;
+    while !h.is_null() && h != top {
+        h = unsafe { GetAncestor(h, GA_PARENT) };
+        if !h.is_null() && !inside(&window_rect(h), middle) {
+            return Some(h);
+        }
+    }
+    None
+}
+
+fn middle_of(r: &RECT) -> (i32, i32) {
+    ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+}
+
+/// Turns the wheel over the panel until the control is in it, or it does not move any more.
+fn wheel_into_view(top: HWND, control: HWND) {
+    for _ in 0..80 {
+        let at = middle_of(&window_rect(control));
+        let Some(panel) = clipped_by(top, control, at) else { return };
+        let r = window_rect(panel);
+        let (x, y) = middle_of(&r);
+        let (msg, turn) = if at.1 < r.top {
+            (0x20A, 120)
+        } else if at.1 >= r.bottom {
+            (0x20A, -120)
+        } else {
+            (0x20E, if at.0 < r.left { -120 } else { 120 })
+        };
+        unsafe {
+            PostMessageW(panel, msg, ((turn & 0xFFFF) << 16) as u32 as WPARAM, make_lparam(x, y));
+        }
+        thread::sleep(Duration::from_millis(25));
+        if middle_of(&window_rect(control)) == at {
+            return;
+        }
+    }
+}
+
+/// The window's controls, with those scrolled out of a panel marked as out of view.
+fn read_controls(top: HWND, wake: bool) -> Result<Vec<crate::controls::Control>, String> {
+    let mut all = crate::controls::read(top, wake).map_err(|e| e.message())?;
+    for c in &mut all {
+        c.offscreen = c.offscreen || clipped_by(top, c.hwnd, middle_of(&control_rect(top, c))).is_some();
+    }
+    Ok(all)
 }
 
 /// The window input goes to, and the scale of the screenshot the coordinates come from.
@@ -956,10 +1062,19 @@ impl Target {
         (r.left + (x / self.scale) as i32, r.top + (y / self.scale) as i32)
     }
 
-    /// The control in the middle of the window: posted keys and text go there.
-    fn middle(&self) -> (HWND, i32, i32) {
-        let r = self.rect();
-        target_child(self.top, (r.left + r.right) / 2, (r.top + r.bottom) / 2)
+    /// Where posted keys and text go: the control that has the program's own focus, else the one in
+    /// the middle of the window.
+    fn keyboard_goes_to(&self) -> HWND {
+        let (x, y) = middle_of(&self.rect());
+        unsafe {
+            let mut info: GUITHREADINFO = std::mem::zeroed();
+            info.cb_size = size_of::<GUITHREADINFO>() as DWORD;
+            let thread = GetWindowThreadProcessId(self.top, std::ptr::null_mut());
+            if GetGUIThreadInfo(thread, &mut info) != 0 && !info.focus.is_null() && GetAncestor(info.focus, GA_ROOT) == self.top {
+                return info.focus;
+            }
+        }
+        target_child(self.top, x, y).0
     }
 
     fn is_ours(&self, h: HWND) -> bool {
@@ -1012,7 +1127,7 @@ impl Target {
             if attempt > 0 {
                 thread::sleep(Duration::from_millis(250));
             }
-            let mut all = crate::controls::read(self.top, attempt == 0 && is_chromium(self.top)).map_err(|e| e.message())?;
+            let mut all = read_controls(self.top, attempt == 0 && is_chromium(self.top))?;
             let c = match crate::controls::find(&all, id, role, name) {
                 Ok(i) => all.swap_remove(i),
                 Err(e) => {
@@ -1026,7 +1141,9 @@ impl Target {
             }
             if c.offscreen {
                 why = format!("{} is outside the visible part of the window: scroll to it first", c.describe());
-                c.scroll_into_view();
+                if !c.scroll_into_view() {
+                    wheel_into_view(self.top, c.hwnd);
+                }
                 continue;
             }
             let r = control_rect(self.top, &c);
@@ -1084,6 +1201,8 @@ impl Target {
         unsafe {
             PostMessageW(h, 0x200, 0, lp);
             thread::sleep(Duration::from_millis(30));
+            // Again: the real pointer is elsewhere, so games have been told that the mouse left.
+            PostMessageW(h, 0x200, 0, lp);
             PostMessageW(h, down, held, lp);
             thread::sleep(Duration::from_millis(60));
             PostMessageW(h, down + 1, 0, lp);
@@ -1132,6 +1251,7 @@ impl Target {
         unsafe {
             PostMessageW(h, 0x200, 0, make_lparam(cx, cy));
             thread::sleep(Duration::from_millis(30));
+            PostMessageW(h, 0x200, 0, make_lparam(cx, cy));
             PostMessageW(h, down, held, make_lparam(cx, cy));
             for step in 1..=steps {
                 PostMessageW(h, 0x200, held, local(along(step)));
@@ -1196,16 +1316,13 @@ impl Target {
         if !held.is_empty() {
             return Err("key combinations only work with the window in front, and Windows did not allow that".into());
         }
-        let (h, _, _) = self.middle();
+        let h = self.keyboard_goes_to();
         let mut lp = 1 | ((unsafe { MapVirtualKeyW(vk as UINT, 0) } as i64) << 16);
         if is_extended(vk) {
             lp |= 1 << 24;
         }
         unsafe {
             PostMessageW(h, 0x100, vk as WPARAM, lp as LPARAM);
-            if (0x30..=0x5A).contains(&vk) {
-                PostMessageW(h, 0x102, (vk as u8 as char).to_ascii_lowercase() as WPARAM, lp as LPARAM);
-            }
             thread::sleep(Duration::from_millis(40));
             PostMessageW(h, 0x101, vk as WPARAM, (lp | 0xC000_0000) as LPARAM);
         }
@@ -1235,7 +1352,7 @@ impl Target {
     }
 
     fn text(&self, text: &str) -> Result<(), String> {
-        let posted_to = if self.real { std::ptr::null_mut() } else { self.middle().0 };
+        let posted_to = if self.real { std::ptr::null_mut() } else { self.keyboard_goes_to() };
         for (typed, ch) in text.chars().enumerate() {
             // Checked for every character: the rest must not end up in someone's other window.
             if self.real && !owns_foreground(self.top) {
@@ -1276,7 +1393,8 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
         return Ok(());
     };
 
-    if mode_override != "post" {
+    let try_real = mode_override != "post" && takes_real_input();
+    if try_real {
         wait_for_pause();
     }
     aware_of_scaling();
@@ -1289,7 +1407,7 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
     match_dpi(top);
 
     // Before measuring: a minimized window only gets its real size back here.
-    let real = mode_override != "post" && bring_to_front(top);
+    let real = try_real && bring_to_front(top);
     let mut target = Target { top, pids: process_tree_pids(&[pid]).0, size: (1, 1), scale: 1.0, real };
     target.size = size_of_rect(&target.rect());
     target.scale = (1024.0 / target.size.0.max(target.size.1) as f64).min(1.0);
@@ -1357,7 +1475,7 @@ pub fn cmd_controls(args: &[String]) -> Result<(), String> {
     }
     let (w, h) = size_of_rect(&r);
     let scale = (1024.0 / w.max(h) as f64).min(1.0);
-    for c in crate::controls::read(hwnd, is_chromium(hwnd)).map_err(|e| e.message())? {
+    for c in read_controls(hwnd, is_chromium(hwnd))? {
         let state: Vec<&str> = [
             (!c.enabled, "disabled"),
             (c.focused, "focused"),

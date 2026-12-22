@@ -12,8 +12,11 @@ import { claimRunDir } from './lib/workspace.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
+/** Kept apart, so that a score always means the same set of tasks. */
+const SUITES = { coding: 'tasks', window: 'window-tasks' };
+
 export function parseArgs(argv) {
-  const o = { mode: 'run', tasksDir: path.join(HERE, 'tasks'), models: [], seeds: 3, split: 'dev', off: [], variants: [], tasks: [], url: 'http://127.0.0.1:11434', out: '', numCtx: 0 };
+  const o = { mode: 'run', suites: [], tasksDir: '', visible: false, models: [], seeds: 3, split: 'dev', off: [], variants: [], tasks: [], url: 'http://127.0.0.1:11434', out: '', numCtx: 0 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -35,11 +38,25 @@ export function parseArgs(argv) {
     else if (a === '--url') o.url = next();
     else if (a === '--ctx') o.numCtx = Number(next());
     else if (a === '--out') o.out = next();
-    else if (a === '--tasks-dir') o.tasksDir = path.resolve(next());
+    else if (a === '--visible') o.visible = true;
+    else if (a === '--suite') {
+      const v = next();
+      if (!(v in SUITES)) throw new Error(`--suite is one of: ${Object.keys(SUITES).join(', ')}`);
+      o.suites.push(v);
+    } else if (a === '--tasks-dir') o.tasksDir = path.resolve(next());
     else throw new Error(`Unknown option ${a}`);
   }
   if (!Number.isInteger(o.seeds) || o.seeds < 1) throw new Error('--seeds must be a whole number above 0');
+  if (o.suites.length > 1) throw new Error('Run one --suite at a time.');
   return o;
+}
+
+/** The tasks asked for: `check` looks at every suite, a run at the coding tasks unless told otherwise. */
+export function selectTasks(o, platform = process.platform) {
+  const suites = o.suites.length ? o.suites : o.mode === 'check' ? Object.keys(SUITES) : ['coding'];
+  const all = o.tasksDir ? loadTasks(o.tasksDir) : suites.flatMap((s) => loadTasks(path.join(HERE, SUITES[s])));
+  const usable = all.filter((t) => !t.window || platform === 'win32');
+  return { tasks: usable, skipped: all.length - usable.length };
 }
 
 /** A misspelled or already-off setting changes nothing, which would look like a useless feature. */
@@ -72,7 +89,7 @@ export function planRuns(models, seeds, tasks, arms) {
   return plan;
 }
 
-const resultKey = (r) => [r.build, r.task, r.taskHash, r.model, r.modelDigest, r.seed, r.arm, r.armConfig, r.numCtx].join('|');
+const resultKey = (r) => [r.build, r.task, r.taskHash, r.model, r.modelDigest, r.seed, r.arm, r.armConfig, r.numCtx, ...(r.visible ? ['visible'] : [])].join('|');
 
 function readResults(file) {
   if (!fs.existsSync(file)) return [];
@@ -116,7 +133,8 @@ export async function main(argv, { agent: agentOverride, build = buildId() } = {
     console.log(report(readResults(o.out || path.join(HERE, 'results', 'latest.jsonl'))));
     return 0;
   }
-  let tasks = loadTasks(o.tasksDir);
+  let { tasks, skipped } = selectTasks(o);
+  if (skipped) console.log(`Left out ${skipped} window tasks: Otto uses program windows on Windows only.`);
   if (o.mode === 'check') {
     if (tasks.length === 0) {
       console.error('No tasks found.');
@@ -151,10 +169,10 @@ export async function main(argv, { agent: agentOverride, build = buildId() } = {
   let infraInARow = 0;
   try {
     for (const [i, p] of plan.entries()) {
-      const meta = { build, runtime: agent.runtime, modelDigest: digest(p.model), arm: p.arm.name, armConfig: JSON.stringify(p.arm.overrides), numCtx: o.numCtx };
+      const meta = { build, runtime: agent.runtime, modelDigest: digest(p.model), arm: p.arm.name, armConfig: JSON.stringify(p.arm.overrides), numCtx: o.numCtx, ...(o.visible ? { visible: true } : {}) };
       if (done.has(resultKey({ ...meta, task: p.task.id, taskHash: p.task.hash, model: p.model, seed: p.seed }))) continue;
       process.stdout.write(`[${i + 1}/${plan.length}] ${p.model} ${p.task.id} seed ${p.seed} (${p.arm.name})... `);
-      const row = await runAttempt({ task: p.task, root, upstream: o.url, model: p.model, seed: p.seed, overrides: p.arm.overrides, numCtx: o.numCtx, expectedPass: expected.get(p.task.id), agent });
+      const row = await runAttempt({ task: p.task, root, upstream: o.url, model: p.model, seed: p.seed, overrides: p.arm.overrides, numCtx: o.numCtx, expectedPass: expected.get(p.task.id), agent, visible: o.visible });
       const full = { ...meta, ...row, at: new Date().toISOString() };
       rows.push(full);
       fs.appendFileSync(out, `${JSON.stringify(full)}\n`);
@@ -165,7 +183,7 @@ export async function main(argv, { agent: agentOverride, build = buildId() } = {
   } finally {
     if (!removeTempDir(root)) console.error(`Could not delete ${root}; a program may still be using it.`);
   }
-  const keys = new Set(plan.map((p) => resultKey({ build, task: p.task.id, taskHash: p.task.hash, model: p.model, modelDigest: digest(p.model), seed: p.seed, arm: p.arm.name, armConfig: JSON.stringify(p.arm.overrides), numCtx: o.numCtx })));
+  const keys = new Set(plan.map((p) => resultKey({ build, task: p.task.id, taskHash: p.task.hash, model: p.model, modelDigest: digest(p.model), seed: p.seed, arm: p.arm.name, armConfig: JSON.stringify(p.arm.overrides), numCtx: o.numCtx, visible: o.visible })));
   // The newest result wins when a run was repeated.
   const latest = new Map(readResults(out).filter((r) => keys.has(resultKey(r))).map((r) => [resultKey(r), r]));
   console.log(`\n${report([...latest.values()])}\n\nResults: ${out}`);

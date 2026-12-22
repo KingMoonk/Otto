@@ -15,9 +15,11 @@ import { comparePaired, report, signFlipP, summarizeArm, wilson } from '../bench
 // @ts-expect-error plain JS module
 import { loadTasks } from '../bench/lib/tasks.mjs';
 // @ts-expect-error plain JS module
-import { armsFor, main, planRuns } from '../bench/run.mjs';
+import { armsFor, main, parseArgs, planRuns, selectTasks } from '../bench/run.mjs';
 // @ts-expect-error plain JS module
-import { claimRunDir } from '../bench/lib/workspace.mjs';
+import { claimRunDir, run } from '../bench/lib/workspace.mjs';
+// @ts-expect-error plain JS module
+import { windowCommand } from '../bench/lib/window.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-benchtest-'));
 const tasksDir = path.join(root, 'tasks');
@@ -219,4 +221,35 @@ it('reads the final claim and merges settings deeply', () => {
   expect(parseClaim('RESULT: **DONE**')).toBe('done');
   expect(parseClaim('all done')).toBe('none');
   expect(mergeConfig({ a: { b: 1, c: 2 } }, { a: { b: 3 } })).toEqual({ a: { b: 3, c: 2 } });
+});
+
+describe('window tasks', () => {
+  const pick = (args: string[], platform: string) => selectTasks(parseArgs(args), platform);
+
+  it('are never part of the coding score, and only run on Windows', () => {
+    expect(pick([], 'win32').tasks.some((t: any) => t.window)).toBe(false);
+    expect(pick(['--suite', 'window'], 'win32').tasks.every((t: any) => t.window)).toBe(true);
+    const elsewhere = pick(['check'], 'linux');
+    expect(elsewhere.tasks.some((t: any) => t.window)).toBe(false);
+    expect(elsewhere.skipped).toBeGreaterThan(0);
+    expect(() => parseArgs(['--suite', 'nope'])).toThrow('coding, window');
+  });
+
+  it.runIf(process.platform === 'win32')('run on a hidden desktop that passes arguments on and leaves nothing running', async () => {
+    const args = ['two words', 'a "quoted" one', 'ends in \\', '', 'line\nbreak'];
+    const script = path.join(root, 'hidden.cjs');
+    fs.writeFileSync(
+      script,
+      `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+child.unref();
+process.stdout.write(JSON.stringify({ args: process.argv.slice(2), child: child.pid }), () => process.exit(3));`
+    );
+    const c = windowCommand(process.execPath, [script, ...args]);
+    const r: any = await run(c.cmd, c.args, { cwd: root, env: { ...process.env, ...c.env }, timeoutMs: 40_000 });
+    expect(r.stderr).toBe('');
+    expect(r.code).toBe(3);
+    const out = JSON.parse(r.stdout);
+    expect(out.args).toEqual(args);
+    await expect.poll(() => { try { process.kill(out.child, 0); return true; } catch { return false; } }, { timeout: 5000 }).toBe(false);
+  }, 60_000);
 });

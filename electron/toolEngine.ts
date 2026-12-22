@@ -217,6 +217,7 @@ export class ToolEngine {
 
   private async listControls(procId: string, win: ProcessWindow | undefined): Promise<string> {
     if (!win) return '';
+    if (this.store.getConfig().intelligence?.windowControlList === false) return '';
     const { shown, left } = chooseControls(await readControls(win.pid, win.hwnd));
     this.shownControls.set(procId, { hwnd: win.hwnd, controls: shown });
     return describeControls(win.title, shown, left);
@@ -1096,6 +1097,9 @@ export class ToolEngine {
         const { actions, problems } = parseInputActions(args.actions);
         if (actions.length === 0) {
           return `No usable actions.${problems.length ? ` ${problems.join('; ')}.` : ''} Send e.g. ["click 400 300", "drag 100 200 300 200", "rightclick 50 60", "scroll 400 300 down 3", "key ctrl+s", "type hello", "wait 500"]. Coordinates are pixels in the check_process screenshot.`;
+        }
+        if (config.intelligence.windowControlList === false && actions.some((a) => 'on' in a && a.on)) {
+          return 'Nothing was sent: picking controls by number or name is turned off. Use coordinates from the check_process screenshot, e.g. "click 400 300".';
         }
         const windows = await this.processes.windowsOf(id);
         if (!windows[0]) {

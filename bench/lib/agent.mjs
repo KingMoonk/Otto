@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { forbiddenChanges, grade } from './grade.mjs';
 import { startProxy, summarizeCalls } from './proxy.mjs';
+import { windowCommand, windowEnv } from './window.mjs';
 import { changedFiles, copyInto, initGit, isolatedEnv, removeTempDir, run, snapshot } from './workspace.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -69,7 +70,7 @@ function readSession(home) {
 }
 
 /** One attempt at one task. `root` is reused so paired runs see identical paths in their prompts. */
-export async function runAttempt({ task, root, upstream, model, seed, overrides, numCtx, expectedPass, agent }) {
+export async function runAttempt({ task, root, upstream, model, seed, overrides, numCtx, expectedPass, agent, visible = false }) {
   const slot = path.join(root, 'slot');
   if (fs.existsSync(slot)) fs.rmSync(slot, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   const ws = path.join(slot, task.id);
@@ -88,7 +89,10 @@ export async function runAttempt({ task, root, upstream, model, seed, overrides,
     const config = mergeConfig(mergeConfig(baseConfig({ proxyUrl: proxy.url, model, numCtx }), task.configOverrides), overrides);
     fs.writeFileSync(path.join(home, '.simpleagent', 'config.json'), JSON.stringify(config));
     const args = [...agent.args, '-p', '-C', ws, '-s', task.stride, ...(task.activeFile ? ['--active-file', task.activeFile] : []), `${task.prompt}\n\n${RESULT_NOTE}`];
-    const res = await run(agent.cmd, args, { cwd: ws, env: { ...env, ...agent.env }, timeoutMs: task.timeoutSec * 1000 });
+    const appLog = path.join(slot, 'app.log');
+    const c = task.window && !visible ? windowCommand(agent.cmd, args) : { cmd: agent.cmd, args, env: {} };
+    const forWindow = task.window ? windowEnv({ appLog, seed }) : {};
+    const res = await run(c.cmd, c.args, { cwd: ws, env: { ...env, ...agent.env, ...forWindow, ...c.env }, timeoutMs: task.timeoutSec * 1000 });
     const after = snapshot(ws);
     const replies = readSession(home);
     const toolCalls = replies.flatMap((m) => m.toolCalls ?? []);
@@ -99,7 +103,7 @@ export async function runAttempt({ task, root, upstream, model, seed, overrides,
     const lastError = [...proxy.calls].reverse().find((c) => c.error && c.error !== 'cancelled by Otto');
     // Ollama or the CLI failing says nothing about Otto's ability, so such runs are left out and can be repeated.
     const infra = res.spawnError || (!answered && !res.timedOut) || (res.code !== 0 && !res.timedOut && lastError);
-    const graded = infra ? null : await grade(task, ws, { expectedPass });
+    const graded = infra ? null : await grade(task, ws, { expectedPass, appLog, seed });
     return {
       task: task.id, taskHash: task.hash, category: task.category, split: task.split, model, seed,
       status: infra ? 'infra' : res.timedOut ? 'timeout' : 'finished',
@@ -117,7 +121,7 @@ export async function runAttempt({ task, root, upstream, model, seed, overrides,
       changed, forbidden,
       tests: graded && { pass: graded.pass, fail: graded.fail, expected: expectedPass },
       error: infra ? String(res.spawnError || lastError?.error || res.stderr.slice(-500) || 'no model reply') : null,
-      log: { stdout: res.stdout.slice(-20_000), stderr: res.stderr.slice(-4000), grade: graded?.output ?? '', calls: proxy.calls },
+      log: { stdout: res.stdout.slice(-20_000), stderr: res.stderr.slice(-4000), grade: graded?.output ?? '', calls: proxy.calls, ...(fs.existsSync(appLog) ? { app: fs.readFileSync(appLog, 'utf8').slice(-4000) } : {}) },
     };
   } finally {
     await proxy.close();

@@ -1,0 +1,16 @@
+{
+  "id": "w09-fix-silent-error",
+  "category": "window-fix",
+  "prompt": "In the contacts program app.ps1, clicking Add does nothing when the age is not a whole number, for example \"abc\" or \"12.7\" or nothing. It should then show the message `Age must be a whole number` in the window and add nobody. After the next contact that is added, the message must be gone. Start it with start_process and the command `powershell -NoProfile -ExecutionPolicy Bypass -File app.ps1`, see the problem in the window, fix app.ps1, then start it again and check the fix in the window.",
+  "split": "dev",
+  "window": true,
+  "timeoutSec": 600,
+  "testCommand": [
+    "node",
+    "--test",
+    "hidden.test.mjs"
+  ],
+  "allowedChanges": [
+    "app.ps1"
+  ]
+}

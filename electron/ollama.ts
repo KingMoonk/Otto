@@ -321,6 +321,19 @@ export function isLoopbackOllamaUrl(baseUrl: string): boolean {
   }
 }
 
+/**
+ * Whether a started `ollama serve` would answer at this address. It listens on 11434 unless
+ * OLLAMA_HOST says otherwise; for any other port (a proxy, a tunnel) starting one does not help.
+ */
+export function ollamaServesAt(baseUrl: string, host = process.env.OLLAMA_HOST || ''): boolean {
+  try {
+    const port = new URL((baseUrl || 'http://127.0.0.1:11434').trim()).port || '80';
+    return port === (/:(\d+)\/?$/.exec(host.trim())?.[1] ?? '11434');
+  } catch {
+    return true;
+  }
+}
+
 export class OllamaClient {
   private pullRequests = new Map<string, http.ClientRequest>();
   private startingServerPromises = new Map<string, Promise<{ started: boolean; message: string }>>();
@@ -443,6 +456,12 @@ export class OllamaClient {
 
     if (!isLoopbackOllamaUrl(baseUrl)) {
       const message = `Remote Ollama server at ${baseUrl} is unreachable. Start Ollama on that host or switch Ollama URL back to http://127.0.0.1:11434.`;
+      this.logger?.warn('ollama', message);
+      return { started: false, message };
+    }
+
+    if (!ollamaServesAt(baseUrl)) {
+      const message = `Nothing answers at ${baseUrl}, and Ollama does not listen on that port. Start what should be there, or switch the Ollama URL back to http://127.0.0.1:11434.`;
       this.logger?.warn('ollama', message);
       return { started: false, message };
     }
