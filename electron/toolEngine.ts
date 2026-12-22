@@ -50,7 +50,7 @@ import { hiddenVarHint } from './commandEnv';
 import { filesWithoutTests } from './finishChecks';
 import { gitLaunch, lockHint, policyFor, prepareCommands, setLockDataDir, type CommandPolicy } from './commandLock';
 import { describeProcess, looksLikeGuiLaunch, pickWindow, ProcessManager, type ProcessWindow, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
-import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, warmWindowTools } from './windowInput';
+import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, textGoesNowhere, warmWindowTools } from './windowInput';
 import { chooseControls, describeControls, readControls, type WindowControl } from './windowControls';
 import { captureScreen } from './screenCapture';
 import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
@@ -1118,6 +1118,8 @@ export class ToolEngine {
         const stale = byNumber && shown?.hwnd !== win.hwnd;
         const unknown = resolveNumbers(actions, stale ? [] : shown?.controls || []);
         if (unknown) return `Nothing was sent: ${!shown ? 'the controls had not been listed yet' : stale && shown.controls.length ? `the last list of controls was for another window, not "${win.title}"` : unknown.problem}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
+        const lost = textGoesNowhere(actions, shown && shown.hwnd === win.hwnd ? shown.controls : []);
+        if (lost) return `Nothing was sent, not even the other steps: ${lost}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
         const before = (await this.processes.captureWindowPng(win.pid, win.hwnd)).sig;
         const printed = rec.output;
         const sent = await sendWindowInput(win.pid, actions, win.hwnd);
