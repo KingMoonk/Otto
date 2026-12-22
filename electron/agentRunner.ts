@@ -94,7 +94,8 @@ import {
 import { ageOldToolResultsInMessages, compactTurnMessagesIfNeeded, HorizonLedger } from './horizonLedger';
 import { buildAstPrefetchBlock } from './astPrefetch';
 import { describeToolStatus, shortModelName } from '../shared/liveStatus';
-import { changedSince, checkWebPages, filesWithoutTests, isTestCommand } from './finishChecks';
+import { type TestOutcome, testOutcome } from '../shared/testOutcome';
+import { changedSince, checkWebPages, filesWithoutTests, isTestCommand, testRecordNote } from './finishChecks';
 import { isOwnCheck, onlyLoaded } from './requirementCheck';
 import { createFinishGateCounters, evaluateFinishGate } from './agentFinishGate';
 import { preExecuteParallelReadBatch } from './agentToolBatch';
@@ -1195,6 +1196,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
     const turnStartedAt = Date.now() - 1000;
     /** When a test command last ran this turn (0: never). */
     let lastTestRunAt = 0;
+    let lastTestOutcome: TestOutcome = 'unknown';
     /** When a check the model wrote itself last ran this turn (0: never). */
     let lastOwnCheckAt = 0;
     /** Ollama's real prompt size over our estimate, from the last step (1 until known). */
@@ -2068,7 +2070,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           if (call.name === 'interact_process' || (call.name === 'check_process' && callArgs.screenshot === true)) justTested = true;
           const ranNoTests =
             call.name === 'run_shell' && filesWithoutTests(String(callArgs.command || ''), path.resolve(config.workspacePath, String(callArgs.cwd || ''))).length > 0;
-          if (call.name === 'run_tests' || (call.name === 'run_shell' && !ranNoTests && isTestCommand(String(callArgs.command || '')))) lastTestRunAt = Date.now();
+          if (call.name === 'run_tests' || (call.name === 'run_shell' && !ranNoTests && isTestCommand(String(callArgs.command || '')))) {
+            lastTestRunAt = Date.now();
+            lastTestOutcome = testOutcome(execRes.result);
+          }
           if (call.name === 'run_shell' && !ranNoTests) {
             const ran = String(callArgs.command || '');
             const changed = changedSince(config.workspacePath, turnStartedAt);
@@ -2564,6 +2569,14 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
       const note = '\n\n_The code was changed after its last test run, so the final version has not been run or tested._';
       finalContent += note;
       callbacks.onToken(note);
+    }
+    if (editedAnyFile && !staleFinal && !config.collabRemote && config.workspacePath && !controller.signal.aborted) {
+      const record = testRecordNote({ root: config.workspacePath, turnStartedAt, lastTestRunAt, lastOutcome: lastTestOutcome });
+      if (record) {
+        const note = `\n\n_${record}_`;
+        finalContent += note;
+        callbacks.onToken(note);
+      }
     }
     if (sawProgram && featureChecks.length > 0 && !staleFinal && !controller.signal.aborted) {
       const note = untestedNote(untestedFeatures(featureChecks, sentKinds));

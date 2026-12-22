@@ -1,3 +1,4 @@
+import { testOutcome } from '../../shared/testOutcome';
 import type { AgentAwarenessEvent, SpiderEmotion, ToolCallRecord } from '../../shared/types';
 
 /**
@@ -97,10 +98,10 @@ export function reactToToolResult(rec: Pick<ToolCallRecord, 'name' | 'status' | 
   const result = rec.result || '';
   const isTests = rec.name === 'run_tests' || (rec.name === 'run_shell' && /\b(test|vitest|jest|pytest|cargo test|go test)\b/i.test(String(rec.arguments?.command ?? '')));
   if (isTests && rec.status !== 'running') {
-    const failed = rec.status === 'error' || /\b([1-9]\d*)\s+(failed|failing|errors?)\b|\bFAIL\b|exit code [1-9]/i.test(result);
-    return failed
-      ? { emotion: 'startled', caption: 'tests failing', hop: false }
-      : { emotion: 'happy', caption: 'tests pass ✓', hop: true };
+    const outcome = rec.status === 'error' ? 'failed' : testOutcome(result);
+    if (outcome === 'failed') return { emotion: 'startled', caption: 'tests failing', hop: false };
+    // Never celebrate a run that timed out or ran no tests.
+    return outcome === 'passed' ? { emotion: 'happy', caption: 'tests pass ✓', hop: true } : null;
   }
   if (rec.status === 'error') {
     return { emotion: 'startled', caption: clip(`${rec.name.replace(/_/g, ' ')} failed`), hop: false };

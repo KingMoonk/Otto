@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import type { TestOutcome } from '../shared/testOutcome';
 
 /**
  * Checks the harness runs itself before the agent may say it is done. In one e2e run two Ottobots
@@ -60,6 +61,34 @@ export function isCodeFile(rel: string): boolean {
 /** A shell command that runs a test suite or a test file. */
 export function isTestCommand(cmd: string): boolean {
   return /\b(pytest|unittest|vitest|jest|mocha|go test|cargo test|dotnet test|npm (run )?test|pnpm (run )?test|yarn test|node --test)\b|\btest[_\-\w]*\.(m?js|py|ts)\b|\b\w+_test\.py\b/i.test(cmd);
+}
+
+/** When the newest code file among `files` was changed (0: none). */
+export function lastCodeChangeIn(root: string, files: string[]): number {
+  return Math.max(
+    0,
+    ...files.filter(isCodeFile).map((f) => {
+      try {
+        return fs.statSync(path.join(root, f)).mtimeMs;
+      } catch {
+        return 0;
+      }
+    })
+  );
+}
+
+/**
+ * What the record says about the tests when a turn that changed code ends, if it is bad news. A clean
+ * pass gets no line: in 26 of 28 false "done" claims the last test run had passed, so it proves little.
+ */
+export function testRecordNote(inp: { root: string; turnStartedAt: number; lastTestRunAt: number; lastOutcome: TestOutcome }): string {
+  const changedAt = lastCodeChangeIn(inp.root, changedSince(inp.root, inp.turnStartedAt));
+  if (changedAt === 0) return '';
+  if (inp.lastTestRunAt === 0) {
+    return changedSince(inp.root, 0).some(isTestFile) ? "This project has tests, but they were not run after the changes." : '';
+  }
+  if (changedAt > inp.lastTestRunAt) return 'The code was changed after the tests last ran.';
+  return inp.lastOutcome === 'failed' ? 'The last test run failed.' : '';
 }
 
 /** Defines or asserts something, so running it checks something. */

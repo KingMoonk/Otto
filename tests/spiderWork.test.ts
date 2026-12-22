@@ -17,9 +17,12 @@ describe('work-aware spider', () => {
   });
 
   it('reacts to results', () => {
-    expect(reactToToolResult({ name: 'run_tests', status: 'completed', result: 'Tests 12 passed (12)', arguments: {} })).toMatchObject({ emotion: 'happy', hop: true });
-    expect(reactToToolResult({ name: 'run_tests', status: 'completed', result: 'Tests 2 failed | 10 passed', arguments: {} })).toMatchObject({ emotion: 'startled' });
-    expect(reactToToolResult({ name: 'run_shell', status: 'completed', result: 'FAIL src/x.test.ts', arguments: { command: 'npx vitest run' } })?.caption).toBe('tests failing');
+    expect(reactToToolResult({ name: 'run_tests', status: 'completed', result: 'Test command: npm test (exit 0)\nTests 12 passed (12)', arguments: {} })).toMatchObject({ emotion: 'happy', hop: true });
+    expect(reactToToolResult({ name: 'run_tests', status: 'completed', result: 'Test command: npm test (exit 1)\nTests 2 failed | 10 passed', arguments: {} })).toMatchObject({ emotion: 'startled' });
+    expect(reactToToolResult({ name: 'run_shell', status: 'completed', result: 'Exit code: 1\nFAIL src/x.test.ts', arguments: { command: 'npx vitest run' } })?.caption).toBe('tests failing');
+    // Node's own summary has no word like "failed": this used to be cheered as a pass.
+    expect(reactToToolResult({ name: 'run_shell', status: 'completed', result: 'Exit code: 1\n# tests 3\n# pass 1\n# fail 2', arguments: { command: 'node --test' } })?.caption).toBe('tests failing');
+    expect(reactToToolResult({ name: 'run_shell', status: 'completed', result: 'Exit code: 0\n# pass 1\n\n[HINT] This ran NO tests: src/a.mjs has none', arguments: { command: 'node --test src/a.mjs' } })).toBeNull();
     expect(reactToToolResult({ name: 'edit_file', status: 'completed', result: 'ok', arguments: { path: 'src/a.ts' } })).toMatchObject({ emotion: 'smug', caption: 'saved a.ts' });
     expect(reactToToolResult({ name: 'read_file', status: 'completed', result: 'x', arguments: {} })).toBeNull();
     expect(reactToToolResult({ name: 'web_fetch', status: 'error', result: 'x', arguments: {} })?.emotion).toBe('startled');
