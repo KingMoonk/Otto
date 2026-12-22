@@ -118,6 +118,11 @@ export async function runAttempt({ task, root, upstream, model, seed, overrides,
         errors: toolCalls.filter((t) => t.status === 'error').length,
         denied: toolCalls.filter((t) => t.status === 'denied').length,
       },
+      // With what was asked for: "target snippet not found" says nothing without the snippet.
+      failedCalls: toolCalls
+        .filter((t) => t.status === 'error')
+        .slice(0, 25)
+        .map((t) => ({ name: t.name, args: JSON.stringify(t.arguments ?? {}).slice(0, 3000), result: String(t.result ?? '').slice(0, 800) })),
       nudges: proxy.nudges.map((n) => ({ call: n.call, text: n.text.slice(0, 1500) })),
       changed, forbidden,
       tests: graded && { pass: graded.pass, fail: graded.fail, expected: expectedPass },
