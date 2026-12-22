@@ -4,10 +4,13 @@
 //! - `windows <pid> [pid...]` (Windows only)
 //! - `capture <pid> [window_handle]` (Windows only)
 //! - `input <pid> <actions_b64> [mode] [window_handle]` (Windows only)
+//! - `controls <pid> [window_handle]` (Windows only)
 //! - `os <key|list-windows|window|minimize-all> ...` (Windows only)
 //! - `orphans <parent_pid> [since_filetime_utc]` (Windows only)
 //! - `lock ... -- <command>` / `mark <dir>` / `unlock <dir>`: run a command that can only write to given folders (Windows only)
 
+#[cfg(windows)]
+mod controls;
 mod index;
 #[cfg(windows)]
 mod lock;
@@ -57,6 +60,13 @@ fn main() {
         "input" => {
             if let Err(e) = win32::cmd_input(&args[1..]) {
                 eprintln!("input error: {e}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(windows)]
+        "controls" => {
+            if let Err(e) = win32::cmd_controls(&args[1..]) {
+                eprintln!("controls error: {e}");
                 std::process::exit(1);
             }
         }

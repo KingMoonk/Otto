@@ -4,6 +4,7 @@ import { buildPowerShellArgs } from './shellManager';
 import { psHost } from './psHost';
 import { PROC_TYPES } from './winTypes';
 import { findNativeHelper, runNativeInput } from './nativeHelper';
+import type { ControlRef, WindowControl } from './windowControls';
 
 /**
  * Sends mouse and keyboard input to one program's window (Windows only). Real input: the window is
@@ -15,12 +16,14 @@ import { findNativeHelper, runNativeInput } from './nativeHelper';
  */
 
 export type InputAction =
-  | { t: 'click'; x: number; y: number; right?: boolean; double?: boolean }
+  | { t: 'click'; x: number; y: number; right?: boolean; double?: boolean; on?: undefined }
+  /** A click on a control of the window, found when the step runs. */
+  | { t: 'click'; on: ControlRef; right?: boolean; double?: boolean }
   | { t: 'drag'; x: number; y: number; x2: number; y2: number; right?: boolean }
   /** `mods`: 1 ctrl, 2 shift, 4 alt, added together. */
   | { t: 'key'; vk: number; name: string; mods?: number }
   /** In wheel notches: dy > 0 is down, dx > 0 is right. Without x/y: the middle of the window. */
-  | { t: 'scroll'; x?: number; y?: number; dx: number; dy: number }
+  | { t: 'scroll'; x?: number; y?: number; dx: number; dy: number; on?: ControlRef }
   | { t: 'text'; text: string }
   | { t: 'wait'; ms: number };
 
@@ -72,17 +75,46 @@ export function parseKeyCombo(raw: string): { vk: number; name: string; mods: nu
   return { vk, mods, name: [...held, last].join('+') };
 }
 
+/** "#4", "4" after a click, "button Save", "\"Save\"": a control rather than a position. */
+function parseControlRef(raw: string): ControlRef | null {
+  const s = raw.trim().replace(/^(?:on|the|at)\s+/i, '');
+  const numbered = /^(?:control\s*)?#\s*(\d{1,3})$/i.exec(s) || /^(\d{1,2})$/.exec(s);
+  if (numbered) return { number: Number(numbered[1]), name: '' };
+  const quoted = /^(?:[a-z ]+ )?["'\u201c](.+)["'\u201d]$/i.exec(s);
+  const name = (quoted ? quoted[1] : s).trim();
+  return /[^\d\s,.:;()-]/.test(name) && name.length <= 80 ? { name } : null;
+}
+
+const describeRef = (r: ControlRef): string => (r.number ? `#${r.number}${r.name ? ` (${r.name})` : ''}` : `"${r.name}"`);
+
+/** Fills in what each "#number" stands for in the list the model was shown. */
+export function resolveNumbers(actions: InputAction[], shown: WindowControl[]): { problem: string } | null {
+  for (const a of actions) {
+    if (!('on' in a) || !a.on?.number) continue;
+    const c = shown[a.on.number - 1];
+    if (!c) {
+      return {
+        problem: shown.length
+          ? `there is no #${a.on.number} in the last list of controls (it went up to #${shown.length})`
+          : 'this program has no list of controls: use coordinates from the screenshot, e.g. "click 400 300"',
+      };
+    }
+    a.on = { number: a.on.number, id: c.id, role: c.role, name: c.name };
+  }
+  return null;
+}
+
 /** One step written the way the model writes it, for telling it what was and was not sent. */
 export function describeAction(a: InputAction): string {
   switch (a.t) {
     case 'click':
-      return `${a.right ? 'right' : a.double ? 'double' : ''}click ${a.x} ${a.y}`;
+      return `${a.right ? 'right' : a.double ? 'double' : ''}click ${a.on ? describeRef(a.on) : `${a.x} ${a.y}`}`;
     case 'drag':
       return `${a.right ? 'right' : ''}drag ${a.x} ${a.y} ${a.x2} ${a.y2}`;
     case 'key':
       return `key ${a.name}`;
     case 'scroll': {
-      const at = a.x === undefined ? '' : `${a.x} ${a.y} `;
+      const at = a.on ? `${describeRef(a.on)} ` : a.x === undefined ? '' : `${a.x} ${a.y} `;
       return `scroll ${at}${a.dy ? `${a.dy > 0 ? 'down' : 'up'} ${Math.abs(a.dy)}` : `${a.dx > 0 ? 'right' : 'left'} ${Math.abs(a.dx)}`}`;
     }
     case 'text':
@@ -100,6 +132,9 @@ const notches = (v: number): number => {
 
 /** "scroll 400 300 down 3", "scroll down", {type:"scroll", x, y, direction, amount} or {scroll_y: 300}. */
 function parseScroll(type: string, rest: string, a: Record<string, unknown>): InputAction | null {
+  // "scroll #5 down 3" scrolls the list that is control 5.
+  const ref = /#\s*(\d{1,3})\b/.exec(rest);
+  if (ref) rest = rest.replace(ref[0], ' ').trim();
   const words = `${type.replace(/^scroll_?/, '')} ${rest} ${String(a.direction ?? a.scroll_direction ?? '')}`;
   const dir = /\b(up|down|left|right)\b/i.exec(words)?.[1].toLowerCase();
   const nums = (rest.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
@@ -119,7 +154,7 @@ function parseScroll(type: string, rest: string, a: Record<string, unknown>): In
     [dx, dy] = dir === 'up' ? [0, -n] : dir === 'down' ? [0, n] : dir === 'left' ? [-n, 0] : [n, 0];
   } else if (Number.isFinite(amount)) dy = notches(amount);
   if (!dx && !dy) return null;
-  return { t: 'scroll', ...(x === undefined ? {} : { x, y }), dx, dy };
+  return { t: 'scroll', ...(ref ? { on: { number: Number(ref[1]), name: '' } } : x === undefined ? {} : { x, y }), dx, dy };
 }
 
 const num = (v: unknown): number => Math.round(Number(v));
@@ -173,7 +208,12 @@ export function parseInputActions(raw: unknown): { actions: InputAction[]; probl
       else problems.push(`"${JSON.stringify(item)}": say how to scroll: "scroll X Y down 3"`);
     } else if (base === 'click') {
       if (isNum(a.x) && isNum(a.y)) actions.push({ t: 'click', x: num(a.x), y: num(a.y), right, double: type.startsWith('double') });
-      else problems.push(`"${JSON.stringify(item)}": click needs x and y`);
+      else {
+        const target = a.target ?? a.control ?? a.element ?? a.name;
+        const on = parseControlRef(typeof item === 'string' ? words : typeof target === 'number' ? `#${target}` : String(target ?? ''));
+        if (on) actions.push({ t: 'click', on, right, double: type.startsWith('double') });
+        else problems.push(`"${JSON.stringify(item)}": click needs x and y, or a control: "click #3"`);
+      }
     } else if (base === 'drag' && [a.x, a.y, a.x2, a.y2].every(isNum)) {
       actions.push({ t: 'drag', x: num(a.x), y: num(a.y), x2: num(a.x2), y2: num(a.y2), right });
     } else if ((base === 'mousedown' || base === 'down') && isNum(a.x) && isNum(a.y)) {
@@ -181,7 +221,7 @@ export function parseInputActions(raw: unknown): { actions: InputAction[]; probl
     } else if (['drag', 'move', 'mousemove', 'moveto', 'hover', 'mouseup', 'up', 'release'].includes(base) && isNum(a.x) && isNum(a.y)) {
       // A drag to here from the mouse-down, or from the click just before ("click 750 300", "drag 300 500").
       const prev = actions[actions.length - 1];
-      const from = down ?? (prev && prev.t === 'click' && !prev.double ? { x: prev.x, y: prev.y, right: prev.right } : null);
+      const from = down ?? (prev && prev.t === 'click' && !prev.on && !prev.double ? { x: prev.x, y: prev.y, right: prev.right } : null);
       if (from) {
         if (!down) actions.pop();
         actions.push({ t: 'drag', x: from.x, y: from.y, x2: num(a.x), y2: num(a.y), right: from.right });
@@ -464,15 +504,22 @@ export function inputReport(title: string, actions: InputAction[], r: InputResul
 
 /** Longest the actions can take, so a long list is not cut off half-way. */
 const inputTimeout = (actions: InputAction[]): number =>
-  40_000 + actions.reduce((ms, a) => ms + (a.t === 'wait' ? a.ms + 100 : a.t === 'text' ? a.text.length * 40 + 100 : a.t === 'key' ? 250 : 2500), 0);
+  40_000 + actions.reduce((ms, a) => ms + (a.t === 'wait' ? a.ms + 100 : a.t === 'text' ? a.text.length * 40 + 100 : a.t === 'key' ? 250 : 'on' in a && a.on ? 8000 : 2500), 0);
 
 /** Sends the actions to a window of process `pid`: the one with handle `hwnd`, else its main one. */
 export async function sendWindowInput(pid: number, actions: InputAction[], hwnd = 0): Promise<InputResult> {
   if (os.platform() !== 'win32') return { ok: false, done: 0, posted: false, why: 'window input is only supported on Windows' };
-  const b64 = Buffer.from(JSON.stringify(actions), 'utf8').toString('base64');
+  // The helper's flat form: a control is named by `control`, plus `id` and `role` from the list.
+  const wire = actions.map((a) => {
+    if (!('on' in a) || !a.on) return a;
+    const { on, ...rest } = a;
+    return { ...rest, control: on.name, id: on.id ?? '', role: on.role ?? '' };
+  });
+  const b64 = Buffer.from(JSON.stringify(wire), 'utf8').toString('base64');
   const timeoutMs = inputTimeout(actions);
   const nativeOut = await runNativeInput(pid, b64, { hwnd, timeoutMs });
   if (nativeOut !== null) return readInputResult(nativeOut, actions.length);
+  if (actions.some((a) => 'on' in a && a.on)) return { ok: false, done: 0, posted: false, why: 'controls cannot be picked here: use coordinates from the screenshot' };
   const hosted = await psHost.run(
     `$env:OTTO_INPUT_B64='${b64}'; $env:OTTO_INPUT_PID='${Math.floor(pid)}'; $env:OTTO_INPUT_HWND='${Math.floor(hwnd)}'; $env:OTTO_INPUT_MODE='';\n${IN_BODY}`,
     timeoutMs,

@@ -172,7 +172,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
     id: 'check_process',
     name: 'check_process',
     description:
-      'Check a program started with start_process: running or exited, its open window titles, its latest output (errors, tracebacks). screenshot=true also captures its window as an image. No id lists all started programs.',
+      'Check a program started with start_process: running or exited, its open window titles, its latest output (errors, tracebacks), and the numbered buttons and fields of its window when it has any. screenshot=true also captures its window as an image. No id lists all started programs.',
     category: 'shell',
     builtin: true,
     enabled: true,
@@ -191,7 +191,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
     id: 'interact_process',
     name: 'interact_process',
     description:
-      'Use a program started with start_process like a person would, to test it: click, drag, scroll, press keys, type text in its window, then get a fresh screenshot back. Coordinates are pixels in the check_process screenshot (title bar included). Test each requested feature in a way that triggers it (e.g. make objects collide), and look at whether the program is still running afterwards. The program keeps running between your calls, and each of your steps takes a while, so a fast game can be over before your next call: put a whole test in ONE actions list (e.g. ["key r", "key left*20", "wait 200"] restarts, then moves) and the screenshot shows the moment right after the last action.',
+      'Use a program started with start_process like a person would, to test it: click, drag, scroll, press keys, type text in its window, then get a fresh screenshot back. If check_process lists numbered controls, click them by number ("click #3"): that never misses. Otherwise use coordinates: pixels in the check_process screenshot (title bar included). Test each requested feature in a way that triggers it (e.g. make objects collide), and look at whether the program is still running afterwards. The program keeps running between your calls, and each of your steps takes a while, so a fast game can be over before your next call: put a whole test in ONE actions list (e.g. ["key r", "key left*20", "wait 200"] restarts, then moves) and the screenshot shows the moment right after the last action.',
     category: 'shell',
     builtin: true,
     enabled: true,
@@ -203,7 +203,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
         actions: {
           type: 'array',
           description:
-            'Steps in order, as strings: "click X Y", "rightclick X Y", "doubleclick X Y", "drag X1 Y1 X2 Y2", "rightdrag X1 Y1 X2 Y2", "scroll X Y down 3" (or up, left, right), "key NAME" (a-z, 0-9, space, enter, esc, tab, backspace, left, right, up, down, f1-f12; "key ctrl+s" for a combination; "key left*20" presses it 20 times), "type TEXT", "wait MS"',
+            'Steps in order, as strings: "click #3" (control 3 of the list), "click X Y", "rightclick X Y", "doubleclick X Y", "drag X1 Y1 X2 Y2", "rightdrag X1 Y1 X2 Y2", "scroll X Y down 3" (or up, left, right), "key NAME" (a-z, 0-9, space, enter, esc, tab, backspace, left, right, up, down, f1-f12; "key ctrl+s" for a combination; "key left*20" presses it 20 times), "type TEXT", "wait MS"',
         },
         window: { type: 'string', description: 'Title of the window to use when several are open, e.g. a dialog (default: the main one)' },
       },

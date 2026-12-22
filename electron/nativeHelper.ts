@@ -150,6 +150,14 @@ export async function runNativeInput(
   });
 }
 
+/** The controls of a window through UI Automation, one tab-separated line each. No PowerShell fallback. */
+export async function runNativeControls(pid: number, hwnd = 0): Promise<string | null> {
+  if (os.platform() !== 'win32') return null;
+  const helper = findNativeHelper();
+  if (!helper) return null;
+  return execHelper(helper, ['controls', String(Math.floor(pid)), String(Math.floor(hwnd))], { timeoutMs: 10_000 });
+}
+
 /** Native Win32 OS control subcommands (`key`, `list-windows`, `window`, `minimize-all`). */
 export async function runNativeOs(args: string[]): Promise<string | null> {
   if (os.platform() !== 'win32') return null;

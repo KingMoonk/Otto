@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inputReport, keyToVk, parseInputActions, readInputResult } from '../electron/windowInput';
+import { inputReport, keyToVk, parseInputActions, readInputResult, resolveNumbers } from '../electron/windowInput';
 
 describe('parseInputActions', () => {
   it('reads the string forms models send', () => {
@@ -139,5 +139,32 @@ describe('what was really sent', () => {
     const r = parseInputActions(Array.from({ length: 45 }, () => 'key a'));
     expect(r.actions).toHaveLength(40);
     expect(r.problems[0]).toMatch(/first 40 of 45/);
+  });
+});
+
+describe('steps that name a control', () => {
+  const shown = [
+    { id: '2a.1', role: 'button', name: 'Save', value: '', state: [], x: 10, y: 20 },
+    { id: '2a.2', role: 'text box', name: 'Task', value: 'milk', state: [], x: 30, y: 40 },
+  ];
+  it('reads numbers and names', () => {
+    const { actions, problems } = parseInputActions(['click #2', 'rightclick #1', 'click "Save"', 'click Add task', 'click button "Save"', 'scroll #2 down 4', { type: 'click', target: 1 }]);
+    expect(problems).toEqual([]);
+    expect(actions.map((a) => ('on' in a ? a.on : null))).toEqual([
+      { number: 2, name: '' }, { number: 1, name: '' }, { name: 'Save' }, { name: 'Add task' }, { name: 'Save' }, { number: 2, name: '' }, { number: 1, name: '' },
+    ]);
+    expect(actions[5]).toMatchObject({ t: 'scroll', dy: 4 });
+    // Coordinates stay coordinates, and half of a position is not a name.
+    expect(parseInputActions(['click 400 300']).actions[0]).toMatchObject({ x: 400, y: 300 });
+    expect(parseInputActions(['click 400,']).problems).toHaveLength(1);
+  });
+  it('fills in what a number stands for, or says it does not exist', () => {
+    const { actions } = parseInputActions(['click #2']);
+    expect(resolveNumbers(actions, shown)).toBeNull();
+    expect(actions[0]).toMatchObject({ on: { number: 2, id: '2a.2', role: 'text box', name: 'Task' } });
+    expect(resolveNumbers(parseInputActions(['click #9']).actions, shown)?.problem).toMatch(/no #9 .*up to #2/);
+    expect(resolveNumbers(parseInputActions(['click #1']).actions, [])?.problem).toMatch(/use coordinates/);
+    const text = inputReport('App', actions, readInputResult('OK 0 real button "Task" is disabled', 1));
+    expect(text).toContain('"click #2 (Task)"');
   });
 });

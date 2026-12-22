@@ -189,6 +189,9 @@ extern "system" {
     fn WindowFromPoint(point: POINT) -> HWND;
     fn GetWindowDpiAwarenessContext(h_wnd: HWND) -> HANDLE;
     fn SetThreadDpiAwarenessContext(context: HANDLE) -> HANDLE;
+    fn SetProcessDpiAwarenessContext(context: HANDLE) -> BOOL;
+    fn PhysicalToLogicalPointForPerMonitorDPI(h_wnd: HWND, lp_point: *mut POINT) -> BOOL;
+    fn GetClassNameW(h_wnd: HWND, lp_class_name: *mut u16, n_max_count: i32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -549,13 +552,21 @@ pub fn cmd_capture(args: &[String]) -> Result<(), String> {
 
 // ---- Minimal zero-dependency JSON parser for Otto's InputAction[] ----
 
+/// Where a step goes: a position in the screenshot, or a control (by id, else by name).
+#[derive(Debug)]
+enum Place {
+    At(i32, i32),
+    Control { id: String, role: String, name: String },
+    Middle,
+}
+
 #[derive(Debug)]
 enum Action {
-    Click { x: i32, y: i32, right: bool, double: bool },
+    Click { at: Place, right: bool, double: bool },
     Drag { x: i32, y: i32, x2: i32, y2: i32, right: bool },
     Key { vk: u16, mods: u8 },
-    /// `x` is None for the middle of the window; `dy` > 0 is down, `dx` > 0 is right, in wheel notches.
-    Scroll { at: Option<(i32, i32)>, dx: i32, dy: i32 },
+    /// In wheel notches: `dy` > 0 is down, `dx` > 0 is right.
+    Scroll { at: Place, dx: i32, dy: i32 },
     Text { text: String },
     Wait { ms: u64 },
 }
@@ -648,6 +659,8 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
         let mut vk = 0u16;
         let mut ms = 0u64;
         let mut text = String::new();
+        let (mut id, mut role, mut name) = (String::new(), String::new(), String::new());
+        let mut by_control = false;
 
         loop {
             skip_ws(b, &mut i);
@@ -676,6 +689,12 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
                 match key.as_str() {
                     "t" => t = s,
                     "text" => text = s,
+                    "id" => id = s,
+                    "role" => role = s,
+                    "control" => {
+                        name = s;
+                        by_control = true;
+                    }
                     _ => {}
                 }
             } else if b[i..].starts_with(b"true") {
@@ -714,11 +733,18 @@ fn parse_actions_json(json: &str) -> Result<Vec<Action>, String> {
             }
         }
 
+        let at = if by_control {
+            Place::Control { id, role, name }
+        } else if has_x {
+            Place::At(x, y)
+        } else {
+            Place::Middle
+        };
         match t.as_str() {
-            "click" => actions.push(Action::Click { x, y, right, double }),
+            "click" => actions.push(Action::Click { at, right, double }),
             "drag" => actions.push(Action::Drag { x, y, x2, y2, right }),
             "key" => actions.push(Action::Key { vk, mods }),
-            "scroll" => actions.push(Action::Scroll { at: has_x.then_some((x, y)), dx, dy }),
+            "scroll" => actions.push(Action::Scroll { at, dx, dy }),
             "text" => actions.push(Action::Text { text }),
             "wait" => actions.push(Action::Wait { ms }),
             other => return Err(format!("unknown action \"{other}\"")),
@@ -875,6 +901,30 @@ fn wait_for_pause() {
     }
 }
 
+/// UI Automation reports real pixels only to a process that knows about scaling.
+fn aware_of_scaling() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_PER_MONITOR_V2);
+    }
+}
+
+fn is_chromium(hwnd: HWND) -> bool {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    String::from_utf16_lossy(&name[..n]).starts_with("Chrome_")
+}
+
+/// Where a control is, in the coordinates `match_dpi` works in.
+fn control_rect(hwnd: HWND, c: &crate::controls::Control) -> RECT {
+    let mut from = POINT { x: c.rect.left, y: c.rect.top };
+    let mut to = POINT { x: c.rect.right, y: c.rect.bottom };
+    unsafe {
+        PhysicalToLogicalPointForPerMonitorDPI(hwnd, &mut from);
+        PhysicalToLogicalPointForPerMonitorDPI(hwnd, &mut to);
+    }
+    RECT { left: from.x, top: from.y, right: to.x, bottom: to.y }
+}
+
 /// The window input goes to, and the scale of the screenshot the coordinates come from.
 struct Target {
     top: HWND,
@@ -939,6 +989,58 @@ impl Target {
         Err("the window lost focus (someone else is using the PC)".into())
     }
 
+    /// Screen position of a step's target, if input there reaches this program.
+    fn locate(&self, place: &Place) -> Result<(i32, i32), String> {
+        match place {
+            Place::At(x, y) => self.point(*x, *y),
+            Place::Middle => {
+                let half = |v: i32| (v as f64 * self.scale / 2.0) as i32;
+                self.point(half(self.size.0), half(self.size.1))
+            }
+            Place::Control { id, role, name } => self.control(id, role, name),
+        }
+    }
+
+    /// Finds the control now, not where it was in the last list: earlier steps may have moved it.
+    fn control(&self, id: &str, role: &str, name: &str) -> Result<(i32, i32), String> {
+        let mut why = String::new();
+        // The step before may still be opening what this one needs.
+        for attempt in 0..6 {
+            if attempt > 0 {
+                thread::sleep(Duration::from_millis(250));
+            }
+            let all = crate::controls::read(self.top, attempt == 0 && is_chromium(self.top)).map_err(|e| e.message())?;
+            let c = match crate::controls::find(&all, id, role, name) {
+                Ok(c) => c,
+                Err(e) => {
+                    why = e;
+                    continue;
+                }
+            };
+            if !c.enabled {
+                why = format!("{} is disabled", c.describe());
+                continue;
+            }
+            if c.offscreen {
+                why = format!("{} is outside the visible part of the window: scroll to it first", c.describe());
+                c.scroll_into_view();
+                continue;
+            }
+            let r = control_rect(self.top, c);
+            let (sx, sy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            if self.real && !self.reaches(sx, sy) {
+                return Err(format!("another program's window covers {}", c.describe()));
+            }
+            return Ok((sx, sy));
+        }
+        Err(why)
+    }
+
+    fn reaches(&self, sx: i32, sy: i32) -> bool {
+        let h = unsafe { WindowFromPoint(POINT { x: sx, y: sy }) };
+        !h.is_null() && self.is_ours(h)
+    }
+
     /// Screen position of a screenshot position, if a click there reaches this program.
     fn point(&self, x: i32, y: i32) -> Result<(i32, i32), String> {
         let r = self.rect();
@@ -946,22 +1048,19 @@ impl Target {
             return Err("the window changed size, so positions from the last screenshot no longer fit".into());
         }
         let (sx, sy) = self.screen(x as f64, y as f64);
-        if self.real {
-            let h = unsafe { WindowFromPoint(POINT { x: sx, y: sy }) };
-            if h.is_null() || !self.is_ours(h) {
-                let inside = sx >= r.left && sx < r.right && sy >= r.top && sy < r.bottom;
-                return Err(if inside {
-                    format!("another program's window covers {x},{y}")
-                } else {
-                    format!("{x},{y} is outside the window")
-                });
-            }
+        if self.real && !self.reaches(sx, sy) {
+            let inside = sx >= r.left && sx < r.right && sy >= r.top && sy < r.bottom;
+            return Err(if inside {
+                format!("another program's window covers {x},{y}")
+            } else {
+                format!("{x},{y} is outside the window")
+            });
         }
         Ok((sx, sy))
     }
 
-    fn click(&self, x: i32, y: i32, right: bool, double: bool) -> Result<(), String> {
-        let (px, py) = self.point(x, y)?;
+    fn click(&self, at: &Place, right: bool, double: bool) -> Result<(), String> {
+        let (px, py) = self.locate(at)?;
         if self.real {
             let (down, up) = if right { (0x0008, 0x0010) } else { (0x0002, 0x0004) };
             unsafe {
@@ -1040,12 +1139,8 @@ impl Target {
         Ok(())
     }
 
-    fn scroll(&self, at: Option<(i32, i32)>, dx: i32, dy: i32) -> Result<(), String> {
-        let (x, y) = at.unwrap_or((
-            (self.size.0 as f64 * self.scale / 2.0) as i32,
-            (self.size.1 as f64 * self.scale / 2.0) as i32,
-        ));
-        let (px, py) = self.point(x, y)?;
+    fn scroll(&self, at: &Place, dx: i32, dy: i32) -> Result<(), String> {
+        let (px, py) = self.locate(at)?;
         if self.real {
             unsafe {
                 SetCursorPos(px, py);
@@ -1159,6 +1254,7 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
     if mode_override != "post" {
         wait_for_pause();
     }
+    aware_of_scaling();
     let prev_win = unsafe { GetForegroundWindow() };
     let mut prev_pos = POINT::default();
     unsafe {
@@ -1177,9 +1273,9 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
     let mut note = String::new();
     for a in &actions {
         let result = target.ready().and_then(|_| match *a {
-            Action::Click { x, y, right, double } => target.click(x, y, right, double),
+            Action::Click { ref at, right, double } => target.click(at, right, double),
             Action::Drag { x, y, x2, y2, right } => target.drag((x, y), (x2, y2), right),
-            Action::Scroll { at, dx, dy } => target.scroll(at, dx, dy),
+            Action::Scroll { ref at, dx, dy } => target.scroll(at, dx, dy),
             Action::Key { vk, mods } => target.key(vk, mods),
             Action::Text { ref text } => target.text(text),
             Action::Wait { ms } => {
@@ -1208,6 +1304,61 @@ pub fn cmd_input(args: &[String]) -> Result<(), String> {
     }
 
     println!("OK {done} {} {note}", if real { "real" } else { "post" });
+    Ok(())
+}
+
+/// One line of text for a tab-separated output, at most `max` characters.
+fn one_line(s: &str, max: usize) -> String {
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    flat.chars().take(max - 3).chain("...".chars()).collect()
+}
+
+/// `otto-helper controls <pid> [window_handle]`: one line per control,
+/// `id\trole\tname\tvalue\tstate\tx y w h` in screenshot pixels.
+pub fn cmd_controls(args: &[String]) -> Result<(), String> {
+    let pid: u32 = args.first().and_then(|s| s.parse().ok()).ok_or("usage: controls <pid> [window_handle]")?;
+    let Some(hwnd) = chosen_window(pid, args.get(1)) else {
+        return Ok(());
+    };
+    aware_of_scaling();
+    match_dpi(hwnd);
+    let mut r = RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut r);
+    }
+    let (w, h) = size_of_rect(&r);
+    let scale = (1024.0 / w.max(h) as f64).min(1.0);
+    for c in crate::controls::read(hwnd, is_chromium(hwnd)).map_err(|e| e.message())? {
+        let state: Vec<&str> = [
+            (!c.enabled, "disabled"),
+            (c.focused, "focused"),
+            (c.checked == Some(true), "on"),
+            (c.checked == Some(false), "off"),
+            (c.selected, "selected"),
+            (c.offscreen, "offscreen"),
+        ]
+        .iter()
+        .filter(|s| s.0)
+        .map(|s| s.1)
+        .collect();
+        let place = control_rect(hwnd, &c);
+        let at = |v: i32, from: i32| ((v - from) as f64 * scale) as i32;
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{} {} {} {}",
+            c.id,
+            c.role,
+            one_line(&c.name, 80),
+            one_line(&c.value, 80),
+            state.join(","),
+            at(place.left, r.left),
+            at(place.top, r.top),
+            at(place.right, place.left),
+            at(place.bottom, place.top)
+        );
+    }
     Ok(())
 }
 

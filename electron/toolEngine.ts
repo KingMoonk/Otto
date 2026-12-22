@@ -49,7 +49,8 @@ import type { AgentComms } from './agentComms';
 import { hiddenVarHint } from './commandEnv';
 import { gitLaunch, lockHint, policyFor, prepareCommands, setLockDataDir, type CommandPolicy } from './commandLock';
 import { describeProcess, looksLikeGuiLaunch, pickWindow, ProcessManager, type ProcessWindow, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
-import { inputReport, parseInputActions, sendWindowInput, warmWindowTools } from './windowInput';
+import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, warmWindowTools } from './windowInput';
+import { chooseControls, describeControls, readControls, type WindowControl } from './windowControls';
 import { captureScreen } from './screenCapture';
 import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
 import { runFastSearch } from './nativeHelper';
@@ -209,6 +210,16 @@ export class ToolEngine {
     const text = describeProcess(rec, windows);
     this.onShellMirror(`${text}\n`);
     return `${text}${rec.exitCode === null ? `\nNext: check_process(id="${rec.id}") to look again (screenshot=true to see the window), stop_process(id="${rec.id}") to close it.` : ''}`;
+  }
+
+  /** The numbered controls last shown to the model, per program: what "click #3" refers to. */
+  private shownControls = new Map<string, { hwnd?: number; controls: WindowControl[] }>();
+
+  private async listControls(procId: string, win: ProcessWindow | undefined): Promise<string> {
+    if (!win) return '';
+    const { shown, left } = chooseControls(await readControls(win.pid, win.hwnd));
+    this.shownControls.set(procId, { hwnd: win.hwnd, controls: shown });
+    return describeControls(win.title, shown, left);
   }
 
   private async shootProcessWindow(
@@ -1073,7 +1084,8 @@ export class ToolEngine {
         const win = pickWindow(windows, wanted);
         const missing = wanted && !win ? `\nNo open window is called "${wanted}".` : '';
         const shotNote = args.screenshot === true && !missing ? await this.shootProcessWindow(rec.id, win) : '';
-        return describeProcess(rec, windows) + missing + shotNote;
+        const controls = missing ? '' : await this.listControls(rec.id, win);
+        return describeProcess(rec, windows) + missing + controls + shotNote;
       }
 
       case 'interact_process': {
@@ -1090,8 +1102,14 @@ export class ToolEngine {
           return `${describeProcess(rec, windows)}\nNo window was found to send input to${rec.exitCode === null ? ' (the program is still running: its window may still be opening, or the lookup was slow). Wait a moment and call interact_process again; the features are NOT tested yet' : ''}.`;
         }
         const wanted = String(args.window || '');
-        const win = pickWindow(windows, wanted);
+        const shown = this.shownControls.get(rec.id);
+        const byNumber = actions.some((a) => 'on' in a && a.on?.number);
+        // Numbers belong to the window they were listed for.
+        const win = (byNumber && !wanted && windows.find((w) => w.hwnd && w.hwnd === shown?.hwnd)) || pickWindow(windows, wanted);
         if (!win) return `Nothing was sent: no open window is called "${wanted}".\n${describeProcess(rec, windows)}`;
+        const stale = byNumber && shown?.hwnd !== win.hwnd;
+        const unknown = resolveNumbers(actions, stale ? [] : shown?.controls || []);
+        if (unknown) return `Nothing was sent: ${stale && shown?.controls.length ? `the last list of controls was for another window, not "${win.title}"` : unknown.problem}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
         const before = (await this.processes.captureWindowPng(win.pid, win.hwnd)).sig;
         const printed = rec.output;
         const sent = await sendWindowInput(win.pid, actions, win.hwnd);
@@ -1103,14 +1121,16 @@ export class ToolEngine {
         const complete = sent.ok && sent.done === actions.length;
         // "Nothing changed" only counts against the program when the input is known to have reached it
         // and the program did not even print anything (a save may only show up in its output).
-        const shotNote = await this.shootProcessWindow(rec.id, opened || same || after[0], complete && !sent.posted && !opened && same && rec.output === printed ? before : '');
+        const look = opened || same || after[0];
+        const shotNote = await this.shootProcessWindow(rec.id, look, complete && !sent.posted && !opened && same && rec.output === printed ? before : '');
+        const controls = await this.listControls(rec.id, look);
         const head = inputReport(win.title, actions, sent);
         const warn = [
           problems.length ? `\nSkipped: ${problems.join('; ')}` : '',
           opened ? `\nA new window opened: "${opened.title}" (shown in the screenshot). To use it, pass window="${opened.title}".` : '',
         ].join('');
-        if (!complete) return `${head}${warn}\n${describeProcess(this.processes.get(id) || rec, after)}${shotNote}`;
-        return `${head}${warn}\n${describeProcess(this.processes.get(id) || rec, after)}${shotNote}\nCompare the screenshot with what the input should have done. If nothing changed, the feature is broken (or the coordinates missed): fix the code, restart the program and try again.`;
+        if (!complete) return `${head}${warn}\n${describeProcess(this.processes.get(id) || rec, after)}${controls}${shotNote}`;
+        return `${head}${warn}\n${describeProcess(this.processes.get(id) || rec, after)}${controls}${shotNote}\nCompare the screenshot with what the input should have done. If nothing changed, the feature is broken (or the coordinates missed): fix the code, restart the program and try again.`;
       }
 
       case 'stop_process': {
