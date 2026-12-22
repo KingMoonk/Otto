@@ -93,8 +93,8 @@ import {
 import { ageOldToolResultsInMessages, compactTurnMessagesIfNeeded, HorizonLedger } from './horizonLedger';
 import { buildAstPrefetchBlock } from './astPrefetch';
 import { describeToolStatus, shortModelName } from '../shared/liveStatus';
-import { changedSince, checkWebPages, isTestCommand } from './finishChecks';
-import { isOwnCheck } from './requirementCheck';
+import { changedSince, checkWebPages, filesWithoutTests, isTestCommand } from './finishChecks';
+import { isOwnCheck, onlyLoaded } from './requirementCheck';
 import { createFinishGateCounters, evaluateFinishGate } from './agentFinishGate';
 import { preExecuteParallelReadBatch } from './agentToolBatch';
 import { compressToolOutput, getDefaultSpillDir, spillToolOutputToFile } from './toolOutputCompressor';
@@ -2007,8 +2007,14 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             epochAtLaunch = codeEpoch;
           }
           if (call.name === 'interact_process' || (call.name === 'check_process' && callArgs.screenshot === true)) justTested = true;
-          if (call.name === 'run_tests' || (call.name === 'run_shell' && isTestCommand(String(callArgs.command || '')))) lastTestRunAt = Date.now();
-          if (call.name === 'run_shell' && isOwnCheck(String(callArgs.command || ''), changedSince(config.workspacePath, turnStartedAt))) lastOwnCheckAt = Date.now();
+          const ranNoTests =
+            call.name === 'run_shell' && filesWithoutTests(String(callArgs.command || ''), path.resolve(config.workspacePath, String(callArgs.cwd || ''))).length > 0;
+          if (call.name === 'run_tests' || (call.name === 'run_shell' && !ranNoTests && isTestCommand(String(callArgs.command || '')))) lastTestRunAt = Date.now();
+          if (call.name === 'run_shell' && !ranNoTests) {
+            const ran = String(callArgs.command || '');
+            const changed = changedSince(config.workspacePath, turnStartedAt);
+            if (isOwnCheck(ran, changed) && !onlyLoaded(ran, execRes.result, changed, config.workspacePath)) lastOwnCheckAt = Date.now();
+          }
           const pageErr = /The page's JavaScript failed: ([^\n]*?)\. Code after/.exec(execRes.result);
           if (pageErr && (launchName === 'start_process' || call.name === 'check_process' || call.name === 'interact_process')) {
             failureSeen = `The page's JavaScript failed: ${pageErr[1]}`;

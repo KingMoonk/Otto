@@ -62,6 +62,48 @@ export function isTestCommand(cmd: string): boolean {
   return /\b(pytest|unittest|vitest|jest|mocha|go test|cargo test|dotnet test|npm (run )?test|pnpm (run )?test|yarn test|node --test)\b|\btest[_\-\w]*\.(m?js|py|ts)\b|\b\w+_test\.py\b/i.test(cmd);
 }
 
+/** Defines or asserts something, so running it checks something. */
+export const HAS_CHECKS = /\bnode:test\b|\bassert\b|(?<![.\w$])(?:test|it|describe|expect)\s*\(/;
+
+/**
+ * Files that `node --test` was pointed at although they hold no tests. Node loads such a file, finds
+ * nothing to run and reports "1 test passed", which models take as proof (6 of 16 false "done" claims).
+ * Empty when at least one file has tests, or when Node was left to find the tests itself.
+ */
+export function filesWithoutTests(command: string, root: string): string[] {
+  const found: string[] = [];
+  let dir = root;
+  for (const part of command.split(/[;&|\n]+/)) {
+    const words = (part.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ''));
+    if (/^(cd|set-location|pushd)$/i.test(words[0] || '')) {
+      dir = path.resolve(dir, words.slice(1).join(' '));
+      continue;
+    }
+    if (!/(^|[\\/])node(\.exe)?$/i.test(words[0] || '') || !words.includes('--test')) continue;
+    for (const word of words.slice(1).filter((w) => /\.[cm]?[jt]sx?$/i.test(w) && !w.startsWith('-'))) {
+      const file = path.resolve(dir, word);
+      let files = [file];
+      if (word.includes('*')) {
+        const name = new RegExp(`^${path.basename(file).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
+        try {
+          files = fs.readdirSync(path.dirname(file)).filter((f) => name.test(f)).map((f) => path.join(path.dirname(file), f));
+        } catch {
+          files = [];
+        }
+      }
+      for (const f of files) {
+        try {
+          if (isTestFile(path.relative(root, f).split(path.sep).join('/')) || HAS_CHECKS.test(fs.readFileSync(f, 'utf8'))) return [];
+          found.push(path.relative(root, f).split(path.sep).join('/'));
+        } catch {
+          return []; // not there: Node says so itself
+        }
+      }
+    }
+  }
+  return found;
+}
+
 const ATTR = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(tag)?.[1];
 const isLocal = (u: string) => !/^(https?:|\/\/|data:|blob:|mailto:|#|javascript:)/i.test(u);
 /** Top-level ES module syntax, which a classic <script> cannot load. */

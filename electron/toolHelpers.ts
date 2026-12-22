@@ -37,6 +37,13 @@ export function cleanPowerShellErrors(stderr: string): string {
     .trim();
 }
 
+/** For `node --test src/x.mjs`: says that the "1 test passed" is no test at all. */
+export function noTestsHint(files: string[]): string {
+  if (files.length === 0) return '';
+  const names = files.slice(0, 3).join(', ');
+  return `This ran NO tests: ${names} ${files.length > 1 ? 'have' : 'has'} none, and Node counts merely loading a file as a passed test. It proves nothing about the code. Run \`node --test\` without a file name to run the project's tests, or name a test file.`;
+}
+
 /** A one-line nudge for the failures small models get stuck on (pip builds, timeouts, GUIs). */
 export function shellFailureHint(command: string, exitCode: number, output: string, timeoutSec: number): string {
   if (exitCode === 124) {

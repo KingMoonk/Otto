@@ -47,6 +47,7 @@ import type { DiagnosticsEngine } from './diagnosticsEngine';
 import type { RabbitManager } from './rabbitManager';
 import type { AgentComms } from './agentComms';
 import { hiddenVarHint } from './commandEnv';
+import { filesWithoutTests } from './finishChecks';
 import { gitLaunch, lockHint, policyFor, prepareCommands, setLockDataDir, type CommandPolicy } from './commandLock';
 import { describeProcess, looksLikeGuiLaunch, pickWindow, ProcessManager, type ProcessWindow, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
 import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, warmWindowTools } from './windowInput';
@@ -88,6 +89,7 @@ import {
   isPathInsideRoots,
   MAX_READ_FILE_BYTES,
   missingCwd,
+  noTestsHint,
   ottobotQuestionNote,
   packageScriptWarning,
   pngSize,
@@ -119,6 +121,7 @@ export {
   isPathInsideRoots,
   missingCwd,
   newlyDuplicatedDefinitions,
+  noTestsHint,
   ottobotQuestionNote,
   packageScriptWarning,
   pngSize,
@@ -1055,6 +1058,7 @@ export class ToolEngine {
         this.onShellMirror(`${combined || '(no output)'}\n[exit ${res.exitCode}]\n`);
         const hint = [
           shellFailureHint(command, res.exitCode, combined, timeoutSec),
+          noTestsHint(filesWithoutTests(command, cwd)),
           hiddenVarHint(`${command}\n${combined}`, config.safety.commandSecrets),
           lockHint(combined, policyFor(config)),
         ].filter(Boolean).join('\n');

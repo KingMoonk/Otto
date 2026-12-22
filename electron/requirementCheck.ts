@@ -1,4 +1,6 @@
-import { isCodeFile, isTestFile } from './finishChecks';
+import fs from 'node:fs';
+import path from 'node:path';
+import { HAS_CHECKS, isCodeFile, isTestFile } from './finishChecks';
 
 /**
  * "Check everything that was asked before saying it is done", enforced. In the benchmark 13 of 16 false
@@ -89,6 +91,19 @@ export function isOwnCheck(command: string, changed: string[]): boolean {
     const inline = RUNS_JS.test(program) ? /^(-e|-p|-pe|--eval|--print|eval)$/ : /^(python3?|py|ruby|php|perl)$/.test(program) ? /^-[cer]$/ : null;
     if (inline && args.some((a) => inline.test(a))) return true;
     return args.some((a) => names.includes((a.replace(/["']/g, '').split(/[\\/]/).pop() || '').toLowerCase()));
+  });
+}
+
+/** `node src/x.mjs` that printed nothing and asserts nothing only shows that the file loads. */
+export function onlyLoaded(command: string, result: string, changed: string[], root: string): boolean {
+  if (!/^Exit code: 0\s+\(no output\)/.test(result) || HAS_CHECKS.test(command)) return false;
+  return !changed.some((f) => {
+    if (!isCodeFile(f) || !command.toLowerCase().includes((f.split('/').pop() || f).toLowerCase())) return false;
+    try {
+      return isTestFile(f) || HAS_CHECKS.test(fs.readFileSync(path.join(root, f), 'utf8'));
+    } catch {
+      return false;
+    }
   });
 }
 

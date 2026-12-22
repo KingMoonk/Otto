@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFinishGateCounters, evaluateFinishGate, type FinishGateInput } from '../electron/agentFinishGate';
-import { extractRequirements, isOwnCheck, uncheckedRequirements } from '../electron/requirementCheck';
+import { filesWithoutTests } from '../electron/finishChecks';
+import { extractRequirements, isOwnCheck, onlyLoaded, uncheckedRequirements } from '../electron/requirementCheck';
+import { noTestsHint } from '../electron/toolHelpers';
 
 const PROMPT =
   'Fix parsePrice(text) in src/price.mjs so it accepts "1,234.50" and "$5", ignores surrounding spaces, and throws RangeError for negative prices. Do not modify src/money.mjs. Verify with `node --test`.';
@@ -47,6 +49,35 @@ it('tells a check of its own from running the tests that were there', () => {
   }
   for (const cmd of ['node --test', 'npm test', 'pytest -q', 'cat check.mjs', 'node server.mjs', 'git commit -m "node -e"', 'node -c src/other.mjs', 'pytest -c setup.cfg']) {
     expect(isOwnCheck(cmd, changed), cmd).toBe(false);
+  }
+});
+
+it('sees that a run tested nothing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-notests-'));
+  try {
+    for (const d of ['src', 'test']) fs.mkdirSync(path.join(root, d));
+    fs.writeFileSync(path.join(root, 'src', 'ver.mjs'), 'export const ok = (v) => /^v/.test(v);\n');
+    fs.writeFileSync(path.join(root, 'src', 'inline.mjs'), "import { test } from 'node:test';\ntest('a', () => {});\n");
+    fs.writeFileSync(path.join(root, 'check.mjs'), "import assert from 'node:assert';\nassert.equal(1, 1);\n");
+    fs.writeFileSync(path.join(root, 'test', 'ver.test.mjs'), '');
+    for (const cmd of ['node --test src/ver.mjs', 'node --test "src\\ver.mjs" 2>&1 | Select-Object -First 5', 'cd src; node --test ver.mjs', 'node --test src/v*.mjs']) {
+      expect(filesWithoutTests(cmd, root), cmd).toEqual(['src/ver.mjs']);
+    }
+    for (const cmd of ['node --test', 'node --test test/ver.test.mjs', 'node --test src/ver.mjs test/ver.test.mjs', 'node --test src/inline.mjs', 'node --test check.mjs', 'node --test src/gone.mjs', 'node src/ver.mjs', 'npm test']) {
+      expect(filesWithoutTests(cmd, root), cmd).toEqual([]);
+    }
+    expect(noTestsHint(['src/ver.mjs'])).toContain('NO tests: src/ver.mjs has none');
+    expect(noTestsHint([])).toBe('');
+
+    const changed = ['src/ver.mjs', 'check.mjs'];
+    const silent = 'Exit code: 0\n(no output)';
+    expect(onlyLoaded('node src/ver.mjs', silent, changed, root)).toBe(true);
+    expect(onlyLoaded('node src/ver.mjs', 'Exit code: 0\n1.2.3', changed, root)).toBe(false);
+    expect(onlyLoaded('node src/ver.mjs', 'Exit code: 1\n(no output)', changed, root)).toBe(false);
+    expect(onlyLoaded('node check.mjs', silent, changed, root)).toBe(false);
+    expect(onlyLoaded('node -e "require(\'assert\')(1)"', silent, changed, root)).toBe(false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
