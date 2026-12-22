@@ -159,6 +159,12 @@ it('lets only one benchmark use the run folder, and clears one left by a crash',
   fs.writeFileSync(path.join(dir, 'old.txt'), 'x');
   claimRunDir(dir);
   expect(fs.existsSync(path.join(dir, 'old.txt'))).toBe(false);
+  // The number is in use again, by a program younger than the lock.
+  fs.writeFileSync(path.join(dir, 'old.txt'), 'x');
+  const before = new Date(Date.now() - 86_400_000);
+  fs.utimesSync(path.join(dir, 'pid'), before, before);
+  claimRunDir(dir);
+  expect(fs.existsSync(path.join(dir, 'old.txt'))).toBe(false);
 });
 
 it('refuses requests that change installed models', async () => {

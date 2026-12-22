@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,7 +20,7 @@ export function claimRunDir(dir = path.join(fs.realpathSync(os.tmpdir()), 'otto-
   const owner = path.join(dir, 'pid');
   if (fs.existsSync(dir)) {
     const pid = fs.existsSync(owner) ? Number(fs.readFileSync(owner, 'utf8')) : 0;
-    if (pid && isAlive(pid)) throw new Error(`Another benchmark is running (process ${pid}). If not, delete ${dir}`);
+    if (pid && isAlive(pid) && !startedAfter(pid, fs.statSync(owner).mtimeMs)) throw new Error(`Another benchmark is running (process ${pid}). If not, delete ${dir}`);
     if (!removeTempDir(dir)) throw new Error(`Could not clear ${dir}; a program from an earlier run may still be using it.`);
   }
   fs.mkdirSync(dir);
@@ -34,6 +34,19 @@ function isAlive(pid) {
     return true;
   } catch (err) {
     return err.code === 'EPERM';
+  }
+}
+
+/** The system gives numbers of ended processes to new ones: one that is younger than the lock did not write it. */
+function startedAfter(pid, time) {
+  try {
+    const out =
+      process.platform === 'win32'
+        ? execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+        : execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+    return Date.parse(out.trim()) > time + 2000;
+  } catch {
+    return false; // unknown: keep the lock
   }
 }
 
