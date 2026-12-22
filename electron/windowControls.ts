@@ -24,6 +24,8 @@ export interface ControlRef {
 
 const MAX_CONTROLS = 40;
 const MAX_TEXTS = 25;
+/** Text of a page that has no element of its own: it can be read, but not clicked. */
+const PAGE_TEXT = 'page text';
 
 export function parseControls(out: string): WindowControl[] {
   const all: WindowControl[] = [];
@@ -45,13 +47,22 @@ export function chooseControls(all: WindowControl[]): { shown: WindowControl[]; 
     const off = (c: WindowControl) => c.state.includes('offscreen');
     return [...list.filter((c) => !off(c)), ...list.filter(off)];
   };
-  const controls = all.filter((c) => c.role !== 'text');
+  const controls = all.filter((c) => c.role !== 'text' && c.role !== PAGE_TEXT);
   const labels = new Set(controls.map((c) => c.name.toLowerCase()));
   // A field's label repeats the field's own name.
   const texts = all.filter((c) => c.role === 'text' && c.name && !labels.has(c.name.toLowerCase()));
-  if (![...controls, ...texts].some((c) => c.name)) return { shown: [], left: 0 };
-  const shown = [...visibleFirst(controls).slice(0, MAX_CONTROLS), ...visibleFirst(texts).slice(0, MAX_TEXTS)];
-  return { shown, left: controls.length + texts.length - shown.length };
+  // Headings far down a page are only noise while there are visible ones.
+  const everywhere = all.filter((c) => c.role === PAGE_TEXT);
+  const inView = everywhere.filter((c) => !c.state.includes('offscreen'));
+  const page = inView.length ? inView : everywhere;
+  if (![...controls, ...texts, ...page].some((c) => c.name)) return { shown: [], left: 0 };
+  // Page text last, so that it never shifts the numbers.
+  const shown = [
+    ...visibleFirst(controls).slice(0, MAX_CONTROLS),
+    ...visibleFirst(texts).slice(0, MAX_TEXTS),
+    ...visibleFirst(page).slice(0, MAX_TEXTS),
+  ];
+  return { shown, left: controls.length + texts.length + page.length - shown.length };
 }
 
 /** The list as the model reads it. */
@@ -59,7 +70,12 @@ export function describeControls(title: string, shown: WindowControl[], left: nu
   if (shown.length === 0) return '';
   const lines: string[] = [];
   const texts: string[] = [];
+  const page: string[] = [];
   for (const [i, c] of shown.entries()) {
+    if (c.role === PAGE_TEXT) {
+      page.push(`"${c.name}"`);
+      continue;
+    }
     if (c.role === 'text') {
       texts.push(`#${i + 1} "${c.name}"`);
       continue;
@@ -73,6 +89,7 @@ export function describeControls(title: string, shown: WindowControl[], left: nu
     `\nControls in "${title}" (interact_process can click them by number, e.g. "click #1"):`,
     ...lines,
     texts.length ? `Texts: ${texts.join(', ')}` : '',
+    page.length ? `Other text on the page: ${page.join(', ')}` : '',
     left > 0 ? `(${left} more not listed)` : '',
   ]
     .filter(Boolean)

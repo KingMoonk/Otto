@@ -111,10 +111,10 @@ export function resolveNumbers(actions: InputAction[], shown: WindowControl[]): 
   for (const a of actions) {
     if (!('on' in a) || !a.on?.number) continue;
     const c = shown[a.on.number - 1];
-    if (!c) {
+    if (!c || c.role === 'page text') {
       return {
         problem: shown.length
-          ? `there is no #${a.on.number} in the last list of controls (it went up to #${shown.length})`
+          ? `there is no #${a.on.number} in the last list of controls (it went up to #${shown.filter((s) => s.role !== 'page text').length})`
           : 'this program has no list of controls: use coordinates from the screenshot, e.g. "click 400 300"',
       };
     }

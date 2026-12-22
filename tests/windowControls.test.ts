@@ -26,6 +26,12 @@ describe('window controls', () => {
     ]);
     expect(shown[4].name).toBe('Nothing yet');
   });
+  it('adds page text that has no element, without a number', () => {
+    const { shown, left } = chooseControls(parseControls('page\tpage text\tClicks: 0\t\t\t0 0 0 0\n'.concat(OUT)));
+    const lines = describeControls('App', shown, left).split('\n');
+    expect(lines).toContain('Other text on the page: "Clicks: 0"');
+    expect(lines).toContain('#1 text box "Task" = "milk" (focused)');
+  });
   it('shows nothing for a program whose controls have no names', () => {
     const { shown } = chooseControls(parseControls('2a.9\tbutton\t\t\t\t1 2 3 4'));
     expect(shown).toEqual([]);

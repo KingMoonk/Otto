@@ -2,6 +2,8 @@
 //! so a model can pick a control by number instead of guessing pixels. Programs that draw everything
 //! themselves (games, most of tkinter) expose nothing here.
 
+use std::time::Duration;
+
 use windows::core::{Interface, Result, BSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, SAFEARRAY, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
@@ -68,7 +70,7 @@ impl Control {
 /// The control with this id; if it was rebuilt since (web pages do that), or without an id, the only
 /// one with that name. `role` narrows down which.
 pub fn find(all: &[Control], id: &str, role: &str, name: &str) -> std::result::Result<usize, String> {
-    if let Some(i) = all.iter().position(|c| !id.is_empty() && c.id == id) {
+    if let Some(i) = all.iter().position(|c| !id.is_empty() && c.id == id && c.role != PAGE_TEXT) {
         return Ok(i);
     }
     let wanted = name.trim().to_lowercase();
@@ -81,7 +83,8 @@ pub fn find(all: &[Control], id: &str, role: &str, name: &str) -> std::result::R
             .filter(|&i| {
                 let c = &all[i];
                 let has = c.name.trim().to_lowercase();
-                (role.is_empty() || c.role == role)
+                c.role != PAGE_TEXT
+                    && (role.is_empty() || c.role == role)
                     && (texts || c.role != "text")
                     && if exact { has == wanted } else { has.contains(&wanted) }
             })
@@ -97,6 +100,8 @@ pub fn find(all: &[Control], id: &str, role: &str, name: &str) -> std::result::R
 
 /// More than this is a huge list or page: reading it all would take seconds.
 const MAX_ELEMENTS: i32 = 1500;
+/// Text that can be read but not pointed at.
+const PAGE_TEXT: &str = "page text";
 
 fn role_of(kind: UIA_CONTROLTYPE_ID) -> Option<&'static str> {
     #[allow(non_upper_case_globals)]
@@ -159,20 +164,25 @@ unsafe fn title_bar_ids(root: &IUIAutomationElement, any: &IUIAutomationConditio
 /// `wake`: Chromium (Electron, web apps) only builds its list once someone asks, so read again until
 /// it stops growing.
 pub fn read(hwnd: *mut std::ffi::c_void, wake: bool) -> Result<Vec<Control>> {
-    let mut all = read_once(hwnd)?;
+    let (mut all, mut documents) = read_once(hwnd)?;
     for _ in 0..if wake { 5 } else { 0 } {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let again = read_once(hwnd)?;
+        std::thread::sleep(Duration::from_millis(150));
+        let (again, docs) = read_once(hwnd)?;
         let grew = again.len() != all.len();
-        all = again;
+        (all, documents) = (again, docs);
         if !grew {
             break;
         }
     }
+    for d in &documents {
+        let _ = unsafe { add_page_text(d, &mut all) };
+    }
+    name_by_content(&mut all);
     Ok(all)
 }
 
-fn read_once(hwnd: *mut std::ffi::c_void) -> Result<Vec<Control>> {
+/// The controls, and the documents (web pages) among the window's elements.
+fn read_once(hwnd: *mut std::ffi::c_void) -> Result<(Vec<Control>, Vec<IUIAutomationElement>)> {
     unsafe {
         // Already initialised on this thread is fine.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -208,9 +218,15 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<Vec<Control>> {
         let found = root.FindAllBuildCache(TreeScope_Descendants, &any, &cache)?;
         let frame = title_bar_ids(&root, &any, &cache).unwrap_or_default();
         let mut out = Vec::new();
+        let mut documents = Vec::new();
         for i in 0..found.Length()?.min(MAX_ELEMENTS) {
             let Ok(e) = found.GetElement(i) else { continue };
-            let Some(role) = e.CachedControlType().ok().and_then(role_of) else { continue };
+            let kind = e.CachedControlType().unwrap_or_default();
+            if kind == UIA_DocumentControlTypeId {
+                documents.push(e);
+                continue;
+            }
+            let Some(role) = role_of(kind) else { continue };
             let rect = e.CachedBoundingRectangle().unwrap_or_default();
             let offscreen = e.CachedIsOffscreen().is_ok_and(|b| b.as_bool());
             let id = runtime_id(&e);
@@ -245,6 +261,103 @@ fn read_once(hwnd: *mut std::ffi::c_void) -> Result<Vec<Control>> {
                 element: e,
             });
         }
-        Ok(out)
+        Ok((out, documents))
+    }
+}
+
+fn flat(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Electron leaves some texts (plain headings) out of its list of elements, but not out of the
+/// document's text: adds what is only there, as "page text" without a position. (Asking where each
+/// line is takes 0.3 s per line on a long page.)
+unsafe fn add_page_text(document: &IUIAutomationElement, out: &mut Vec<Control>) -> Result<()> {
+    let text = document.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)?.DocumentRange()?.GetText(20_000)?;
+    // What a text box contains is part of the page's text as well.
+    let known: Vec<(String, bool)> = out.iter().flat_map(|c| [(flat(&c.name), c.offscreen), (flat(&c.value), c.offscreen)]).collect();
+    for (name, offscreen) in missing_text(&flat(&text.to_string().replace('\u{fffc}', " ")), &known) {
+        out.push(Control {
+            id: "page".into(),
+            role: PAGE_TEXT,
+            name,
+            value: String::new(),
+            enabled: true,
+            focused: false,
+            checked: None,
+            selected: false,
+            rect: RECT::default(),
+            offscreen,
+            element: document.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// The parts of `page` that lie between the `known` names, which come in the same order. Each with
+/// whether it is out of view, judged by its neighbours.
+fn missing_text(page: &str, known: &[(String, bool)]) -> Vec<(String, bool)> {
+    let known: Vec<&(String, bool)> = known.iter().filter(|k| !k.0.is_empty()).collect();
+    let mut gaps = Vec::new();
+    let mut at = 0;
+    let mut hidden = known.first().is_some_and(|k| k.1);
+    let mut gap = |part: &str, hidden: bool| {
+        if part.chars().any(|c| c.is_alphanumeric()) {
+            gaps.push((part.trim().to_string(), hidden));
+        }
+    };
+    for (i, (name, off)) in known.iter().enumerate() {
+        // A link and the text inside it: the same words once.
+        if i > 0 && known[i - 1].0.contains(name.as_str()) {
+            continue;
+        }
+        let ahead = &page[at..];
+        let places = || ahead.match_indices(name.as_str()).map(|(p, _)| p);
+        // The same words may also be in a missing part: prefer the place the next name follows on.
+        let next = known.get(i + 1).map(|k| k.0.as_str()).unwrap_or("");
+        let follows = |p: &usize| !next.is_empty() && ahead[p + name.len()..].trim_start().starts_with(next);
+        let Some(p) = places().take(20).find(follows).or_else(|| places().next()) else { continue };
+        gap(&ahead[..p], hidden && *off);
+        at += p + name.len();
+        hidden = *off;
+    }
+    gap(&page[at..], hidden);
+    gaps
+}
+
+/// A list item, row or button without a name of its own is known by the text inside it.
+fn name_by_content(all: &mut [Control]) {
+    let texts: Vec<(RECT, String)> = all.iter().filter(|c| c.role == "text" && !c.offscreen).map(|c| (c.rect, flat(&c.name))).collect();
+    for c in all.iter_mut().filter(|c| c.role != "text" && c.name.trim().is_empty() && !c.offscreen) {
+        let inside: Vec<&str> = texts
+            .iter()
+            .filter(|(r, t)| {
+                let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                !t.is_empty() && x >= c.rect.left && x < c.rect.right && y >= c.rect.top && y < c.rect.bottom
+            })
+            .map(|(_, t)| t.as_str())
+            .collect();
+        c.name = inside.join(" ").chars().take(80).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_text;
+
+    fn gaps(page: &str, known: &[&str]) -> Vec<String> {
+        let known: Vec<_> = known.iter().map(|k| (k.to_string(), false)).collect();
+        missing_text(page, &known).into_iter().map(|g| g.0).collect()
+    }
+
+    #[test]
+    fn finds_what_the_list_leaves_out() {
+        let page = "Clicks: 0 Clicks: 5 Plain heading Paragraph bold end Go Help";
+        let known = ["Clicks:", "5", "Paragraph", "bold", "end", "Go", "Help", "Help"];
+        assert_eq!(gaps(page, &known), ["Clicks: 0", "Plain heading"]);
+        assert!(gaps("Todo Add Done", &["Todo", "Add", "Not on the page", "Done"]).is_empty());
+        assert_eq!(gaps("Only a heading", &[]), ["Only a heading"]);
+        assert!(gaps("", &["x"]).is_empty());
+        assert_eq!(gaps("\u{e9}t\u{e9} \u{2022} Save", &["Save"]), ["\u{e9}t\u{e9} \u{2022}"]);
     }
 }
