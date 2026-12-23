@@ -74,8 +74,9 @@ function find({ w, h, channels, px }, [r, g, b]) {
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-scaling-'));
 const exe = path.join(dir, 'window.exe');
-const compiler = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-execFileSync(compiler, ['/nologo', '/target:winexe', `/out:${exe}`, '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', path.join(HERE, 'window.cs')]);
+const net = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319');
+const libraries = ['System.Windows.Forms', 'System.Drawing', 'System.Xaml', 'WPF\\WindowsFormsIntegration', 'WPF\\PresentationCore', 'WPF\\PresentationFramework', 'WPF\\WindowsBase'];
+execFileSync(path.join(net, 'csc.exe'), ['/nologo', '/target:winexe', `/out:${exe}`, ...libraries.map((l) => `/r:${path.join(net, l)}.dll`), path.join(HERE, 'window.cs')]);
 
 let failed = 0;
 const check = (ok, what) => {
@@ -99,6 +100,7 @@ for (const [kind, w, h] of WINDOWS) {
   const child = spawn(exe, [kind, log, String(w), String(h)], { stdio: 'inherit' });
   try {
     for (let i = 0; i < 100 && !said().includes('ready'); i++) await wait(100);
+    if (!said().includes('ready')) throw new Error('the test window did not open');
     await wait(500);
     const capture = helper('capture', child.pid).trim().split(/\r?\n/);
     const png = Buffer.from(capture.filter((l) => !/^[US]:/.test(l)).join(''), 'base64');
@@ -118,6 +120,12 @@ for (const [kind, w, h] of WINDOWS) {
         check(got.startsWith(`clicked ${name} (`), `${mode || 'real'} click at ${seen.x},${seen.y}: ${got}`);
       }
       const got = await after(() => input(child.pid, '', { t: 'click', control: name, role: 'button', id: line?.[0] ?? '' }), (l) => /clicked|missed/.test(l));
+      check(got.startsWith(`clicked ${name} (`), `click by name: ${got}`);
+    }
+    for (const name of ['Last', 'First', 'Modern']) {
+      const got = await after(() => input(child.pid, '', { t: 'click', control: name, role: 'button', id: '' }), (l) => /clicked|missed/.test(l));
+      // On a hidden desktop WPF ignores posted clicks: it asks where the real pointer is.
+      if (name === 'Modern' && / post\)$/.test(got)) continue;
       check(got.startsWith(`clicked ${name} (`), `click by name: ${got}`);
     }
     const typed = await after(() => input(child.pid, '', { t: 'fill', control: 'Note', role: '', id: '', text: 'scaled' }), (l) => l === 'text scaled');

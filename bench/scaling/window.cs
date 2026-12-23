@@ -3,8 +3,10 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Windows.Forms.Integration;
 
 static class ScalingWindow {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -13,6 +15,12 @@ static class ScalingWindow {
   static void Main(string[] args) {
     int context = args[0] == "unaware" ? -1 : args[0] == "system" ? -2 : -4;
     if (!SetProcessDpiAwarenessContext(new IntPtr(context))) { Console.Error.WriteLine("scaling mode refused"); Environment.Exit(3); }
+    Show(args);
+  }
+
+  // On its own: loading WPF picks a scaling mode, and that must not come before the line above.
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  static void Show(string[] args) {
     string log = args[1];
     int w = int.Parse(args[2]), h = int.Parse(args[3]);
     var form = new Form { Text = "Scaling " + args[0], AutoScaleMode = AutoScaleMode.None, StartPosition = FormStartPosition.Manual,
@@ -38,6 +46,19 @@ static class ScalingWindow {
     var box = new TextBox { AccessibleName = "Note", Location = new Point(w / 4, h / 4), Width = 140 };
     box.TextChanged += (s, e) => note("text " + box.Text);
     form.Controls.Add(box);
+    // One of these is always scrolled out of the panel.
+    var panel = new Panel { AutoScroll = true, Location = new Point(w * 6 / 10, h / 5), Size = new Size(150, 90), BorderStyle = BorderStyle.FixedSingle };
+    foreach (var b in new[] { Tuple.Create("First", 4), Tuple.Create("Last", 700) }) {
+      string name = b.Item1;
+      var button = new Button { Text = name, Location = new Point(10, b.Item2), Size = new Size(70, 24), TabStop = false };
+      button.Click += (s, e) => note("clicked " + name);
+      panel.Controls.Add(button);
+    }
+    form.Controls.Add(panel);
+    // Newer toolkits describe their controls themselves instead of leaving it to Windows.
+    var modern = new System.Windows.Controls.Button { Content = "Modern" };
+    modern.Click += (s, e) => note("clicked Modern");
+    form.Controls.Add(new ElementHost { Location = new Point(w / 5, h * 7 / 10), Size = new Size(90, 30), Child = modern });
     form.Shown += (s, e) => note("ready");
     Application.Run(form);
   }

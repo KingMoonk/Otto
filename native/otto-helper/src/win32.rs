@@ -210,7 +210,6 @@ extern "system" {
     fn GetWindowDpiAwarenessContext(h_wnd: HWND) -> HANDLE;
     fn SetThreadDpiAwarenessContext(context: HANDLE) -> HANDLE;
     fn SetProcessDpiAwarenessContext(context: HANDLE) -> BOOL;
-    fn PhysicalToLogicalPointForPerMonitorDPI(h_wnd: HWND, lp_point: *mut POINT) -> BOOL;
     fn GetClassNameW(h_wnd: HWND, lp_class_name: *mut u16, n_max_count: i32) -> i32;
 }
 
@@ -946,15 +945,26 @@ fn is_chromium(hwnd: HWND) -> bool {
     String::from_utf16_lossy(&name[..n]).starts_with("Chrome_")
 }
 
-/// Where a control is, in the coordinates `match_dpi` works in.
-fn control_rect(hwnd: HWND, c: &crate::controls::Control) -> RECT {
-    let mut from = POINT { x: c.rect.left, y: c.rect.top };
-    let mut to = POINT { x: c.rect.right, y: c.rect.bottom };
+/// Runs `f` in real pixels, whatever coordinates this thread otherwise works in.
+fn in_real_pixels<T>(f: impl FnOnce() -> T) -> T {
     unsafe {
-        PhysicalToLogicalPointForPerMonitorDPI(hwnd, &mut from);
-        PhysicalToLogicalPointForPerMonitorDPI(hwnd, &mut to);
+        let before = SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2);
+        let out = f();
+        if !before.is_null() {
+            SetThreadDpiAwarenessContext(before);
+        }
+        out
     }
-    RECT { left: from.x, top: from.y, right: to.x, bottom: to.y }
+}
+
+/// Where a control is, in the coordinates `match_dpi` works in. Windows' own conversion leaves
+/// points outside the window as they are, and a control can be scrolled out of it.
+fn control_rect(hwnd: HWND, c: &crate::controls::Control) -> RECT {
+    let (real, own) = (in_real_pixels(|| window_rect(hwnd)), window_rect(hwnd));
+    let ((rw, rh), (w, h)) = (size_of_rect(&real), size_of_rect(&own));
+    let x = |v: i32| own.left + ((v - real.left) as f64 * w as f64 / rw as f64).round() as i32;
+    let y = |v: i32| own.top + ((v - real.top) as f64 * h as f64 / rh as f64).round() as i32;
+    RECT { left: x(c.rect.left), top: y(c.rect.top), right: x(c.rect.right), bottom: y(c.rect.bottom) }
 }
 
 fn inside(r: &RECT, (x, y): (i32, i32)) -> bool {
@@ -1027,7 +1037,8 @@ fn wheel_into_view(top: HWND, control: HWND) {
 
 /// The window's controls, with those scrolled out of a panel marked as out of view.
 fn read_controls(top: HWND, wake: bool) -> Result<Vec<crate::controls::Control>, String> {
-    let mut all = crate::controls::read(top, wake).map_err(|e| e.message())?;
+    // UI Automation answers in the coordinates of the thread that asks.
+    let mut all = in_real_pixels(|| crate::controls::read(top, wake)).map_err(|e| e.message())?;
     for c in &mut all {
         c.offscreen = c.offscreen || clipped_by(top, c.hwnd, middle_of(&control_rect(top, c))).is_some();
     }
