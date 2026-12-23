@@ -51,6 +51,61 @@ export function reindentReplacementForFuzzyMatch(
 }
 
 /**
+ * read_file shows lines as "12: code", and small models copy the numbers into their edit. Takes them
+ * off when every line has one and they count up by one, so real text such as "1: one" in the middle
+ * of other lines is left alone. Null when there is nothing to take off.
+ */
+export function withoutLineNumbers(text: string): string | null {
+  const lines = text.split(/\r?\n/);
+  while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+  let previous: number | null = null;
+  const out: string[] = [];
+  for (const line of lines) {
+    const m = /^\s*(\d+):(?: (.*)|)$/.exec(line);
+    if (!m || (previous !== null && Number(m[1]) !== previous + 1)) return null;
+    previous = Number(m[1]);
+    out.push(m[2] ?? '');
+  }
+  return out.length > 0 ? out.join('\n') : null;
+}
+
+/**
+ * Finds what an edit means to replace. When the target only matches without its copied line numbers,
+ * the replacement loses them too.
+ */
+export function locateEdit(
+  source: string,
+  target: string,
+  replacement: string,
+  hintLine?: number
+): { match: NonNullable<ReturnType<typeof findFuzzySnippetMatch>>; target: string; replacement: string } | null {
+  const match = findFuzzySnippetMatch(source, target, hintLine);
+  if (match) return { match, target, replacement };
+  const plain = withoutLineNumbers(target);
+  if (!plain?.trim()) return null;
+  const first = Number(/\d+/.exec(target)?.[0]);
+  const again = findFuzzySnippetMatch(source, plain, hintLine ?? first);
+  if (!again) return null;
+  // The new text may have more or fewer lines, so its numbers need not count up neatly.
+  const lines = replacement.split('\n');
+  const numbered = lines.filter((l) => l.trim()).every((l) => /^\s*\d+:(?: |\r?$)/.test(l));
+  return { match: again, target: plain, replacement: numbered ? lines.map((l) => l.replace(/^\s*\d+: ?/, '')).join('\n') : replacement };
+}
+
+/** Why an edit found nothing to replace, and what to do next. */
+export function explainMissedEdit(source: string, target: string, replacement: string, file: string): string {
+  const wanted = (withoutLineNumbers(replacement) ?? replacement).trim();
+  // Only for text long enough not to be there by chance.
+  const there = wanted.length >= 20 && !target.includes(wanted) ? findFuzzySnippetMatch(source, wanted) : null;
+  if (there) {
+    const line = source.slice(0, there.start).split('\n').length;
+    return `target snippet not found in ${file}, but your replacement text is already there at line ${line}. This edit was probably made before: do not repeat it. If you meant another place, copy the lines there from read_file.`;
+  }
+  const hint = buildEditMissRecoveryHint(source, target);
+  return `target snippet not found in ${file}.\n\n${hint || 'Call read_file around the lines you want to edit first.'}`;
+}
+
+/**
  * 3-tier resilient snippet matcher tailored for 4B-9B local models:
  * 1. Exact substring match (picking the occurrence closest to `hintLine` if supplied)
  * 2. Line-trimmed (indentation & CRLF tolerant) contiguous block match
@@ -252,18 +307,14 @@ export function computeSnippetEdit(
   if (!target) {
     return { error: 'empty `target`. Provide the exact existing lines to replace (or use write_file to rewrite the file).' };
   }
-  let replacement = String(args.replacement ?? '');
-  if (cur.includes('\r\n')) replacement = replacement.replace(/\r?\n/g, '\r\n');
   const hintLine = args.startLine !== undefined ? Number(args.startLine) : undefined;
-  const match = findFuzzySnippetMatch(cur, target, hintLine);
-  if (!match) {
-    const hint = buildEditMissRecoveryHint(cur, target);
-    return {
-      error: `target snippet not found in {file}.${hint ? `\n\n${hint}` : ' Call read_file around the lines you want to edit first.'}`,
-    };
-  }
+  const found = locateEdit(cur, target, String(args.replacement ?? ''), hintLine);
+  if (!found) return { error: explainMissedEdit(cur, target, String(args.replacement ?? ''), '{file}') };
+  const { match } = found;
+  let { replacement } = found;
+  if (cur.includes('\r\n')) replacement = replacement.replace(/\r?\n/g, '\r\n');
   if (match.mode === 'line-trimmed') {
-    replacement = reindentReplacementForFuzzyMatch(match.matched, target, replacement);
+    replacement = reindentReplacementForFuzzyMatch(match.matched, found.target, replacement);
   }
   const span = widenPartialLineMatch(cur, match.start, match.end, replacement);
   const startLine = cur.slice(0, span.start).split(/\r?\n/).length;

@@ -71,7 +71,6 @@ import {
 } from './windowsControl';
 import { getRuleStatus } from './reflexionEngine';
 import type { HorizonLedger } from './horizonLedger';
-import { buildEditMissRecoveryHint } from './toolCallRepair';
 import { rankToolsForQuery } from './toolSchemaRouter';
 import {
   APP_WINDOW_TOOLS,
@@ -100,8 +99,10 @@ import {
 
 import {
   computeSnippetEdit,
+  explainMissedEdit,
   findFuzzySnippetMatch,
   findGenerationLoop,
+  locateEdit,
   newlyDuplicatedDefinitions,
   reindentReplacementForFuzzyMatch,
   widenPartialLineMatch,
@@ -889,26 +890,27 @@ export class ToolEngine {
         if (!target) {
           return `Edit failed: empty \`target\`. Provide the exact existing lines to replace (or use write_file to rewrite the file).`;
         }
-        let replacement = String(args.replacement ?? '');
+        const hintLine = args.startLine !== undefined ? Number(args.startLine) : undefined;
+        const found = locateEdit(cur, target, String(args.replacement ?? ''), hintLine);
+        if (!found) {
+          const why = explainMissedEdit(cur, target, String(args.replacement ?? ''), full);
+          const lineCount = cur.split(/\r?\n/).length;
+          // Small files: a full rewrite is more reliable for small models than another snippet guess.
+          const small = lineCount <= 150 && !why.includes('already there') ? `\nIf it misses again, rewrite the whole file (${lineCount} lines) with write_file.` : '';
+          return `Edit failed: ${why}${small}`;
+        }
+        const { match } = found;
+        let { replacement } = found;
         // Keep the file's line-ending style: models always emit "\n", which would leave CRLF
         // files with mixed endings after every edit.
         if (cur.includes('\r\n')) {
           replacement = replacement.replace(/\r?\n/g, '\r\n');
         }
-        const hintLine = args.startLine !== undefined ? Number(args.startLine) : undefined;
-        const match = findFuzzySnippetMatch(cur, target, hintLine);
-        if (!match) {
-          const hint = buildEditMissRecoveryHint(cur, target);
-          const lineCount = cur.split(/\r?\n/).length;
-          // Small files: a full rewrite is more reliable for small models than another snippet guess.
-          const small = lineCount <= 150 ? `\n\nThe file is small (${lineCount} lines): read_file it, then rewrite it in full with write_file if the snippet keeps missing.` : '';
-          return `Edit failed: target snippet not found in ${full}. The file may have changed since you last read it.${hint ? `\n\n${hint}` : ' Call read_file around the lines you want to edit first.'}${small}`;
-        }
         if (match.mode === 'line-trimmed') {
-          replacement = reindentReplacementForFuzzyMatch(match.matched, target, replacement);
+          replacement = reindentReplacementForFuzzyMatch(match.matched, found.target, replacement);
         }
         const otherOccurrences =
-          match.mode === 'exact' ? countOccurrences(cur, target, match.end) : 0;
+          match.mode === 'exact' ? countOccurrences(cur, found.target, match.end) : 0;
         this.checkpoints.captureBeforeEdit(
           config.workspacePath,
           [full],
@@ -1329,7 +1331,7 @@ export class ToolEngine {
         if (!fs.existsSync(full)) return `File not found: ${full}`;
         const cur = fs.readFileSync(full, 'utf8');
         if (!target || !cur.includes(target)) {
-          return `propose_edit failed: exact target snippet not found in ${rel}. Read the file first with read_file to match exact lines.`;
+          return `propose_edit failed: ${target ? explainMissedEdit(cur, target, replacement, rel) : 'empty `target`. Provide the exact existing lines to replace.'}`;
         }
         const startIdx = cur.indexOf(target);
         const startLine = cur.slice(0, startIdx).split(/\r?\n/).length;

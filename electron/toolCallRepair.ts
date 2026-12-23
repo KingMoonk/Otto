@@ -337,59 +337,58 @@ export function repairToolCallArguments(
 }
 
 /**
- * When edit_file fails to locate `target`, finds the closest line window in `source`
- * using lexical token overlap so a local model sees the exact surrounding lines on the
- * very next step instead of guessing blindly.
+ * When edit_file cannot find `target`: shows the block of the file that looks most like it, whole, and
+ * where the two part ways, so the model can correct its snippet without reading the file again.
  */
 export function buildEditMissRecoveryHint(source: string, target: string): string {
   const srcLines = source.replace(/\r\n/g, '\n').split('\n');
-  const targetLines = target
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const wanted = target.replace(/\r\n/g, '\n').split('\n');
+  while (wanted.length > 0 && !wanted[0].trim()) wanted.shift();
+  while (wanted.length > 0 && !wanted[wanted.length - 1].trim()) wanted.pop();
+  if (wanted.length === 0) return '';
 
-  if (srcLines.length === 0 || targetLines.length === 0) return '';
+  const tokens = (s: string) => new Set(s.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? []);
+  const src = srcLines.map((l) => ({ text: l.trim(), tokens: tokens(l) }));
+  const want = wanted.slice(0, MAX_HINT_LINES).map((l) => ({ text: l.trim(), tokens: tokens(l) }));
+  if (want.every((w) => w.tokens.size === 0)) return '';
 
-  const tokenize = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9_]+/g, ' ')
-      .split(/\s+/)
-      .filter((w) => w.length >= 2);
-
-  const anchorTokens = new Set(tokenize(targetLines.slice(0, 3).join(' ')));
-  if (anchorTokens.size === 0) return '';
-
-  let bestLineIdx = -1;
-  let bestScore = 0;
-  for (let i = 0; i < srcLines.length; i++) {
-    const lineTokens = tokenize(srcLines[i]);
-    if (lineTokens.length === 0) continue;
-    let hit = 0;
-    for (const t of lineTokens) {
-      if (anchorTokens.has(t)) hit++;
-    }
-    const score = hit / Math.max(1, Math.sqrt(anchorTokens.size * lineTokens.length));
-    if (score > bestScore) {
-      bestScore = score;
-      bestLineIdx = i;
+  /** 1 for the same line, less the fewer words two lines share. */
+  const likeness = (a: { text: string; tokens: Set<string> }, b: { text: string; tokens: Set<string> }) => {
+    if (a.text === b.text) return a.tokens.size > 0 ? 1 : 0.1;
+    if (a.tokens.size === 0 || b.tokens.size === 0) return 0;
+    let same = 0;
+    for (const t of a.tokens) if (b.tokens.has(t)) same++;
+    return (same / Math.sqrt(a.tokens.size * b.tokens.size)) * 0.9;
+  };
+  // In a huge file, line up only the first lines of the snippet.
+  const lines = want.slice(0, Math.max(3, Math.floor(2_000_000 / Math.max(1, src.length))));
+  let at = -1;
+  let best = 0;
+  for (let i = 0; i < src.length; i++) {
+    let score = 0;
+    for (let k = 0; k < lines.length && i + k < src.length; k++) score += likeness(lines[k], src[i + k]);
+    if (score > best) {
+      best = score;
+      at = i;
     }
   }
-
-  if (bestLineIdx < 0 || bestScore < 0.25) {
-    return `File has ${srcLines.length} lines. Call read_file with startLine/endLine to copy the exact target snippet.`;
+  if (at < 0 || best / lines.length < 0.25) {
+    return `Nothing in the file looks like your target. It has ${srcLines.length} lines: call read_file and copy the lines you want to change.`;
   }
 
-  const from = Math.max(0, bestLineIdx - 2);
-  const to = Math.min(srcLines.length, bestLineIdx + Math.min(10, targetLines.length + 4));
-  const excerpt = srcLines
-    .slice(from, to)
-    .map((ln, idx) => `${from + idx + 1}: ${ln}`)
-    .join('\n');
-
-  return `Closest lines in file (L${from + 1}-L${to}):\n${excerpt}\nCopy the exact target lines above and retry edit_file.`;
+  const from = Math.max(0, at - 1);
+  const to = Math.min(srcLines.length, at + want.length + 2);
+  const excerpt = srcLines.slice(from, to).map((ln, k) => `${from + k + 1}: ${ln}`).join('\n');
+  const off = want.findIndex((w, k) => w.text !== (src[at + k]?.text ?? ''));
+  const where =
+    off >= 0
+      ? `\nThe first line that differs:\n  yours: ${wanted[off].trim().slice(0, 200)}\n  file:  ${(srcLines[at + off] ?? '').trim().slice(0, 200)}`
+      : '';
+  return `Closest lines in file (L${from + 1}-L${to}), as they are now:\n${excerpt}${where}\nCall edit_file again with these lines as the target, without the line numbers. You do not need to read the file first.`;
 }
+
+/** Longest snippet shown in full after a failed edit. */
+const MAX_HINT_LINES = 40;
 
 /** A tool's parameter names, for salvaging a call that is not JSON at all. */
 export interface SalvageToolSpec {
