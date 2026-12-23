@@ -481,6 +481,7 @@ function stepIgnite(j: JetState, host: AnticsHost, ptr: JetPointer, fx: JetFx, d
   j.flight = createFlight(p.x, p.y, Math.random);
   j.thrust = 1;
   j.goneFor = 0;
+  j.mood = null;
   p.surface = 'web';
   p.currentPlatform = null;
   host.emote('happy', 5000);
@@ -551,8 +552,10 @@ function fly(j: JetState, f: Flight, host: AnticsHost, ptr: JetPointer, fx: JetF
   if (result === 'missed') {
     // Whoops. Round again.
     host.emote('startled', 420);
+    j.mood = 'scared';
     j.moodAt = now;
-  } else if (now - j.moodAt > 420 && now - j.moodAt < 460) {
+  } else if (j.mood && now - j.moodAt > 420) {
+    j.mood = null;
     host.emote(f.misses > 1 ? 'focused' : 'happy', 5000);
   }
 
