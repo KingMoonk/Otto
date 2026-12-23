@@ -15,6 +15,11 @@ import {
 } from '../src/components/dialogHelpers';
 import { resolveSettingsSection } from '../src/components/SettingsModal';
 import { collabPortError } from '../src/components/CollabModal';
+import {
+  fileEntryMatchesFilter,
+  isTerminalClearCommand,
+  resolveModelsHubTab,
+} from '../src/lib/panelHelpers';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -194,5 +199,38 @@ describe('settings validation helpers', () => {
     expect(collabPortError('80')).toBeTruthy();
     expect(collabPortError('70000')).toBeTruthy();
     expect(collabPortError('47a')).toBeTruthy();
+  });
+});
+
+describe('panel helpers (Files, Shell, Models)', () => {
+  it('filters nested file trees case-insensitively by name or relative path', () => {
+    const tree = {
+      name: 'src',
+      path: '/repo/src',
+      relativePath: 'src',
+      isDirectory: true,
+      children: [
+        { name: 'App.tsx', path: '/repo/src/App.tsx', relativePath: 'src/App.tsx', isDirectory: false },
+        { name: 'utils.ts', path: '/repo/src/utils.ts', relativePath: 'src/utils.ts', isDirectory: false },
+      ],
+    };
+    expect(fileEntryMatchesFilter(tree, '')).toBe(true);
+    expect(fileEntryMatchesFilter(tree, 'app.tsx')).toBe(true);
+    expect(fileEntryMatchesFilter(tree, 'src/utils')).toBe(true);
+    expect(fileEntryMatchesFilter(tree, 'nonexistent')).toBe(false);
+  });
+
+  it('recognizes terminal clear commands cleanly', () => {
+    expect(isTerminalClearCommand('/clear')).toBe(true);
+    expect(isTerminalClearCommand('/cls')).toBe(true);
+    expect(isTerminalClearCommand('  CLS  ')).toBe(true);
+    expect(isTerminalClearCommand('clear')).toBe(true);
+    expect(isTerminalClearCommand('clear && ls')).toBe(false);
+  });
+
+  it('falls back to catalog when Compare preview is switched off', () => {
+    expect(resolveModelsHubTab('arena', true)).toBe('arena');
+    expect(resolveModelsHubTab('arena', false)).toBe('catalog');
+    expect(resolveModelsHubTab('catalog', false)).toBe('catalog');
   });
 });
