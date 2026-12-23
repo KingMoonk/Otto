@@ -136,9 +136,9 @@ export const FilesPanel: React.FC = () => {
   };
 
   const loadTreeReqRef = useRef(0);
-  const loadTree = useCallback(async () => {
+  const loadTree = useCallback(async (silent = false) => {
     const req = ++loadTreeReqRef.current;
-    setTreeLoading(true);
+    if (!silent) setTreeLoading(true);
     try {
       const list = await api.listFiles(undefined, 3);
       if (req !== loadTreeReqRef.current) return;
@@ -155,6 +155,11 @@ export const FilesPanel: React.FC = () => {
   useEffect(() => {
     void loadTree();
   }, [loadTree, config?.workspacePath]);
+
+  // Keep the tree in sync when Otto or external tools add/delete files on disk.
+  useEffect(() => {
+    return api.onFileTreeChanged?.(() => void loadTree(true));
+  }, [api, loadTree]);
 
   // A file from the previous workspace must not stay open (and saveable) after switching
   const workspaceRef = useRef(config?.workspacePath);
@@ -385,6 +390,17 @@ export const FilesPanel: React.FC = () => {
             <div className="text-xs text-slate-500 text-center py-8">
               {treeLoading ? 'Loading files…' : 'Empty folder or no readable files.'}
             </div>
+          ) : filter.trim() && !entries.some(matchesFilter) ? (
+            <div className="text-xs text-slate-500 text-center py-8 px-3 space-y-2">
+              <div className="truncate">No files match &ldquo;{filter.trim()}&rdquo;</div>
+              <button
+                type="button"
+                onClick={() => setFilter('')}
+                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+              >
+                Clear filter
+              </button>
+            </div>
           ) : (
             <div role="tree" aria-label="Workspace files">
               {renderTree(entries)}
@@ -411,7 +427,7 @@ export const FilesPanel: React.FC = () => {
                     attachFileToChat({
                       path: selectedFile.path,
                       name: selectedFile.name,
-                      content: editorContent,
+                      ...(readError ? {} : { content: editorContent }),
                     });
                     focusPanel('chat');
                   }}

@@ -69,7 +69,7 @@ export const ShellPanel: React.FC = () => {
     if (!host) return;
 
     const term = new XTerm({
-      cursorBlink: true,
+      cursorBlink: config?.animationsEnabled !== false,
       fontSize: Math.max(10, Math.min(20, (config?.uiFontSize || 14) - 2)),
       lineHeight: 1.35,
       fontFamily: CODE_FONT_STACKS[config?.codeFontFamily || 'jetbrains'] || CODE_FONT_STACKS.jetbrains,
@@ -249,10 +249,11 @@ export const ShellPanel: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep xterm typography synced with user's Code Font & UI Font Size preferences
+  // Keep xterm typography and cursor blink synced with user preferences
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
+    term.options.cursorBlink = config?.animationsEnabled !== false;
     term.options.fontSize = Math.max(10, Math.min(20, (config?.uiFontSize || 14) - 2));
     term.options.fontFamily =
       CODE_FONT_STACKS[config?.codeFontFamily || 'jetbrains'] || CODE_FONT_STACKS.jetbrains;
@@ -261,7 +262,7 @@ export const ShellPanel: React.FC = () => {
     } catch {
       // ignore
     }
-  }, [config?.codeFontFamily, config?.uiFontSize]);
+  }, [config?.animationsEnabled, config?.codeFontFamily, config?.uiFontSize]);
 
   // Stream incremental shell output into xterm.js cleanly
   useEffect(() => {
@@ -309,7 +310,9 @@ export const ShellPanel: React.FC = () => {
     setHistory((prev) => [trimmed, ...prev.filter((h) => h !== trimmed).slice(0, 59)]);
     setHistIdx(-1);
 
-    if (trimmed === '/clear' || trimmed === 'cls' || trimmed === 'clear') {
+    if (trimmed === '/clear' || trimmed === '/cls' || trimmed === 'cls' || trimmed === 'clear') {
+      interactiveBufRef.current = '';
+      termHistIdxRef.current = -1;
       clearShellLines();
       termRef.current?.clear();
       return;
@@ -377,6 +380,8 @@ export const ShellPanel: React.FC = () => {
           </button>
           <button
             onClick={() => {
+              interactiveBufRef.current = '';
+              termHistIdxRef.current = -1;
               clearShellLines();
               termRef.current?.clear();
             }}
@@ -402,7 +407,7 @@ export const ShellPanel: React.FC = () => {
       >
         <div className="flex items-center gap-1.5 text-emerald-400 text-xs shrink-0">
           <Shield className="w-3.5 h-3.5 text-zinc-400" />
-          <span>PS&gt;</span>
+          <span>{typeof navigator !== 'undefined' && !/win/i.test(navigator.platform) ? '$' : 'PS>'}</span>
         </div>
         <input
           value={cmdInput}
