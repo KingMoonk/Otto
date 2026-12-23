@@ -16,6 +16,7 @@ import type { FileEntry } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { clearUnsavedSource, setUnsavedSource } from '../lib/unsavedRegistry';
+import { fileEntryMatchesFilter } from '../lib/panelHelpers';
 
 export const FilesPanel: React.FC = () => {
   const { config, attachFileToChat, rebuildGraph, focusPanel, pickWorkspaceForActiveSession } = useApp();
@@ -241,14 +242,7 @@ export const FilesPanel: React.FC = () => {
     }
   };
 
-  const matchesFilter = (entry: FileEntry): boolean => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return true;
-    if (entry.name.toLowerCase().includes(q) || entry.relativePath.toLowerCase().includes(q)) {
-      return true;
-    }
-    return Boolean(entry.children?.some(matchesFilter));
-  };
+  const matchesFilter = (entry: FileEntry): boolean => fileEntryMatchesFilter(entry, filter);
 
   const renderTree = (items: FileEntry[], depth = 0): React.ReactNode =>
     items.filter(matchesFilter).map((item) => {

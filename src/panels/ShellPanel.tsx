@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import { Play, Shield, Square, Terminal as TermIcon, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
+import { isTerminalClearCommand } from '../lib/panelHelpers';
 
 const QUICK_CMDS = [
   { label: '/help', cmd: '/help' },
@@ -125,7 +126,7 @@ export const ShellPanel: React.FC = () => {
         return;
       }
       setHistory((prev) => [line, ...prev.filter((h) => h !== line).slice(0, 59)]);
-      if (line === '/clear' || line === '/cls' || line === 'cls' || line === 'clear') {
+      if (isTerminalClearCommand(line)) {
         clearShellLines();
         term.clear();
         return;
@@ -310,7 +311,7 @@ export const ShellPanel: React.FC = () => {
     setHistory((prev) => [trimmed, ...prev.filter((h) => h !== trimmed).slice(0, 59)]);
     setHistIdx(-1);
 
-    if (trimmed === '/clear' || trimmed === '/cls' || trimmed === 'cls' || trimmed === 'clear') {
+    if (isTerminalClearCommand(trimmed)) {
       interactiveBufRef.current = '';
       termHistIdxRef.current = -1;
       clearShellLines();

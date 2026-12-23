@@ -26,6 +26,7 @@ import { CustomModelsSection } from '../components/CustomModelsSection';
 import { ModelArenaView } from '../components/ModelArenaView';
 import { StageBadge } from '../components/StageBadge';
 import { isPreviewOn } from '../../shared/featureStage';
+import { resolveModelsHubTab } from '../lib/panelHelpers';
 
 /** Ollama model tags: namespace/name:tag using letters, digits and . _ - (no spaces). */
 const OLLAMA_TAG_RE = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9][a-z0-9._-]*)?$/i;
@@ -104,33 +105,46 @@ export const ModelsPanel: React.FC = () => {
   const [search, setSearch] = useState('');
   const [hubTab, setHubTab] = useState<'catalog' | 'arena'>('catalog');
   const comparisonOn = isPreviewOn(config, 'modelComparison');
+  const activeTab = resolveModelsHubTab(hubTab, comparisonOn);
   const [filter, setFilter] = useState<FilterCap>('all');
   const [sizeTier, setSizeTier] = useState<SizeTier>('all');
   const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
   const [sortBy, setSortBy] = useState<ModelSort>('recommended');
   const [stability, setStability] = useState<StabilityFilter>('all');
-  /** Real capabilities of installed models, straight from Ollama (`/api/show`). */
+  /** Real capabilities of installed models, straight from Ollama (`/api/show`), keyed by name + digest. */
   const [installedCaps, setInstalledCaps] = useState<Record<string, string[]>>({});
+  const [capDigests, setCapDigests] = useState<Record<string, string>>({});
   const installedKey = ollamaStatus.installedModels.map((m) => `${m.name}@${m.digest}`).join('|');
   useEffect(() => {
     if (!ollamaStatus.online) return;
     let alive = true;
-    const missing = ollamaStatus.installedModels.filter((m) => !installedCaps[m.name]);
+    const missing = ollamaStatus.installedModels.filter(
+      (m) => !installedCaps[m.name] || capDigests[m.name] !== m.digest
+    );
     if (missing.length === 0) return;
     void Promise.all(
       missing.map(async (m) => {
         try {
           const res = await api.ollamaShow(m.name);
-          return [m.name, res.ok ? res.capabilities : []] as const;
+          return [m.name, m.digest, res.ok ? res.capabilities : null] as const;
         } catch {
-          return [m.name, []] as const;
+          return [m.name, m.digest, null] as const;
         }
       })
-    ).then((pairs) => {
+    ).then((triples) => {
       if (!alive) return;
       setInstalledCaps((prev) => {
         const next = { ...prev };
-        for (const [name, caps] of pairs) next[name] = [...caps];
+        for (const [name, , caps] of triples) {
+          if (caps) next[name] = [...caps];
+        }
+        return next;
+      });
+      setCapDigests((prev) => {
+        const next = { ...prev };
+        for (const [name, digest, caps] of triples) {
+          if (caps) next[name] = digest;
+        }
         return next;
       });
     });
@@ -331,9 +345,9 @@ export const ModelsPanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHubTab('catalog')}
-                aria-pressed={hubTab === 'catalog'}
+                aria-pressed={activeTab === 'catalog'}
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition ${
-                  hubTab === 'catalog'
+                  activeTab === 'catalog'
                     ? 'bg-zinc-200 text-zinc-950'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
@@ -344,15 +358,15 @@ export const ModelsPanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHubTab('arena')}
-                aria-pressed={hubTab === 'arena'}
+                aria-pressed={activeTab === 'arena'}
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1 transition ${
-                  hubTab === 'arena'
+                  activeTab === 'arena'
                     ? 'bg-cyan-300 text-zinc-950'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 Compare
-                <StageBadge stage="preview" className={hubTab === 'arena' ? '!text-zinc-800 !border-zinc-700' : ''} />
+                <StageBadge stage="preview" className={activeTab === 'arena' ? '!text-zinc-800 !border-zinc-700' : ''} />
               </button>
               )}
             </div>
@@ -895,7 +909,7 @@ export const ModelsPanel: React.FC = () => {
 
       {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
-        {hubTab === 'arena' && comparisonOn ? (
+        {activeTab === 'arena' ? (
           <ModelArenaView
             onSelectModel={(tag) => {
               void handleSelectModel(tag);

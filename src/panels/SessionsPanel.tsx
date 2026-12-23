@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, CornerUpLeft, GitBranchPlus, Loader2, MessageSquarePlus, Pencil, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { buildSessionTree, flattenSessionTree, type SessionTreeNode } from '../../shared/sessionTree';
@@ -50,6 +50,15 @@ export const SessionsPanel: React.FC = () => {
   const briefRef = useRef<HTMLInputElement>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) {
+        clearTimeout(confirmTimerRef.current);
+        confirmTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const expandParent = (parentId: string) => {
     setCollapsed((prev) => {
       if (!prev.has(parentId)) return prev;
@@ -86,7 +95,11 @@ export const SessionsPanel: React.FC = () => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]));
+      try {
+        localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]));
+      } catch {
+        // ignore storage errors
+      }
       return next;
     });
   };
