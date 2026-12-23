@@ -114,6 +114,8 @@ export interface FireEmitterState {
   pendingFires?: FireSourceRequest[];
   /** Extinguisher sprays: put out lasting fires in the radius and choke nearby flames to smoke. */
   pendingDouses?: { x: number; y: number; r: number }[];
+  /** Wakes the fire canvas immediately when sleeping idle (0ms latency). */
+  wake?: () => void;
 }
 
 /**
@@ -1130,7 +1132,7 @@ function drawRipChunk(ctx: CanvasRenderingContext2D, r: RipChunk, tSec: number):
   ctx.restore();
 }
 
-export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emitterRef }) => {
+export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.memo(({ emitterRef }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -1440,27 +1442,73 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
     };
 
     let sizedDpr = 0;
-    // True while the canvas still shows pixels from an earlier frame (idle frames clear once, then skip).
-    let canvasDirty = true;
-    const resize = () => {
+    // True while the canvas still shows pixels from an earlier frame (idle frames clear once, hide, and sleep).
+    let canvasDirty = false;
+    let canvasVisible = false;
+    let needsResize = true;
+    canvas.style.display = 'none';
+
+    const ensureSized = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = window.innerWidth;
       const h = window.innerHeight;
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr) || dpr !== sizedDpr) {
+      if (needsResize || canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr) || dpr !== sizedDpr) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
         canvas.style.width = `${w}px`;
         canvas.style.height = `${h}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         sizedDpr = dpr;
+        needsResize = false;
         canvasDirty = false; // resizing the backing store cleared it
       }
     };
-    resize();
-    window.addEventListener('resize', resize);
+    const onResize = () => {
+      needsResize = true;
+      if (canvasVisible) ensureSized();
+    };
+    window.addEventListener('resize', onResize);
 
     let rafId = 0;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     let lastTs = performance.now();
+
+    const hasPendingEmitterWork = (em: FireEmitterState): boolean =>
+      em.active ||
+      Boolean(em.pendingImpulses && em.pendingImpulses.length > 0) ||
+      Boolean(em.pendingDebris && em.pendingDebris.length > 0) ||
+      Boolean(em.pendingBlasts && em.pendingBlasts.length > 0) ||
+      Boolean(em.pendingFires && em.pendingFires.length > 0) ||
+      Boolean(em.pendingDouses && em.pendingDouses.length > 0) ||
+      Boolean(em.breaches && em.breaches.length > 0) ||
+      Boolean(em.tunnels && em.tunnels.length > 0) ||
+      Boolean(em.rips && em.rips.length > 0);
+
+    const scheduleIdlePoll = () => {
+      if (disposed || rafId || idleTimer !== null) return;
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (disposed || rafId) return;
+        if (hasPendingEmitterWork(emitterRef.current)) {
+          lastTs = performance.now();
+          rafId = requestAnimationFrame(tick);
+        } else {
+          scheduleIdlePoll();
+        }
+      }, 140);
+    };
+
+    const wake = () => {
+      if (disposed || rafId) return;
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    };
+    emitterRef.current.wake = wake;
 
     const spawnDestructionAndFire = (
       em: FireEmitterState,
@@ -1889,6 +1937,8 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
 
     const calmGate = createCalmGate();
     const tick = (now: number) => {
+      rafId = 0;
+      if (disposed) return;
       // Re-arm first so an exception in one frame can never silently kill the effect loop.
       rafId = requestAnimationFrame(tick);
       if (calmGate(now)) return;
@@ -1896,8 +1946,6 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
       const dt = Math.max(0, Math.min(0.033, (now - lastTs) / 1000));
       lastTs = now;
       const em = emitterRef.current;
-      // DPR can change (monitor move / zoom) without a resize event; the cheap compare keeps it crisp.
-      if (Math.min(2, window.devicePixelRatio || 1) !== sizedDpr) resize();
 
       const dom =
         (em.active && em.domain) ||
@@ -2430,12 +2478,30 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
         fires.length === 0 &&
         !currentHit
       ) {
-        // Idle: wipe the last frame once instead of clearing a full-screen canvas 60x a second.
+        // Idle: wipe once, hide the full-screen canvas layer so Chromium stops compositing 2.6MP of empty pixels,
+        // and sleep the 60fps rAF loop until new work wakes it!
         if (canvasDirty) {
           ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
           canvasDirty = false;
         }
+        if (canvasVisible) {
+          canvas.style.display = 'none';
+          canvasVisible = false;
+        }
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        scheduleIdlePoll();
         return;
+      }
+
+      if (!canvasVisible) {
+        ensureSized();
+        canvas.style.display = 'block';
+        canvasVisible = true;
+      } else if (needsResize || Math.min(2, window.devicePixelRatio || 1) !== sizedDpr) {
+        ensureSized();
       }
 
       const tSec = now * 0.001;
@@ -3755,10 +3821,17 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
       for (let i = 0; i < activeRips.length; i++) drawRipChunk(ctx, activeRips[i], tSec);
     };
 
-    rafId = requestAnimationFrame(tick);
+    if (hasPendingEmitterWork(emitterRef.current)) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      scheduleIdlePoll();
+    }
     return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      if (emitterRef.current.wake === wake) emitterRef.current.wake = undefined;
+      window.removeEventListener('resize', onResize);
     };
   }, [emitterRef]);
 
@@ -3769,4 +3842,4 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = ({ emit
       aria-hidden="true"
     />
   );
-};
+});

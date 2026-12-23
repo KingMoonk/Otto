@@ -745,6 +745,7 @@
 }
 .group:focus-within .composer-scan-sheen {
   opacity: 1;
+  will-change: transform;
   animation: composer-scan 5.5s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 @keyframes composer-scan {
@@ -753,6 +754,7 @@
 }
 .composer-led {
   box-shadow: 0 0 4px currentColor;
+  will-change: opacity;
   animation: composer-led 1.6s ease-in-out infinite;
 }
 @keyframes composer-led {
@@ -794,6 +796,7 @@
   pointer-events: none;
   background: var(--sa-accent);
   box-shadow: 0 0 6px var(--sa-accent);
+  will-change: opacity;
   animation: composer-ghost-caret 1.15s ease-in-out infinite;
 }
 .group:focus-within .composer-ghost-caret {

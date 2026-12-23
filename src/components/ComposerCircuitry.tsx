@@ -1,4 +1,4 @@
-import { createCalmGate } from '../lib/calm';
+import { createCalmGate, getCalmLevel } from '../lib/calm';
 import React, { useEffect, useRef } from 'react';
 import type { CritterState } from './ComposerCritter';
 
@@ -152,7 +152,12 @@ export interface ComposerMeter {
 export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: ComposerMeter }> = ({ state, meter }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(state);
+  const wakeRef = useRef<(() => void) | null>(null);
   stateRef.current = state;
+
+  useEffect(() => {
+    wakeRef.current?.();
+  }, [state]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -160,6 +165,8 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     let raf = 0;
+    let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     let w = 0;
     let h = 0;
     let dpr = 1;
@@ -167,7 +174,9 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
     let accent = '#22d3ee';
     let magma = '#f97316';
     let focused = false;
-    let lastCheck = 0;
+    let geomDirty = true;
+    let boardDrawnFocused: boolean | null = null;
+    let hadDynamic = true;
     let last = performance.now();
     let spawnAcc = 0;
     let prevState = stateRef.current;
@@ -202,9 +211,11 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
         bctx.stroke();
       }
       bctx.globalAlpha = 1;
+      boardDrawnFocused = null;
     };
 
     const readGeom = () => {
+      geomDirty = false;
       const r = canvas.getBoundingClientRect();
       dpr = Math.min(2, window.devicePixelRatio || 1);
       const cs = getComputedStyle(canvas);
@@ -231,17 +242,54 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
     };
 
     const calmGate = createCalmGate();
-    const frame = (now: number) => {
-      if (calmGate(now)) {
+    const cancelPending = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (sleepTimer !== null) {
+        clearTimeout(sleepTimer);
+        sleepTimer = null;
+      }
+    };
+    const scheduleNext = (delayMs: number) => {
+      if (disposed || document.hidden) return;
+      if (delayMs <= 0) {
         raf = requestAnimationFrame(frame);
+      } else {
+        sleepTimer = setTimeout(() => {
+          sleepTimer = null;
+          if (!disposed && !document.hidden && !raf) {
+            raf = requestAnimationFrame(frame);
+          }
+        }, delayMs);
+      }
+    };
+    const wakeNow = () => {
+      if (disposed || document.hidden || motionOff()) return;
+      if (sleepTimer !== null) {
+        clearTimeout(sleepTimer);
+        sleepTimer = null;
+      }
+      if (!raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }
+    };
+    wakeRef.current = wakeNow;
+
+    const frame = (now: number) => {
+      raf = 0;
+      if (disposed || document.hidden) return;
+      const calm = getCalmLevel();
+      if (calmGate(now)) {
+        scheduleNext(calm === 2 ? 110 : 28);
         return;
       }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (now - lastCheck > 350) {
-        lastCheck = now;
+      if (geomDirty) {
         readGeom();
-        focused = !!canvas.parentElement?.parentElement?.matches(':focus-within');
       }
       const st = stateRef.current;
       if (st !== prevState) {
@@ -249,17 +297,33 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
         if (st === 'working' || st === 'thinking') for (let i = 0; i < 7; i++) spawn(hueFor(st));
         prevState = st;
       }
-      spawnAcc += dt * RATE[st] * (focused ? 1.4 : 1);
+      const rate = RATE[st] * (focused ? 1.4 : 1);
+      spawnAcc += dt * rate;
       while (spawnAcc >= 1) {
         spawnAcc -= 1;
         spawn(hueFor(st));
+      }
+
+      const hasDynamic = pulses.length > 0 || flashes.length > 0;
+      if (!hasDynamic && !hadDynamic && boardDrawnFocused === focused) {
+        // No active pulses/flashes: sleep rAF until the next electron charge is due instead of waking 60Hz VSync.
+        const waitMs = rate > 0 ? Math.max(45, Math.min(2400, Math.round(((1 - spawnAcc) / rate) * 1000))) : 500;
+        scheduleNext(waitMs);
+        return;
       }
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.globalAlpha = focused ? 1 : 0.75;
       ctx.drawImage(board, 0, 0);
+      boardDrawnFocused = focused;
+      hadDynamic = hasDynamic;
       ctx.globalAlpha = 1;
+      if (!hasDynamic) {
+        const waitMs = rate > 0 ? Math.max(45, Math.min(2400, Math.round(((1 - spawnAcc) / rate) * 1000))) : 500;
+        scheduleNext(waitMs);
+        return;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.lineCap = 'round';
       for (let i = pulses.length - 1; i >= 0; i--) {
@@ -283,14 +347,20 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
           ctx.stroke();
         }
         const head = pointAt(lane, p.d);
-        ctx.globalAlpha = 0.95;
-        ctx.shadowColor = p.hue;
-        ctx.shadowBlur = 6;
+        // Concentric soft glow rings replace per-frame shadowBlur (identical luminous head, zero Gaussian blur)
         ctx.fillStyle = p.hue;
+        ctx.globalAlpha = 0.18;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.42;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
         ctx.beginPath();
         ctx.arc(head.x, head.y, 1.15, 0, Math.PI * 2);
         ctx.fill();
-        ctx.shadowBlur = 0;
         if (p.d - tail > lane.total) {
           const e = lane.pts[lane.pts.length - 1];
           flashes.push({ x: e.x, y: e.y, life: 0.35, hue: p.hue });
@@ -312,35 +382,57 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      raf = requestAnimationFrame(frame);
+      scheduleNext(calm === 2 ? 120 : calm === 1 ? 32 : 0);
     };
 
     const start = () => {
-      cancelAnimationFrame(raf);
+      cancelPending();
       readGeom();
       if (motionOff()) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(board, 0, 0);
+        boardDrawnFocused = focused;
+        hadDynamic = false;
         return;
       }
       last = performance.now();
       raf = requestAnimationFrame(frame);
     };
+    const hostEl = canvas.parentElement?.parentElement;
+    focused = !!hostEl?.matches(':focus-within');
+    const onFocusIn = () => { focused = true; wakeNow(); };
+    const onFocusOut = () => {
+      focused = !!hostEl?.matches(':focus-within');
+      wakeNow();
+    };
+    hostEl?.addEventListener('focusin', onFocusIn);
+    hostEl?.addEventListener('focusout', onFocusOut);
     const ro = new ResizeObserver(() => {
-      lastCheck = 0;
+      geomDirty = true;
       if (motionOff()) start();
+      else wakeNow();
     });
     ro.observe(canvas);
+    const mo = new MutationObserver(() => {
+      geomDirty = true;
+      start();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-animations', 'class', 'style'] });
     const onVis = () => {
-      if (document.hidden) cancelAnimationFrame(raf);
+      if (document.hidden) cancelPending();
       else start();
     };
     document.addEventListener('visibilitychange', onVis);
     start();
     return () => {
-      cancelAnimationFrame(raf);
+      disposed = true;
+      wakeRef.current = null;
+      cancelPending();
       ro.disconnect();
+      mo.disconnect();
+      hostEl?.removeEventListener('focusin', onFocusIn);
+      hostEl?.removeEventListener('focusout', onFocusOut);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, []);

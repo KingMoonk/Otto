@@ -55,7 +55,7 @@ export function parseSpiderSlashCommand(rawInput: string): SpiderActionStep[] | 
     } else if (/^(backflip|flip)\b/.test(t)) {
       steps.push({ action: 'backflip' });
     } else if (/^(roll|tuck|ball|sphere)\b/.test(t)) {
-      steps.push({ action: 'tuck_roll', caption: 'Omnidroid roll!' });
+      steps.push({ action: 'tuck_roll', caption: 'Sphere roll!' });
     } else if (/^(hop|jump)\b/.test(t)) {
       steps.push({ action: 'hop' });
     } else if (/^(groom|wipe|clean)\b/.test(t)) {

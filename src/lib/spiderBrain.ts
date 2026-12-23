@@ -2,7 +2,7 @@
  * SpiderBrain — Otto's 24-Ray Omnidirectional Vision & Autonomous Self-Play Skill-Learning AI!
  *
  * Casts 24 real 2D sight rays against live DOM text, panel dividers, walls, ceiling & floor,
- * then selects and improves embodied skills (`spiderman_swing`, `arson_laser`, `web_yank_rip`,
+ * then selects and improves embodied skills (`web_swing`, `arson_laser`, `web_yank_rip`,
  * `wall_stalk`, `ceiling_prowl`, `desk_research`, `curious_scout`) via UCB-style self-play exploration
  * and real physics reward feedback persisted in localStorage.
  */
@@ -46,7 +46,7 @@ export interface SpiderPerception {
 }
 
 export type SpiderSkillId =
-  | 'spiderman_swing'
+  | 'web_swing'
   | 'arson_laser'
   | 'tazer_chain'
   | 'web_yank_rip'
@@ -72,7 +72,7 @@ const RAY_COUNT = 24;
 const MAX_RAY_DIST = 320;
 
 const ALL_SKILLS: SpiderSkillId[] = [
-  'spiderman_swing',
+  'web_swing',
   'arson_laser',
   'tazer_chain',
   'web_yank_rip',
@@ -253,9 +253,10 @@ export class SpiderBrain {
       if (typeof localStorage === 'undefined') return def;
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return def;
-      const parsed = JSON.parse(raw) as Partial<SpiderSkillMap>;
+      const parsed = JSON.parse(raw) as Record<string, Partial<SpiderSkillStats> | undefined>;
       for (const id of ALL_SKILLS) {
-        const p = parsed[id];
+        const legacyKey = id === 'web_swing' ? 'spiderman_swing' : undefined;
+        const p = parsed[id] ?? (legacyKey ? parsed[legacyKey] : undefined);
         if (p && typeof p.uses === 'number') {
           def[id] = {
             uses: Math.max(0, Math.floor(p.uses)),
@@ -393,10 +394,10 @@ export class SpiderBrain {
       }
     }
 
-    // 3. Acrobatic Spider-Man Swinging (thrives in open headroom or when leaping between panels!)
+    // 3. Acrobatic Web Swinging (thrives in open headroom or when leaping between panels!)
     if (canSwing && surface !== 'air') {
       const swingSit = perception.headroom > 110 ? 1.02 + perception.openness * 0.25 : 0.62;
-      add('spiderman_swing', swingSit);
+      add('web_swing', swingSit);
     }
 
     // 4. Dividing-Wall & Outer-Wall Stalking

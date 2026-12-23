@@ -1,4 +1,4 @@
-import { createCalmGate } from '../lib/calm';
+import { createCalmGate, getCalmLevel } from '../lib/calm';
 import {
   baseSceneForState,
   computeOrbTarget,
@@ -82,7 +82,12 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mascotRef = useRef<HTMLSpanElement>(null);
   const stateRef = useRef(state);
+  const wakeRef = useRef<(() => void) | null>(null);
   stateRef.current = state;
+
+  useEffect(() => {
+    wakeRef.current?.();
+  }, [state]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -92,6 +97,8 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
     if (!ctx) return;
 
     let raf = 0;
+    let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     let w = 0;
     let h = 0;
     let dpr = 1;
@@ -102,7 +109,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
     let accent = '#22d3ee';
     let magma = '#f97316';
     let emerald = '#34d399';
-    let lastGeom = 0;
+    let geomDirty = true;
     let last = performance.now();
 
     let scene: CritterScene = baseSceneForState(stateRef.current);
@@ -130,6 +137,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
     let applied = { x: 0, y: 0 };
 
     const readGeom = () => {
+      geomDirty = false;
       const cr = canvas.getBoundingClientRect();
       const mr = mascot.getBoundingClientRect();
       dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -186,31 +194,31 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
       const r = 2.15 * depthScale;
       const coreAlpha = Math.max(0.25, Math.min(1, (0.68 + o.glow * 0.32) * alphaScale));
 
-      // Soft outer halo
-      ctx.save();
-      ctx.globalAlpha = coreAlpha * 0.28;
+      // Layered concentric halos replace per-frame shadowBlur (identical luminous glow, zero Gaussian blur)
       ctx.fillStyle = baseColor;
+      ctx.globalAlpha = coreAlpha * (0.11 + o.glow * 0.06);
       ctx.beginPath();
-      ctx.arc(o.x, o.y, r * 2.15, 0, Math.PI * 2);
+      ctx.arc(o.x, o.y, r * (2.8 + o.glow * 0.8), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = coreAlpha * 0.28;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, r * 2.0, 0, Math.PI * 2);
       ctx.fill();
 
       // Main glowing sphere
       ctx.globalAlpha = coreAlpha;
-      ctx.shadowColor = baseColor;
-      ctx.shadowBlur = 5 + o.glow * 5;
-      ctx.fillStyle = baseColor;
       ctx.beginPath();
       ctx.arc(o.x, o.y, r, 0, Math.PI * 2);
       ctx.fill();
 
       // Specular bright inner pinpoint
-      ctx.shadowBlur = 0;
       ctx.globalAlpha = coreAlpha * 0.85;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(o.x - r * 0.24, o.y - r * 0.24, r * 0.36, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
+      ctx.globalAlpha = 1;
     };
 
     const drawTrails = (color: string, alpha: number) => {
@@ -314,16 +322,17 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
           const [p0, p1, col] = beams[b];
           const pulse = 0.55 + 0.45 * Math.sin(ts * 4.5 - b * 0.9);
           ctx.strokeStyle = col;
-          ctx.shadowColor = col;
-          ctx.shadowBlur = 4;
-          ctx.globalAlpha = alpha * 0.45 * pulse;
-          ctx.lineWidth = b === 0 ? 1.0 : 0.85;
           ctx.beginPath();
           ctx.moveTo(p0.x, p0.y);
           ctx.lineTo(p1.x, p1.y);
+          // Soft outer bloom + crisp inner beam (replaces shadowBlur with identical visual glow)
+          ctx.globalAlpha = alpha * 0.16 * pulse;
+          ctx.lineWidth = b === 0 ? 3.2 : 2.6;
+          ctx.stroke();
+          ctx.globalAlpha = alpha * 0.48 * pulse;
+          ctx.lineWidth = b === 0 ? 1.0 : 0.85;
           ctx.stroke();
         }
-        ctx.shadowBlur = 0;
         // Expanding soft resonance ring around lead prism orb
         const ringU = (ts * 0.85) % 1;
         ctx.strokeStyle = accent;
@@ -344,16 +353,58 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
     // Maintenance hand-off: while the roaming spider has this box opened up for repairs, the box's own
     // spider steps out of sight and its orbs stand down so there are never two spiders in the box.
     let handedOff = false;
+    let lastPoseTransform = '';
     const applyPose = (p: Pose) => {
       applied = { x: p.x, y: p.y };
-      mascot.style.transform =
+      const nextTransform =
         p.x || p.y || p.rot || p.face !== 1
           ? `translate(${p.x.toFixed(2)}px, ${p.y.toFixed(2)}px) rotate(${p.rot.toFixed(1)}deg) scaleX(${p.face})`
           : '';
+      if (nextTransform !== lastPoseTransform) {
+        lastPoseTransform = nextTransform;
+        mascot.style.transform = nextTransform;
+      }
     };
 
     const calmGate = createCalmGate();
+    const cancelPending = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (sleepTimer !== null) {
+        clearTimeout(sleepTimer);
+        sleepTimer = null;
+      }
+    };
+    const scheduleNext = (delayMs: number) => {
+      if (disposed || document.hidden) return;
+      if (delayMs <= 0) {
+        raf = requestAnimationFrame(step);
+      } else {
+        sleepTimer = setTimeout(() => {
+          sleepTimer = null;
+          if (!disposed && !document.hidden && !raf) {
+            raf = requestAnimationFrame(step);
+          }
+        }, delayMs);
+      }
+    };
+    wakeRef.current = () => {
+      if (disposed || document.hidden || motionOff()) return;
+      if (sleepTimer !== null) {
+        clearTimeout(sleepTimer);
+        sleepTimer = null;
+        if (!raf) {
+          last = performance.now();
+          raf = requestAnimationFrame(step);
+        }
+      }
+    };
+
     const step = (now: number) => {
+      raf = 0;
+      if (disposed || document.hidden) return;
       const owner = (window as unknown as { __ottoMaintenanceBox?: Element | null }).__ottoMaintenanceBox;
       const away = !!owner && owner === canvas.offsetParent;
       if (away !== handedOff) {
@@ -361,26 +412,27 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
         mascot.style.transition = 'opacity 380ms ease, transform 380ms ease';
         mascot.style.opacity = away ? '0' : '';
         mascot.style.transform = away ? 'translateY(-6px) scale(0.8)' : '';
+        lastPoseTransform = away ? 'translateY(-6px) scale(0.8)' : '';
         applied = { x: 0, y: 0 };
         if (away) ctx.clearRect(0, 0, canvas.width, canvas.height);
         else setTimeout(() => (mascot.style.transition = ''), 400);
       }
       if (away) {
         last = now;
-        raf = requestAnimationFrame(step);
+        scheduleNext(120);
         return;
       }
+      const calm = getCalmLevel();
       if (calmGate(now)) {
-        raf = requestAnimationFrame(step);
+        scheduleNext(calm === 2 ? 110 : 28);
         return;
       }
 
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
       const t = now / 1000;
-      if (now - lastGeom > 450) {
+      if (geomDirty) {
         readGeom();
-        lastGeom = now;
       }
       if (!spawned) {
         for (let i = 0; i < orbs.length; i++) {
@@ -514,7 +566,17 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
         drawOrb(orbs[idx], col, 1);
       }
 
-      raf = requestAnimationFrame(step);
+      // During gentle calm `rest` (orbs oscillate <1px/s), pace via timer at ~28fps instead of spinning 60Hz VSync;
+      // snap immediately to full 60fps whenever any scene, typing, thinking, working, or asking is active.
+      const isCalmRest =
+        scene === 'rest' &&
+        st === 'idle' &&
+        fxAlpha < 0.01 &&
+        motes.length === 0 &&
+        Math.abs(pose.x) < 0.08 &&
+        Math.abs(pose.y) < 0.08 &&
+        orbs.every((o) => Math.abs(o.vx) < 2 && Math.abs(o.vy) < 2 && o.trail.length === 0);
+      scheduleNext(calm === 2 ? 120 : calm === 1 ? 32 : isCalmRest ? 34 : 0);
     };
 
     const drawStatic = () => {
@@ -530,13 +592,19 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
     };
 
     const ro = new ResizeObserver(() => {
-      lastGeom = 0;
+      geomDirty = true;
       if (motionOff()) drawStatic();
     });
     ro.observe(canvas);
+    ro.observe(mascot);
+    const mo = new MutationObserver(() => {
+      geomDirty = true;
+      start();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-animations', 'class', 'style'] });
 
     const start = () => {
-      cancelAnimationFrame(raf);
+      cancelPending();
       if (motionOff()) {
         applyPose({ x: 0, y: 0, rot: 0, face: 1 });
         drawStatic();
@@ -546,14 +614,17 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
       raf = requestAnimationFrame(step);
     };
     const onVis = () => {
-      if (document.hidden) cancelAnimationFrame(raf);
+      if (document.hidden) cancelPending();
       else start();
     };
     document.addEventListener('visibilitychange', onVis);
     start();
     return () => {
-      cancelAnimationFrame(raf);
+      disposed = true;
+      wakeRef.current = null;
+      cancelPending();
       ro.disconnect();
+      mo.disconnect();
       document.removeEventListener('visibilitychange', onVis);
       mascot.style.transform = '';
     };
@@ -572,7 +643,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
         aria-hidden="true"
         data-otto-critter-canvas="true"
         data-otto-critter-state={state}
-        className="absolute inset-x-0 bottom-0 w-full pointer-events-none z-10"
+        className="absolute left-0 bottom-0 w-[112px] max-w-full pointer-events-none z-10"
         style={{ top: -CRITTER_HEADROOM, height: `calc(100% + ${CRITTER_HEADROOM}px)` }}
       />
     </>
