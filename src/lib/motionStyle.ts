@@ -4,7 +4,7 @@ export type MotionTier = 'lively' | 'idle' | 'sleep' | 'portrait' | 'portraitAct
 
 /**
  * True when Stop-motion ("animated on 3s") mode is active on `<html data-motion="stop-motion">`.
- * Defaults to true when the attribute hasn't been set yet (matches default config `stopMotion: true`).
+ * Returns false when unset or `"smooth"` (`AppContext` sets `data-motion` from `config.stopMotion`).
  */
 export function isStopMotion(): boolean {
   if (typeof document === 'undefined') return false;

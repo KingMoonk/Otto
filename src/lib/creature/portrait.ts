@@ -102,10 +102,10 @@ function pose(mood: Mood, t: number, body: Body): Intent {
   return c
 }
 
-/** Keeps a portrait on a canvas. Returns how to stop. */
 const reducedMotion = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null
 const motionDisabled = () => Boolean(reducedMotion?.matches) || document.documentElement.dataset.animations === "off"
 
+/** Keeps a portrait on a canvas. Returns how to stop. */
 export function drawPortrait(el: HTMLCanvasElement, animal: string, o: PortraitOptions = {}): () => void {
   let on = true
   let rafId = 0
