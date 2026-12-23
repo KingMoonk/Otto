@@ -82,7 +82,7 @@ describe('Ottobot recovers from a stalled Ollama', () => {
       },
     };
     const tools = { getActiveTools: () => [] };
-    const codeIndex = { buildRepoMap: () => ({ text: '' }) };
+    const codeIndex = { ready: async () => {}, buildRepoMap: () => ({ text: '' }) };
     const graphify = { retrieveContext: () => ({ contextBlock: '' }) };
     const rm = new RabbitManager(dir, ollama as never, tools as never, codeIndex as never, graphify as never, () => {}, () => {});
     const config = {
@@ -130,7 +130,7 @@ describe('parallel Ottobots do not overwrite each other', () => {
         return { status: 'completed', result: `wrote ${args.path}`, durationMs: 1 };
       },
     };
-    const none = { buildRepoMap: () => ({ text: '' }), retrieveContext: () => ({ contextBlock: '' }) };
+    const none = { ready: async () => {}, buildRepoMap: () => ({ text: '' }), retrieveContext: () => ({ contextBlock: '' }) };
     const rm = new RabbitManager(dir, ollama as never, tools as never, none as never, none as never, () => {}, () => {});
     rm.setLeadSession('chat-1');
     const config = {
@@ -179,7 +179,7 @@ describe('parallel Ottobots do not overwrite each other', () => {
         return { status: 'completed', result: `${noisy}\nTests: 1 failed, 5 passed\nTAIL-VERDICT`, durationMs: 2 };
       },
     };
-    const none = { buildRepoMap: () => ({ text: '' }), retrieveContext: () => ({ contextBlock: '' }) };
+    const none = { ready: async () => {}, buildRepoMap: () => ({ text: '' }), retrieveContext: () => ({ contextBlock: '' }) };
     const rm = new RabbitManager(dir, ollama as never, tools as never, none as never, none as never, () => {}, () => {});
     rm.setDiagnostics({
       runWorkspaceCheck: async () => [

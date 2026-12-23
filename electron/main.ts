@@ -17,7 +17,8 @@ import {
   webContents,
 } from 'electron';
 import { setupUpdater } from './updater';
-import chokidar, { type FSWatcher } from 'chokidar';
+import { listWorkspaceFiles } from './listFiles';
+import { watchWorkspace, type WorkspaceWatcher } from './workspaceWatcher';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -117,7 +118,7 @@ const checkpointEngine = new CheckpointEngine(store.dataDir);
 const diagnosticsEngine = new DiagnosticsEngine();
 const secretsStore = new SecretsStore(store.dataDir);
 const cloudClient = new CloudFallbackClient();
-let workspaceWatcher: FSWatcher | null = null;
+let workspaceWatcher: WorkspaceWatcher | null = null;
 
 async function stopWorkspaceWatcher(): Promise<void> {
   if (!workspaceWatcher) return;
@@ -137,62 +138,68 @@ function startWorkspaceWatcher(workspacePath: string): void {
   }
   if (!workspacePath || !fs.existsSync(workspacePath)) return;
   try {
-    workspaceWatcher = chokidar.watch(workspacePath, {
-      ignored:
-        /(^|[/\\])(\.git|node_modules|dist|dist-electron|release|build|\.next|coverage|\.cache|\.turbo|__pycache__|\.venv|venv|target)([/\\]|$)/,
-      ignoreInitial: true,
-      depth: 5,
-      awaitWriteFinish: { stabilityThreshold: 220, pollInterval: 80 },
-    });
-    workspaceWatcher.on('change', (filePath) => {
-      const stats = codeIndex.updateSingleFile(filePath);
-      if (stats) broadcast('sync:repoStats', stats);
-      try {
-        const st = fs.statSync(filePath);
-        if (st.isFile() && st.size <= 300_000) {
-          const fullContent = fs.readFileSync(filePath, 'utf8');
-          const rel = path.relative(workspacePath, filePath).replace(/\\/g, '/');
-          broadcast('fs:liveEdit', {
-            filePath,
-            relativePath: rel,
-            action: 'external',
-            startLine: 1,
-            endLine: Math.min(20, fullContent.split(/\r?\n/).length),
-            fullContent,
-            timestamp: Date.now(),
-          });
-          collabEngine.broadcastHostDiskEdit(rel, fullContent, 'Host');
-        }
-      } catch {
-        // ignore unreadable
-      }
-    });
-    // Files and folders appearing or disappearing (the agent's tools, its shell commands, the
-    // user's own tools): tell the file explorer, batched so a scaffold of 50 files is one refresh.
-    let treeTimer: NodeJS.Timeout | null = null;
-    const treeChanged = () => {
-      if (treeTimer) return;
-      treeTimer = setTimeout(() => {
-        treeTimer = null;
-        broadcast('fs:treeChanged', { workspacePath });
-        collabEngine.refreshWorkspaceTree();
-      }, 400);
-    };
-    workspaceWatcher.on('add', (filePath) => {
-      const stats = codeIndex.updateSingleFile(filePath);
-      if (stats) broadcast('sync:repoStats', stats);
-      treeChanged();
-    });
-    workspaceWatcher.on('unlink', (filePath) => {
-      const stats = codeIndex.removeSingleFile(filePath);
-      if (stats) broadcast('sync:repoStats', stats);
-      treeChanged();
-    });
-    workspaceWatcher.on('addDir', treeChanged);
-    workspaceWatcher.on('unlinkDir', treeChanged);
-    logger.info('watcher', `Live chokidar watcher active on ${workspacePath}`);
+    workspaceWatcher = watchWorkspace(
+      workspacePath,
+      ({ files, removed, tree }) => {
+        void codeIndex.applyChanges([...removed, ...files]).then((stats) => stats && broadcast('sync:repoStats', stats));
+        for (const filePath of files) void shareDiskEdit(workspacePath, filePath);
+        if (tree) treeChanged(workspacePath);
+      },
+      (err) => logger.warn('watcher', `Stopped watching ${workspacePath}`, err)
+    );
+    logger.info('watcher', `Watching ${workspacePath}`);
   } catch (err) {
     logger.warn('watcher', 'Failed to start workspace watcher', err);
+  }
+}
+
+/** Shows a file saved by someone else in open editor tabs and to guests. */
+async function shareDiskEdit(workspacePath: string, filePath: string): Promise<void> {
+  try {
+    if ((await fs.promises.stat(filePath)).size > 300_000) return;
+    const fullContent = await fs.promises.readFile(filePath, 'utf8');
+    if (fullContent.includes('\u0000')) return; // not text
+    const rel = path.relative(workspacePath, filePath).replace(/\\/g, '/');
+    broadcast('fs:liveEdit', {
+      filePath,
+      relativePath: rel,
+      action: 'external',
+      startLine: 1,
+      endLine: Math.min(20, fullContent.split(/\r?\n/).length),
+      fullContent,
+      timestamp: Date.now(),
+    });
+    collabEngine.broadcastHostDiskEdit(rel, fullContent, 'Host');
+  } catch {
+    // gone again, or unreadable
+  }
+}
+
+let treeTimer: NodeJS.Timeout | null = null;
+/**
+ * Files and folders appeared or disappeared (the agent's tools, its shell commands, the user's own
+ * tools): tell the file explorer, batched so a scaffold of 50 files is one refresh.
+ */
+function treeChanged(workspacePath: string): void {
+  if (treeTimer) return;
+  treeTimer = setTimeout(() => {
+    treeTimer = null;
+    broadcast('fs:treeChanged', { workspacePath });
+    collabEngine.refreshWorkspaceTree();
+  }, 400);
+}
+
+/** Reads a project into the graph and the code index, then watches it. The app stays responsive. */
+async function openWorkspaceIndexes(workspacePath: string, rebuildGraph = true): Promise<void> {
+  // First, so nothing that changes during the scan is missed.
+  startWorkspaceWatcher(workspacePath);
+  try {
+    const stats = await codeIndex.indexWorkspaceInBackground(workspacePath);
+    if (stats.workspacePath === workspacePath) broadcast('sync:repoStats', stats);
+    const graph = rebuildGraph ? await graphify.indexWorkspaceInBackground(workspacePath) : null;
+    if (graph) broadcast('sync:graph', graph);
+  } catch (err) {
+    logger.warn('index', 'Reading the project failed', err);
   }
 }
 
@@ -886,45 +893,6 @@ function spawnDetachedPanelWindow(
   });
 }
 
-function listWorkspaceFiles(dirPath: string, rootPath: string, maxDepth: number, curDepth = 0): FileEntry[] {
-  if (curDepth > maxDepth || !fs.existsSync(dirPath)) return [];
-  const skip = new Set(['node_modules', '.git', 'dist', 'dist-electron', '__pycache__', '.venv']);
-  let entries: fs.Dirent[] = [];
-  try {
-    entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-
-  const result: FileEntry[] = [];
-  for (const e of entries) {
-    if (skip.has(e.name)) continue;
-    const full = path.join(dirPath, e.name);
-    let stat: fs.Stats | null = null;
-    try {
-      stat = fs.statSync(full);
-    } catch {
-      continue;
-    }
-    const rel = path.relative(rootPath, full).replace(/\\/g, '/');
-    const item: FileEntry = {
-      name: e.name,
-      path: full,
-      relativePath: rel,
-      isDirectory: e.isDirectory(),
-      size: stat.size,
-      modifiedAt: stat.mtimeMs,
-    };
-    if (e.isDirectory() && curDepth < maxDepth) {
-      item.children = listWorkspaceFiles(full, rootPath, maxDepth, curDepth + 1);
-    }
-    result.push(item);
-  }
-
-  result.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
-  return result;
-}
-
 function registerIpcHandlers(): void {
   // ---- Window Controls ----
   ipcMain.handle('window:minimize', (ev) => {
@@ -982,7 +950,7 @@ function registerIpcHandlers(): void {
       toolEngine.clearSessionAllowances();
     }
     if (prev.workspacePath !== saved.workspacePath && saved.workspacePath && fs.existsSync(saved.workspacePath)) {
-      startWorkspaceWatcher(saved.workspacePath);
+      void openWorkspaceIndexes(saved.workspacePath);
     }
     broadcast('sync:config', saved);
     return saved;
@@ -1051,13 +1019,7 @@ function registerIpcHandlers(): void {
         broadcast('sync:rabbits', []);
 
         // Defer workspace file-watcher rebuild until after the IPC response & reload start
-        setImmediate(() => {
-          try {
-            startWorkspaceWatcher(freshConfig.workspacePath);
-          } catch {
-            // ignore
-          }
-        });
+        setImmediate(() => void openWorkspaceIndexes(freshConfig.workspacePath));
 
         const hasModelWarning = Boolean(opts?.clearOllamaModels && (failedModels.length > 0 || ollamaOffline));
         if (
@@ -1772,12 +1734,8 @@ function registerIpcHandlers(): void {
     };
     store.saveConfig(next);
     broadcast('sync:config', next);
-    const g = graphify.indexWorkspace(resolved);
-    broadcast('sync:graph', g);
-    const stats = codeIndex.indexWorkspace(resolved);
-    broadcast('sync:repoStats', stats);
     broadcast('sync:memory', memoryEngine.getState(resolved));
-    startWorkspaceWatcher(resolved);
+    void openWorkspaceIndexes(resolved);
     return next;
   };
 
@@ -2012,10 +1970,10 @@ function registerIpcHandlers(): void {
 
   // ---- Graphify ----
   ipcMain.handle('graph:get', () => graphify.getGraph());
-  ipcMain.handle('graph:index', () => {
-    const g = graphify.indexWorkspace(store.getConfig().workspacePath);
-    broadcast('sync:graph', g);
-    return g;
+  ipcMain.handle('graph:index', async () => {
+    const g = await graphify.indexWorkspaceInBackground(store.getConfig().workspacePath);
+    if (g) broadcast('sync:graph', g);
+    return g ?? graphify.getGraph();
   });
   ipcMain.handle(
     'graph:addMemory',
@@ -2082,7 +2040,7 @@ function registerIpcHandlers(): void {
         } else if (res.action === 'graph_cmd') {
           const sub = String(res.payload?.sub || 'stats');
           if (sub === 'rebuild') {
-            const g = graphify.indexWorkspace(store.getConfig().workspacePath);
+            const g = (await graphify.indexWorkspaceInBackground(store.getConfig().workspacePath)) ?? graphify.getGraph();
             broadcast('sync:graph', g);
             broadcast('shell:output', {
               sessionId,
@@ -2277,14 +2235,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle('script:status', () => projectRunner.getScriptStatus());
 
   // ---- Frontier Codebase Indexer (RepoMap + Symbol Search) ----
-  ipcMain.handle('codeIndex:rebuild', () => {
+  ipcMain.handle('codeIndex:rebuild', async () => {
     broadcast('agent:awareness', {
       active: true,
       action: 'indexing',
       label: 'Indexing codebase into PageRank RepoMap & BM25 chunks...',
       timestamp: Date.now(),
     });
-    const stats = codeIndex.indexWorkspace(store.getConfig().workspacePath);
+    const stats = await codeIndex.indexWorkspaceInBackground(store.getConfig().workspacePath);
     broadcast('sync:repoStats', stats);
     setTimeout(() => {
       broadcast('agent:awareness', {
@@ -2698,27 +2656,17 @@ app.whenReady().then(() => {
     }
   });
 
-  // Auto-index workspace into Graphify + PageRank Codebase Index + start live chokidar watcher.
-  // Indexing is synchronous and can take seconds on a large repo; running it inline blocked the main
-  // process so the first window paint and every startup IPC call waited. Defer until the UI has loaded.
+  // Read the project once the window is up, so the first screen has the processor to itself.
   let startupIndexDone = false;
   const runStartupIndex = () => {
     if (startupIndexDone) return;
     startupIndexDone = true;
-    try {
-      const ws = store.getConfig().workspacePath;
-      const g = graphify.getGraph();
-      const graphMatchesWs =
-        Boolean(g.workspacePath) &&
-        path.resolve(g.workspacePath).toLowerCase() === path.resolve(ws).toLowerCase();
-      if (g.nodes.length === 0 || !graphMatchesWs) {
-        broadcast('sync:graph', graphify.indexWorkspace(ws));
-      }
-      broadcast('sync:repoStats', codeIndex.indexWorkspace(ws));
-      startWorkspaceWatcher(ws);
-    } catch (err) {
-      logger.warn('startup', 'Initial workspace indexing failed', err);
-    }
+    const ws = store.getConfig().workspacePath;
+    const g = graphify.getGraph();
+    const graphMatchesWs =
+      Boolean(g.workspacePath) &&
+      path.resolve(g.workspacePath).toLowerCase() === path.resolve(ws).toLowerCase();
+    void openWorkspaceIndexes(ws, g.nodes.length === 0 || !graphMatchesWs);
   };
   mainWindow?.webContents.once('did-finish-load', () => setTimeout(runStartupIndex, 400));
   setTimeout(runStartupIndex, 8000);

@@ -194,58 +194,61 @@ export interface NativeIndexedFile {
   symbols: Array<{ kind: string; name: string; line: number; signature: string }>;
 }
 
-/**
- * Multi-threaded Rust workspace scanner + symbol extractor (synchronous so it drops directly into
- * `CodebaseIndexEngine.indexWorkspace`). Returns `null` if the native binary isn't present.
- */
-export function runNativeIndexSync(
-  root: string,
-  opts?: { maxFiles?: number; maxBytes?: number }
-): NativeIndexedFile[] | null {
-  const helper = findNativeHelper();
-  if (!helper) return null;
-  const args = [
-    'index',
-    root,
-    '--max-files',
-    String(opts?.maxFiles ?? 900),
-    '--max-bytes',
-    String(opts?.maxBytes ?? 260_000),
-  ];
-  try {
-    const out = execFileSync(helper, args, {
-      windowsHide: true,
-      timeout: 15_000,
-      maxBuffer: 16 * 1024 * 1024,
-      encoding: 'utf8',
-    });
-    const files: NativeIndexedFile[] = [];
-    let current: NativeIndexedFile | null = null;
-    for (const line of out.split(/\r?\n/)) {
-      if (!line) continue;
-      if (line.startsWith('F\t')) {
-        const [, rel, lc, sz] = line.split('\t');
-        if (!rel) continue;
-        current = {
-          relativePath: rel,
-          lineCount: Number(lc) || 1,
-          size: Number(sz) || 0,
-          symbols: [],
-        };
-        files.push(current);
-      } else if (line.startsWith('S\t') && current) {
-        const parts = line.split('\t');
-        if (parts.length >= 4) {
-          current.symbols.push({
-            kind: parts[1] || 'function',
-            name: parts[2],
-            line: Number(parts[3]) || 1,
-            signature: parts.slice(4).join('\t'),
-          });
-        }
+interface NativeIndexOptions {
+  maxFiles?: number;
+  maxBytes?: number;
+}
+
+function nativeIndexArgs(root: string, opts?: NativeIndexOptions): string[] {
+  return ['index', root, '--max-files', String(opts?.maxFiles ?? 900), '--max-bytes', String(opts?.maxBytes ?? 260_000)];
+}
+
+function parseNativeIndex(out: string): NativeIndexedFile[] {
+  const files: NativeIndexedFile[] = [];
+  let current: NativeIndexedFile | null = null;
+  for (const line of out.split(/\r?\n/)) {
+    if (!line) continue;
+    if (line.startsWith('F\t')) {
+      const [, rel, lc, sz] = line.split('\t');
+      if (!rel) continue;
+      current = {
+        relativePath: rel,
+        lineCount: Number(lc) || 1,
+        size: Number(sz) || 0,
+        symbols: [],
+      };
+      files.push(current);
+    } else if (line.startsWith('S\t') && current) {
+      const parts = line.split('\t');
+      if (parts.length >= 4) {
+        current.symbols.push({
+          kind: parts[1] || 'function',
+          name: parts[2],
+          line: Number(parts[3]) || 1,
+          signature: parts.slice(4).join('\t'),
+        });
       }
     }
-    return files;
+  }
+  return files;
+}
+
+/** Multi-threaded Rust workspace scanner + symbol extractor. `null` if the native binary isn't present. */
+export async function runNativeIndex(root: string, opts?: NativeIndexOptions): Promise<NativeIndexedFile[] | null> {
+  const helper = findNativeHelper();
+  if (!helper) return null;
+  const out = await execHelper(helper, nativeIndexArgs(root, opts), { timeoutMs: 60_000, maxBuffer: 16 * 1024 * 1024 });
+  return out === null ? null : parseNativeIndex(out);
+}
+
+/** The same, but the whole app waits for it: only for the command line. */
+export function runNativeIndexSync(root: string, opts?: NativeIndexOptions): NativeIndexedFile[] | null {
+  const helper = findNativeHelper();
+  if (!helper) return null;
+  try {
+    return parseNativeIndex(
+      execFileSync(helper, nativeIndexArgs(root, opts), { windowsHide: true, timeout: 15_000, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' })
+    );
   } catch {
     return null;
   }

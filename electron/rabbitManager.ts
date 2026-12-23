@@ -677,6 +677,7 @@ export class RabbitManager {
       }
 
       const boardDigest = this.comms ? this.comms.takeDigest(rabbit.id) : { text: '', images: [] as ChatImageAttachment[], count: 0 };
+      await this.codeIndex.ready();
       const rm = this.codeIndex.buildRepoMap({
         focusQuery: rabbit.task,
         tokenBudget: Math.min(750, Math.round(totalCtx * 0.12)),

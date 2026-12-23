@@ -1241,6 +1241,7 @@ export class ToolEngine {
           label: focus ? `Scanning RepoMap for "${focus}"` : 'Scanning compressed RepoMap',
           timestamp: Date.now(),
         });
+        await this.codeIndex.ready();
         const map = this.codeIndex.buildRepoMap({ focusQuery: focus, tokenBudget });
         return map.text || 'Codebase index is empty. Index the project first.';
       }
@@ -1249,6 +1250,7 @@ export class ToolEngine {
         const query = String(args.query || '').trim();
         const topK = Math.min(10, Math.max(1, Number(args.topK || 6)));
         if (!query) return 'Missing query for symbol_lookup.';
+        await this.codeIndex.ready();
         const hits = await this.codeIndex.searchHybrid(config, this.ollama, query, topK);
         const firstChunk = hits.chunks[0];
         const firstSym = hits.symbols[0];

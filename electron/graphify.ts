@@ -3,7 +3,8 @@ import path from 'node:path';
 import type { GraphEdge, GraphNode, KnowledgeGraph } from '../shared/types';
 import { AppStore } from './store';
 import { scrubSecretsForTraining } from './traceRecorder';
-import { runNativeIndexSync } from './nativeHelper';
+import { runNativeIndex, runNativeIndexSync, type NativeIndexedFile } from './nativeHelper';
+import { runAtOnce, runInPieces } from './yielding';
 
 const IGNORE_DIRS = new Set([
   'node_modules',
@@ -74,6 +75,9 @@ export function workspaceKey(p: string | undefined): string {
   return (p || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
 }
 
+/** It also counts types the graph skips (.java, .cs, .cpp...), so ask for more than the 220 kept. */
+const SCAN_LIMITS = { maxFiles: 900, maxBytes: 180_000 };
+
 export class GraphifyEngine {
   constructor(private store: AppStore) {}
 
@@ -86,20 +90,28 @@ export class GraphifyEngine {
    * exported symbols, imports, markdown topics, and preserves user/agent episodic memories!
    */
   indexWorkspace(workspacePath: string): KnowledgeGraph {
-    const existing = this.store.getGraph();
-    // Preserve episodic memory & concept nodes across workspace re-indexes
-    const preservedNodes = existing.nodes.filter(
-      (n) => n.type === 'memory' || n.type === 'concept' || n.type === 'entity'
-    );
-    const preservedNodeIds = new Set(preservedNodes.map((n) => n.id));
-    const preservedEdges = existing.edges.filter(
-      (e) => preservedNodeIds.has(e.source) || preservedNodeIds.has(e.target)
-    );
+    this.rebuilds++;
+    return this.merge(workspacePath, runAtOnce(this.read(workspacePath, runNativeIndexSync)));
+  }
 
+  private rebuilds = 0;
+
+  /** The same while the app stays responsive. Null when a later call took over. */
+  async indexWorkspaceInBackground(workspacePath: string): Promise<KnowledgeGraph | null> {
+    const mine = ++this.rebuilds;
+    const stale = () => mine !== this.rebuilds;
+    const native = workspacePath && fs.existsSync(workspacePath) ? await runNativeIndex(workspacePath, SCAN_LIMITS) : null;
+    if (stale()) return null;
+    const found = await runInPieces(this.read(workspacePath, () => native), stale);
+    return found && !stale() ? this.merge(workspacePath, found) : null;
+  }
+
+  private *read(
+    workspacePath: string,
+    scan: (root: string, limits: typeof SCAN_LIMITS) => NativeIndexedFile[] | null
+  ): Generator<void, { nodesMap: Map<string, GraphNode>; edgesMap: Map<string, GraphEdge>; now: number }> {
     const nodesMap = new Map<string, GraphNode>();
-    for (const n of preservedNodes) nodesMap.set(n.id, n);
     const edgesMap = new Map<string, GraphEdge>();
-    for (const e of preservedEdges) edgesMap.set(e.id, e);
 
     const filePaths: string[] = [];
     const walk = (dir: string, depth: number) => {
@@ -124,8 +136,7 @@ export class GraphifyEngine {
 
     if (workspacePath && fs.existsSync(workspacePath)) {
       // Multi-threaded Rust file discovery when bundled `otto-helper` is available; JS walker fallback otherwise.
-      // It also counts types the graph skips (.java, .cs, .cpp...), so ask for more than the 220 kept below.
-      const nativeIndexed = runNativeIndexSync(workspacePath, { maxFiles: 900, maxBytes: 180_000 });
+      const nativeIndexed = scan(workspacePath, SCAN_LIMITS);
       if (nativeIndexed) {
         for (const nf of nativeIndexed) {
           if (filePaths.length >= 220) break;
@@ -150,6 +161,7 @@ export class GraphifyEngine {
     }[] = [];
 
     for (const absPath of filePaths) {
+      yield;
       let content = '';
       try {
         const stat = fs.statSync(absPath);
@@ -193,6 +205,7 @@ export class GraphifyEngine {
 
     // Extract symbols & import edges
     for (const file of parsedFiles) {
+      yield;
       // 1. Exported functions / classes / interfaces / python defs
       // Markdown headings only count in .md files: in .py/.yaml/.toml/.sh `# ...` is a comment, and
       // previously every top-of-file comment became a bogus "symbol" node.
@@ -263,6 +276,23 @@ export class GraphifyEngine {
       }
     }
 
+    return { nodesMap, edgesMap, now };
+  }
+
+  /** Joins what was read with memories and learned links, which may have grown in the meantime. */
+  private merge(workspacePath: string, found: { nodesMap: Map<string, GraphNode>; edgesMap: Map<string, GraphEdge>; now: number }): KnowledgeGraph {
+    const existing = this.store.getGraph();
+    // Preserve episodic memory & concept nodes across workspace re-indexes
+    const preservedNodes = existing.nodes.filter(
+      (n) => n.type === 'memory' || n.type === 'concept' || n.type === 'entity'
+    );
+    const preservedNodeIds = new Set(preservedNodes.map((n) => n.id));
+    const preservedEdges = existing.edges.filter(
+      (e) => preservedNodeIds.has(e.source) || preservedNodeIds.has(e.target)
+    );
+    const nodesMap = new Map<string, GraphNode>([...preservedNodes.map((n) => [n.id, n] as const), ...found.nodesMap]);
+    const edgesMap = new Map<string, GraphEdge>([...preservedEdges.map((e) => [e.id, e] as const), ...found.edgesMap]);
+
     // Assign deterministic circular-clustered coordinates for clean initial visualization
     const allNodes = Array.from(nodesMap.values());
     const typeGroups: Record<string, GraphNode[]> = {};
@@ -299,7 +329,7 @@ export class GraphifyEngine {
 
     const graph: KnowledgeGraph = {
       workspacePath,
-      indexedAt: now,
+      indexedAt: found.now,
       nodes: allNodes,
       edges: liveEdges,
     };

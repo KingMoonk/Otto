@@ -520,6 +520,7 @@ export class AgentRunner {
       !repoMapSkippedForSmallModel
     ) {
       const gitSt = await this.projectRunner.getGitStatus(config.workspacePath).catch(() => null);
+      await this.codeIndex.ready();
       const rm = this.codeIndex.buildRepoMap({
         focusQuery: userPrompt,
         activeFileRel: activeFile?.relativePath,

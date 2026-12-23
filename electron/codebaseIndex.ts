@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentConfig, CodeSymbolDef, RepoMapStats } from '../shared/types';
 import type { OllamaClient } from './ollama';
-import { runNativeIndexSync } from './nativeHelper';
+import { runNativeIndex, runNativeIndexSync, type NativeIndexedFile } from './nativeHelper';
+import { runAtOnce, runInPieces } from './yielding';
 
 const IGNORE_DIRS = new Set([
   'node_modules',
@@ -81,6 +82,7 @@ export function estimateTokens(text: string): number {
 const MAX_INDEXED_FILES = 900;
 const MAX_LIVE_INDEXED_FILES = 1200;
 const MAX_FILE_BYTES = 260_000;
+const INDEX_LIMITS = { maxFiles: MAX_INDEXED_FILES, maxBytes: MAX_FILE_BYTES };
 /** Per-call timeout for a single embedding request so a stalled Ollama never hangs code search. */
 const EMBED_TIMEOUT_MS = 15_000;
 
@@ -173,7 +175,84 @@ export class CodebaseIndexEngine {
     return crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
   }
 
+  /** Counts rebuilds, so an older one that is still running can tell it is no longer wanted. */
+  private rebuilds = 0;
+  /** Files that changed while a rebuild was reading the project. */
+  private changedMeanwhile: Set<string> | null = null;
+
   indexWorkspace(workspacePath: string): RepoMapStats {
+    this.rebuilds++;
+    this.changedMeanwhile = null;
+    return runAtOnce(this.build(workspacePath, runNativeIndexSync));
+  }
+
+  /**
+   * Same as `indexWorkspace`, but the app stays responsive. Until it is done, searches use the old
+   * index, or none when the project is another one. A later call replaces an earlier one.
+   */
+  indexWorkspaceInBackground(workspacePath: string): Promise<RepoMapStats> {
+    const done = this.rebuild(workspacePath);
+    this.rebuilding = done;
+    return done;
+  }
+
+  private rebuilding: Promise<unknown> = Promise.resolve();
+
+  /** Waits for a rebuild that is still running, so a question right after opening a project finds it. */
+  async ready(timeoutMs = 15_000): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((r) => (timer = setTimeout(r, timeoutMs)));
+    await Promise.race([this.rebuilding.catch(() => undefined), enough]);
+    clearTimeout(timer);
+  }
+
+  private async rebuild(workspacePath: string): Promise<RepoMapStats> {
+    const mine = ++this.rebuilds;
+    const stale = () => mine !== this.rebuilds;
+    if (workspacePath !== this.workspacePath) runAtOnce(this.build('', () => null));
+    this.workspacePath = workspacePath;
+    this.changedMeanwhile = new Set();
+    const native = workspacePath && fs.existsSync(workspacePath) ? await runNativeIndex(workspacePath, INDEX_LIMITS) : null;
+    if (stale()) return this.getStats();
+    const next = new CodebaseIndexEngine();
+    next.workspacePath = workspacePath;
+    next.chunkEmbeddings = this.chunkEmbeddings;
+    await runInPieces(next.build(workspacePath, () => native), stale);
+    if (stale()) return this.getStats();
+    this.files = next.files;
+    this.chunks = next.chunks;
+    this.docFreq = next.docFreq;
+    this.totalChunkLen = next.totalChunkLen;
+    this.avgChunkLen = next.avgChunkLen;
+    this.basePageRank = next.basePageRank;
+    this.indexedAt = next.indexedAt;
+    const changed = [...this.changedMeanwhile];
+    this.changedMeanwhile = null;
+    return (await this.applyChanges(changed)) ?? this.getStats();
+  }
+
+  /**
+   * Brings the index up to date with files and folders that were created, changed or deleted. Null when
+   * none of them matter to it. Ranks once for the whole batch: a branch switch can touch hundreds.
+   */
+  async applyChanges(paths: string[]): Promise<RepoMapStats | null> {
+    const { workspacePath } = this;
+    let changed = false;
+    const engine = this;
+    await runInPieces(
+      (function* () {
+        for (const p of paths) {
+          if (engine.workspacePath !== workspacePath) return;
+          engine.changedMeanwhile?.add(p);
+          if (fs.existsSync(p) ? engine.updateFile(p) : engine.removePath(p)) changed = true;
+          yield;
+        }
+      })()
+    );
+    return changed && this.workspacePath === workspacePath ? this.finishUpdate() : null;
+  }
+
+  private *build(workspacePath: string, scan: (root: string, limits: typeof INDEX_LIMITS) => NativeIndexedFile[] | null): Generator<void, RepoMapStats> {
     if (workspacePath !== this.workspacePath) {
       // Embeddings from another workspace can never be reused (chunk ids are workspace-relative)
       this.chunkEmbeddings.clear();
@@ -196,12 +275,10 @@ export class CodebaseIndexEngine {
     const nativeSymbolsByRel = new Map<string, CodeSymbolDef[]>();
 
     // Fast path: multi-threaded Rust workspace scanner + symbol extractor (skips slow synchronous JS walk)
-    const nativeFiles = runNativeIndexSync(workspacePath, {
-      maxFiles: MAX_INDEXED_FILES,
-      maxBytes: MAX_FILE_BYTES,
-    });
+    const nativeFiles = scan(workspacePath, INDEX_LIMITS);
     if (nativeFiles !== null) {
       for (const nf of nativeFiles) {
+        yield;
         const absPath = path.join(workspacePath, nf.relativePath);
         try {
           const content = fs.readFileSync(absPath, 'utf8');
@@ -249,6 +326,7 @@ export class CodebaseIndexEngine {
       walk(workspacePath, 0);
 
       for (const absPath of absPaths) {
+        yield;
         try {
           const st = fs.statSync(absPath);
           if (st.size > MAX_FILE_BYTES) continue;
@@ -265,6 +343,7 @@ export class CodebaseIndexEngine {
 
     // Pass 1: Extract structural symbols (reusing Rust-extracted symbols when present), imports, and BM25 code chunks
     for (const [rel, content] of rawContents.entries()) {
+      yield;
       const ext = path.extname(rel).toLowerCase();
       const lines = content.split(/\r?\n/);
       const symbols = nativeSymbolsByRel.get(rel) ?? this.extractSymbols(rel, ext, lines);
@@ -285,7 +364,10 @@ export class CodebaseIndexEngine {
     }
 
     // Build BM25 document frequency table
-    this.applyChunkStats(this.chunks, 1);
+    for (let i = 0; i < this.chunks.length; i += 100) {
+      yield;
+      this.applyChunkStats(this.chunks.slice(i, i + 100), 1);
+    }
 
     // Drop cached embeddings for chunks that no longer exist
     if (this.chunkEmbeddings.size > 0) {
@@ -295,6 +377,7 @@ export class CodebaseIndexEngine {
       }
     }
 
+    yield;
     // Compute baseline PageRank over file import graph
     this.basePageRank = this.computePageRank(new Map());
     this.indexedAt = Date.now();
@@ -326,34 +409,45 @@ export class CodebaseIndexEngine {
     for (const c of removed) this.chunkEmbeddings.delete(c.id);
   }
 
-  /**
-   * Millisecond-fast incremental update invoked by the live chokidar file watcher
-   * whenever a single file is saved or created on disk.
-   */
+  private finishUpdate(): RepoMapStats {
+    this.basePageRank = this.computePageRank(new Map());
+    this.indexedAt = Date.now();
+    return this.getStats();
+  }
+
+  /** Brings one saved or created file up to date. Null when the index does not cover it. */
   updateSingleFile(absPath: string): RepoMapStats | null {
-    if (!this.workspacePath || !fs.existsSync(absPath)) return null;
+    return this.updateFile(absPath) ? this.finishUpdate() : null;
+  }
+
+  removeSingleFile(absPath: string): RepoMapStats | null {
+    return this.removePath(absPath) ? this.finishUpdate() : null;
+  }
+
+  private updateFile(absPath: string): boolean {
+    if (!this.workspacePath || !fs.existsSync(absPath)) return false;
     const ext = path.extname(absPath).toLowerCase();
-    if (!INDEXABLE_EXTS.has(ext)) return null;
+    if (!INDEXABLE_EXTS.has(ext)) return false;
 
     const rel = path.relative(this.workspacePath, absPath).replace(/\\/g, '/');
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || isIgnoredRelPath(rel)) return null;
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || isIgnoredRelPath(rel)) return false;
     const isNew = !this.files.has(rel);
-    if (isNew && this.files.size >= MAX_LIVE_INDEXED_FILES) return null;
+    if (isNew && this.files.size >= MAX_LIVE_INDEXED_FILES) return false;
 
     let content = '';
     try {
       const st = fs.statSync(absPath);
-      if (!st.isFile()) return null;
+      if (!st.isFile()) return false;
       if (st.size > MAX_FILE_BYTES) {
         // File grew past the cap: drop its now-stale entries instead of keeping old content searchable
-        return isNew ? null : this.removeSingleFile(absPath);
+        return this.removePath(absPath);
       }
       content = fs.readFileSync(absPath, 'utf8');
     } catch {
-      return null;
+      return false;
     }
     if (!looksIndexable(content)) {
-      return isNew ? null : this.removeSingleFile(absPath);
+      return this.removePath(absPath);
     }
 
     const allRelPaths = new Set(this.files.keys());
@@ -378,24 +472,25 @@ export class CodebaseIndexEngine {
     const before = this.chunks.length;
     this.chunkFile(rel, lines, symbols);
     this.applyChunkStats(this.chunks.slice(before), 1);
-    this.basePageRank = this.computePageRank(new Map());
-    this.indexedAt = Date.now();
-    return this.getStats();
+    return true;
   }
 
-  removeSingleFile(absPath: string): RepoMapStats | null {
-    if (!this.workspacePath) return null;
+  /** Takes a file, or everything in a folder, out of the index. */
+  private removePath(absPath: string): boolean {
+    if (!this.workspacePath) return false;
     const rel = path.relative(this.workspacePath, absPath).replace(/\\/g, '/');
-    if (!this.files.has(rel)) return null;
-    this.files.delete(rel);
-    // Keep BM25 df/avg-length consistent (previously left stale, skewing IDF after deletes)
-    this.dropFileChunks(rel);
-    for (const f of this.files.values()) {
-      if (f.imports.includes(rel)) f.imports = f.imports.filter((p) => p !== rel);
+    const gone = this.files.has(rel) ? [rel] : [...this.files.keys()].filter((f) => f.startsWith(`${rel}/`));
+    for (const file of gone) {
+      this.files.delete(file);
+      // Keep BM25 df/avg-length consistent (previously left stale, skewing IDF after deletes)
+      this.dropFileChunks(file);
     }
-    this.basePageRank = this.computePageRank(new Map());
-    this.indexedAt = Date.now();
-    return this.getStats();
+    if (gone.length === 0) return false;
+    const set = new Set(gone);
+    for (const f of this.files.values()) {
+      if (f.imports.some((p) => set.has(p))) f.imports = f.imports.filter((p) => !set.has(p));
+    }
+    return true;
   }
 
   private extractSymbols(rel: string, ext: string, lines: string[]): CodeSymbolDef[] {
