@@ -11,6 +11,7 @@ import type {
   SafetyAuditEntry,
   WorkspaceIdeState,
 } from '../shared/types';
+import { allPreviewsOn } from '../shared/featureStage';
 import { BUILTIN_TOOLS, LEGACY_TOOL_NAMES, createDefaultConfig, getLayoutPreset } from '../shared/defaults';
 
 export interface NoteRecord {
@@ -177,7 +178,7 @@ export class AppStore {
     // Drop nested sections with the wrong shape (hand edits / older versions) so spreads cannot inject
     // string characters as keys or crash later on `.map` of a non-array.
     const saved = { ...savedRaw } as Partial<AgentConfig>;
-    for (const k of ['safety', 'intelligence', 'voice', 'cloud', 'langchain', 'updates'] as const) {
+    for (const k of ['safety', 'intelligence', 'voice', 'cloud', 'langchain', 'updates', 'previewFeatures'] as const) {
       if (k in saved && !isPlainObject(saved[k])) delete saved[k];
     }
     for (const k of ['mcpServers', 'connectors'] as const) {
@@ -298,6 +299,12 @@ export class AppStore {
     if (!merged.safety.powerConfirmDefaulted) {
       merged.windowsControlConfirmPower = true;
       merged.safety.powerConfirmDefaulted = true;
+      migrated = true;
+    }
+
+    // One-time: these features had no switch before, so nobody who already uses Otto loses one.
+    if (!saved.previewFeatures && Object.keys(savedRaw).length > 0) {
+      merged.previewFeatures = allPreviewsOn();
       migrated = true;
     }
 

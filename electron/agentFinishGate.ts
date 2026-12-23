@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   asksPermissionToProceed,
   buildRelaunchNudge,
@@ -13,7 +11,7 @@ import {
   type ActionKind,
   type FeatureCheck,
 } from './featureChecks';
-import { changedSince, checkWebPages, isCodeFile, isTestFile } from './finishChecks';
+import { changedSince, checkWebPages, isTestFile, lastCodeChangeIn } from './finishChecks';
 import { buildRequirementNudge, uncheckedRequirements } from './requirementCheck';
 import { checkWebPagesRuntime } from './webRuntimeCheck';
 import type { HorizonLedger } from './horizonLedger';
@@ -167,16 +165,7 @@ export async function evaluateFinishGate(inp: FinishGateInput): Promise<FinishGa
     }
 
     const tests = changed.filter(isTestFile);
-    const lastCodeChange = Math.max(
-      0,
-      ...changed.filter((f) => isCodeFile(f)).map((f) => {
-        try {
-          return fs.statSync(path.join(inp.workspacePath, f)).mtimeMs;
-        } catch {
-          return 0;
-        }
-      })
-    );
+    const lastCodeChange = lastCodeChangeIn(inp.workspacePath, changed);
     // The project's own tests count too, also when the model left those files alone.
     const hasTests = tests.length > 0 || (inp.requirementCheckGate && lastCodeChange > 0 && changedSince(inp.workspacePath, 0).some(isTestFile));
     if (!c.testRunNudged && hasTests && lastCodeChange > inp.lastTestRunAt) {

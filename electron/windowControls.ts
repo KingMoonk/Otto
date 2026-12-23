@@ -85,8 +85,9 @@ export function describeControls(title: string, shown: WindowControl[], left: nu
       `#${i + 1} ${c.role} ${c.name ? `"${c.name}"` : `without a name at ${c.x} ${c.y}`}${c.value ? ` = "${c.value}"` : ''}${states.length ? ` (${states.join(', ')})` : ''}`
     );
   }
+  const box = shown.findIndex((c) => c.role === 'text box' && !c.state.includes('disabled')) + 1;
   return [
-    `\nControls in "${title}" (interact_process can click them by number, e.g. "click #1"):`,
+    `\nControls in "${title}" (interact_process can click them by number, e.g. "click #1"${box ? `, and write in a text box: "fill #${box} new text"` : ''}):`,
     ...lines,
     texts.length ? `Texts: ${texts.join(', ')}` : '',
     page.length ? `Other text on the page: ${page.join(', ')}` : '',

@@ -5,6 +5,7 @@ import {
   Check,
   Cpu,
   Download,
+  Eye,
   Keyboard,
   Layers,
   Loader2,
@@ -27,6 +28,7 @@ import {
 import type { AgentStrideMode, AppThemeId, MCPServerConfig, UpdateState } from '../../shared/types';
 import { SAFETY_PRESET_INFO, SAFETY_PRESET_ORDER, describeAllowEntry, summarizeSafety } from '../../shared/safetyPresets';
 import { MCP_TEMPLATES } from '../../shared/defaults';
+import { PREVIEW_FEATURES, STAGED_FEATURES, STAGE_INFO, isPreviewOn } from '../../shared/featureStage';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { playWakeChime } from '../lib/voiceClient';
@@ -134,45 +136,51 @@ const THEMES: {
 const NAV_ITEMS = [
   {
     id: 'general',
-    label: 'General & Identity',
+    label: 'General',
     icon: User,
     keywords: 'name nickname ollama url endpoint workspace folder system prompt wizard export pack updates github auto update factory reset',
   },
   {
     id: 'appearance',
-    label: 'Appearance & Themes',
+    label: 'Appearance',
     icon: Palette,
     keywords: 'theme color font typography text size density animation',
   },
   {
     id: 'stride',
-    label: 'Stride & Harness',
+    label: 'Agent',
     icon: Zap,
     keywords: 'mode instinct plan ask sprint spider model context num_ctx vram reflexion',
   },
   {
     id: 'marketplace',
-    label: 'GitHub MCP Hub',
+    label: 'MCP servers',
     icon: Plug,
     keywords: 'mcp plugin server connect playwright blender context7',
   },
   {
     id: 'safety',
-    label: 'Permissions & Safety',
+    label: 'Permissions',
     icon: Shield,
     keywords: 'preset strict balanced autonomous windows os control browser power',
   },
   {
     id: 'voice',
-    label: 'Voice & Shortcuts',
+    label: 'Voice & shortcuts',
     icon: Mic,
     keywords: 'wake word hey otto mic microphone sensitivity chime speak hotkey keyboard',
   },
   {
     id: 'training',
-    label: 'Playbook & QLoRA',
+    label: 'Training data & tools',
     icon: Brain,
-    keywords: 'fine-tune traces jsonl export lora tools',
+    keywords: 'playbook qlora fine-tune traces jsonl export lora tools',
+  },
+  {
+    id: 'preview',
+    label: 'Preview features',
+    icon: Eye,
+    keywords: 'beta early experimental labs training boards compare arena collaboration',
   },
 ] as const;
 
@@ -213,6 +221,10 @@ export function resolveSettingsSection(raw: string | undefined | null): Settings
     playbook: 'training',
     qlora: 'training',
     traces: 'training',
+    previews: 'preview',
+    beta: 'preview',
+    experimental: 'preview',
+    labs: 'preview',
     finetune: 'training',
   };
   return aliases[key] ?? null;
@@ -1137,7 +1149,7 @@ export const SettingsModal: React.FC = () => {
                         Interactive Otto Spider Companion (Self-Play Vision AI + Webs &amp; Laser)
                       </div>
                       <div className="text-[10px] text-zinc-400">
-                        24-ray sight perception &amp; self-play skill learning: acrobatic Spider-Man swings, calculated fall-catch webs, multi-strand drag tug-of-war, web-yank chunks, and mischievous self-healing plasma bursts.
+                        24-ray sight perception &amp; self-play skill learning: acrobatic web swings, calculated fall-catch webs, multi-strand drag tug-of-war, web-yank chunks, and mischievous self-healing plasma bursts.
                       </div>
                     </div>
                     <input
@@ -1707,7 +1719,7 @@ export const SettingsModal: React.FC = () => {
                     Global &amp; In-App Shortcuts
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
-                    <div className="text-zinc-400">Voice Companion HUD (edit in Voice Studio)</div>
+                    <div className="text-zinc-400">Voice Companion HUD (edit in the Voice panel)</div>
                     <div className="text-cyan-300">{formatVoiceHotkey(config.voice.hotkey)}</div>
                     <div className="text-zinc-400">Code Mode Otto Bubble</div>
                     <div className="text-cyan-300">Shift + Space</div>
@@ -1728,9 +1740,51 @@ export const SettingsModal: React.FC = () => {
                   className="px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5"
                 >
                   <Mic className="w-3.5 h-3.5 text-cyan-300" />
-                  Open Voice Studio (Whisper CUDA &amp; Neural TTS)
+                  Open Voice
                 </button>
               </div>
+            )}
+
+            {section === 'preview' && (
+              <>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-200">
+                    Preview <span className="font-normal text-zinc-500">{STAGE_INFO.preview.meaning}</span>
+                  </div>
+                  {PREVIEW_FEATURES.map((f) => (
+                    <label
+                      key={f.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#090d16] border border-zinc-800 cursor-pointer hover:border-zinc-600 transition"
+                    >
+                      <span>
+                        <span className="block font-semibold text-zinc-100">{f.name}</span>
+                        <span className="block text-[11px] text-zinc-400 mt-0.5">{f.summary}</span>
+                        <span className="block text-[10px] text-zinc-500 mt-0.5">{f.where}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={isPreviewOn(config, f.id)}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          void updateConfig((c) => ({ ...c, previewFeatures: { ...c.previewFeatures, [f.id]: on } }));
+                        }}
+                        className="accent-cyan-400 shrink-0"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-200">
+                    Beta <span className="font-normal text-zinc-500">{STAGE_INFO.beta.meaning}</span>
+                  </div>
+                  {STAGED_FEATURES.filter((f) => f.stage === 'beta').map((f) => (
+                    <div key={f.id} className="p-3 rounded-xl bg-[#090d16] border border-zinc-800">
+                      <div className="font-semibold text-zinc-100">{f.name}</div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5">{f.summary}</div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
 
             {section === 'training' && (
@@ -1778,7 +1832,7 @@ export const SettingsModal: React.FC = () => {
                       className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center gap-1.5"
                     >
                       <Wrench className="w-3.5 h-3.5" />
-                      Open Tool Studio ({tools.length} tools)
+                      Open Tools ({tools.length} tools)
                     </button>
                     <button
                       onClick={() => {

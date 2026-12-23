@@ -204,7 +204,7 @@ export const GraphifyPanel: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Network className="w-4 h-4 text-fuchsia-400" />
-            <h2 className="text-sm font-semibold text-white">Graphify Brain</h2>
+            <h2 className="text-sm font-semibold text-white">Graphify</h2>
             <span className="text-[11px] text-slate-400">
               {graph.nodes.length} nodes • {graph.edges.length} edges
             </span>

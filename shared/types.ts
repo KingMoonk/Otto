@@ -803,7 +803,7 @@ export interface PanelMeta {
 export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   chat: {
     id: 'chat',
-    title: 'Agent Chat',
+    title: 'Chat',
     shortTitle: 'Chat',
     description: 'Persistent Ollama agent companion with tool calls, memory & streaming',
     icon: 'MessageSquare',
@@ -811,7 +811,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   models: {
     id: 'models',
-    title: 'Model Hub',
+    title: 'Models',
     shortTitle: 'Models',
     description: 'Curated 8GB-VRAM-tuned Ollama models & one-click installer',
     icon: 'Cpu',
@@ -819,15 +819,15 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   shell: {
     id: 'shell',
-    title: 'Embedded Shell',
-    shortTitle: 'Shell',
+    title: 'Terminal',
+    shortTitle: 'Terminal',
     description: 'Interactive terminal with /safety & agent slash commands',
     icon: 'Terminal',
     accent: 'emerald',
   },
   tools: {
     id: 'tools',
-    title: 'Tool Studio',
+    title: 'Tools',
     shortTitle: 'Tools',
     description: 'Built-in tool suite, prompt-to-tool generator & live side-by-side canvas',
     icon: 'Wrench',
@@ -835,7 +835,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   files: {
     id: 'files',
-    title: 'File System',
+    title: 'Files',
     shortTitle: 'Files',
     description: 'Workspace explorer, quick editor & context attachment',
     icon: 'FolderTree',
@@ -843,7 +843,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   graphify: {
     id: 'graphify',
-    title: 'Graphify Brain',
+    title: 'Graphify',
     shortTitle: 'Graphify',
     description: 'Visual knowledge graph, workspace indexing & GraphRAG intelligence amplification',
     icon: 'Network',
@@ -851,7 +851,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   permissions: {
     id: 'permissions',
-    title: 'Permissions & Settings',
+    title: 'Permissions',
     shortTitle: 'Permissions',
     description: 'Safety guardrails, system prompt, MCP plugins, LangChain & connectors',
     icon: 'Shield',
@@ -867,7 +867,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   boards: {
     id: 'boards',
-    title: 'Message Boards',
+    title: 'Boards',
     shortTitle: 'Boards',
     description: 'Shared boards Otto, Ottobots and you join, post to and leave; @name wakes an Ottobot',
     icon: 'MessagesSquare',
@@ -883,7 +883,7 @@ export const PANEL_CATALOG: Record<PanelId, PanelMeta> = {
   },
   voice: {
     id: 'voice',
-    title: 'Voice Studio',
+    title: 'Voice',
     shortTitle: 'Voice',
     description: 'Real-time Ctrl+Shift+Space Whisper/Speech-to-Ollama-to-TTS voice companion',
     icon: 'Mic',
@@ -1336,6 +1336,8 @@ export interface IntelligenceConfig {
    * benchmark a 4B took 2 to 3 times as long with it and solved no more tasks.
    */
   requirementCheckGate?: boolean;
+  /** Stop a reply that repeats itself or goes in circles, and ask for the next step instead. On when unset. */
+  replyGuard?: boolean;
   kvCacheStablePrefix?: boolean;
   compressToolOutputs?: boolean;
   stuckStepEscalation?: boolean;
@@ -1410,6 +1412,8 @@ export interface AgentConfig {
   uiFontSize?: number; // Base UI/text size in px (12 - 18, default 14)
   animationsEnabled?: boolean;
   spiderEnabled?: boolean;
+  /** Early features the user switched on (Settings > Preview features). Missing means off. */
+  previewFeatures?: Partial<Record<'training' | 'boards' | 'modelComparison' | 'collaboration', boolean>>;
   /** @deprecated The multi-spider swarm was removed; old saved configs may still carry it. */
   spiderCount?: number;
   spiderHealSeconds?: number; // Self-healing duration (1.0 - 6.0s, default 2.5s) for Otto Spider's laser & web-yank cell fractures

@@ -260,23 +260,34 @@ export async function runFastSearch(opts: {
   root: string;
   query: string;
   glob?: string;
+  /** Plain `*` patterns; a file has to match one of them. */
+  globs?: string[];
+  /** `files` looks at names and returns paths; the others return `path:line: text`. */
+  mode?: 'text' | 'regex' | 'files';
+  /** The query is a pattern (always so in `regex` mode). */
+  pattern?: boolean;
   maxHits?: number;
   maxBytes?: number;
   signal?: AbortSignal;
 }): Promise<string[] | null> {
   const maxHits = opts.maxHits ?? 60;
   const maxBytes = opts.maxBytes ?? 512_000;
+  const mode = opts.mode ?? 'text';
+  const pattern = mode === 'regex' || (opts.pattern ?? false);
+  const globs = [...(opts.globs ?? []), ...(opts.glob ? [opts.glob] : [])];
 
   // 1. Try ripgrep (`rg`) if installed on PATH
-  const rg = await findRipgrep();
+  const rg = mode === 'files' ? null : await findRipgrep();
   if (rg) {
     const rgArgs = [
       '--no-heading',
       '--line-number',
       '--color=never',
       '--ignore-case',
-      '--fixed-strings',
+      ...(pattern ? [] : ['--fixed-strings']),
       `--max-filesize=${maxBytes}`,
+      // The last filter that fits a file wins, so the folders to leave out come after the wanted ones.
+      ...globs.map((g) => `--glob=${g}`),
       '--glob=!node_modules/**',
       '--glob=!.git/**',
       '--glob=!dist/**',
@@ -284,7 +295,6 @@ export async function runFastSearch(opts: {
       '--glob=!release/**',
       '--glob=!target/**',
     ];
-    if (opts.glob) rgArgs.push(`--glob=${opts.glob}`);
     rgArgs.push('--', opts.query, '.');
 
     const rgHits = await new Promise<string[] | null>((resolve) => {
@@ -320,7 +330,9 @@ export async function runFastSearch(opts: {
   const helper = findNativeHelper();
   if (!helper) return null;
   const helperArgs = ['search', opts.root, opts.query, '--max', String(maxHits), '--max-bytes', String(maxBytes)];
-  if (opts.glob) helperArgs.push('--glob', opts.glob);
+  if (pattern) helperArgs.push('--regex');
+  if (mode === 'files') helperArgs.push('--files');
+  for (const g of globs) helperArgs.push('--glob', g);
   const out = await execHelper(helper, helperArgs, { timeoutMs: 15_000, maxBuffer: 4 * 1024 * 1024, signal: opts.signal });
   if (out === null) return null;
   return out

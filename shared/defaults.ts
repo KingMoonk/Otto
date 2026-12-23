@@ -117,7 +117,7 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
   {
     id: 'search_files',
     name: 'search_files',
-    description: 'Search for text or regex pattern across files in the workspace.',
+    description: 'Search the text of all files in the workspace. When no text matches, file names are searched too.',
     category: 'filesystem',
     builtin: true,
     enabled: true,
@@ -125,8 +125,8 @@ export const BUILTIN_TOOLS: AgentToolDef[] = [
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Text or regex pattern to search for' },
-        glob: { type: 'string', description: 'Optional file extension filter like .ts or .py' },
+        query: { type: 'string', description: 'Text or regex, e.g. "loadConfig" or "save|store", or part of a file name' },
+        glob: { type: 'string', description: 'Optional file filter like .ts, *.test.js or src/**/*.py' },
       },
       required: ['query'],
     },
@@ -1914,6 +1914,7 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
     uiFontSize: 14,
     animationsEnabled: true,
     spiderEnabled: true,
+    previewFeatures: {},
     spiderHealSeconds: 2.5,
     spiderModel: '',
     windowsControlEnabled: true,
@@ -1949,6 +1950,7 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
       astPrefetchEnabled: true,
       windowControlList: true,
       requirementCheckGate: false,
+      replyGuard: true,
       kvCacheStablePrefix: true,
       compressToolOutputs: true,
       stuckStepEscalation: true,
@@ -2118,6 +2120,24 @@ export function dropUnknownPanels(layout: LayoutNode, known: readonly string[]):
   }
   const children = layout.children.map((c) => dropUnknownPanels(c, known));
   return children.every((c, i) => c === layout.children[i]) ? layout : { ...layout, children };
+}
+
+/** Closes these panels' tabs. A pane left empty goes away; the last one shows Chat instead. */
+export function withoutPanels(layout: LayoutNode, closed: readonly string[]): LayoutNode {
+  const strip = (node: LayoutNode): LayoutNode | null => {
+    if (node.type === 'pane') {
+      const tabs = node.tabs.filter((t) => !closed.includes(t));
+      if (tabs.length === node.tabs.length) return node;
+      return tabs.length ? { ...node, tabs, activeTab: tabs.includes(node.activeTab) ? node.activeTab : tabs[0] } : null;
+    }
+    const kept = node.children.map((c, i) => ({ child: strip(c), size: node.sizes[i] ?? 100 / node.children.length }));
+    if (kept.every((k, i) => k.child === node.children[i])) return node;
+    const left = kept.filter((k): k is { child: LayoutNode; size: number } => k.child !== null);
+    if (left.length < 2) return left[0]?.child ?? null;
+    const total = left.reduce((n, k) => n + k.size, 0) || 100;
+    return { ...node, children: left.map((k) => k.child), sizes: left.map((k) => Number(((k.size / total) * 100).toFixed(2))) };
+  };
+  return strip(layout) ?? { type: 'pane', id: 'pane-main', tabs: ['chat'], activeTab: 'chat' };
 }
 
 /** Put a narrow Sessions pane at the far left, unless the layout already shows Sessions. */

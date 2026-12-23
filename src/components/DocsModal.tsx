@@ -199,7 +199,7 @@ export const DocsModal: React.FC = () => {
                 className="w-full px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] text-zinc-300 flex items-center gap-1.5 transition"
               >
                 <Wrench className="w-3 h-3 text-cyan-400" />
-                Open GitHub MCP Hub
+                Open MCP servers
               </button>
               <button
                 onClick={() => {
@@ -412,13 +412,13 @@ export const DocsModal: React.FC = () => {
             {activeSection === 'tools' && (
               <>
                 <h2 className="text-base font-semibold text-white">
-                  56+ Homemade Deferred Tools &amp; 1-Click GitHub MCP Hub
+                  56+ Homemade Deferred Tools &amp; 1-Click MCP servers
                 </h2>
                 <p className="text-zinc-400">
                   Otto ships zero-setup local tools for files, AST outline, git blame/log,
                   diagnostics, live OS timers, SVG charts, documents, OpenStreetMap geocoding,
                   desktop screenshots, and agent-native app controls — plus 17 verified open-source
-                  GitHub MCP templates inside <strong>Settings → GitHub MCP Hub</strong>:
+                  GitHub MCP templates inside <strong>Settings → MCP servers</strong>:
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
                   {[
@@ -463,7 +463,7 @@ export const DocsModal: React.FC = () => {
                         [voiceHotkey, 'Toggle Global Real-Time Voice HUD (Whisper/Speech → Ollama → TTS)'],
                         ['Shift + Space', 'Toggle Otto Floating Assistant Bubble in Code Mode'],
                         ['Ctrl + K', 'Open Global Command Palette'],
-                        ['Ctrl + ,', 'Open Settings, Themes & GitHub MCP Hub'],
+                        ['Ctrl + ,', 'Open Settings'],
                         ['Ctrl + Shift + M', 'Switch between Chat Mode and Code IDE Mode'],
                         ['F1', 'Open this Field Manual & Architecture Guide'],
                         ['Ctrl + P', 'Fuzzy Quick Open any workspace file (Code Mode)'],

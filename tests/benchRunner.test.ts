@@ -71,7 +71,7 @@ const home = process.env.USERPROFILE; const dir = path.join(home, '.simpleagent'
 const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
 if (${callModel}) for (let i = 0; i < 2; i++) await (await fetch(cfg.ollamaBaseUrl + '/api/chat', { method: 'POST', body: JSON.stringify({ model: cfg.activeModel, messages: [{ role: 'user', content: process.cwd() + JSON.stringify(cfg.intelligence) }], options: { num_ctx: 4096 } }) })).text();
 ${work}
-fs.writeFileSync(path.join(dir, 'sessions.json'), JSON.stringify([{ messages: [{ role: 'user', content: 'x' }, { role: 'assistant', content: ${JSON.stringify(reply)}, toolCalls: [{ status: 'completed' }, { status: 'error' }, { status: 'denied' }] }] }]));
+fs.writeFileSync(path.join(dir, 'sessions.json'), JSON.stringify([{ messages: [{ role: 'user', content: 'x' }, { role: 'assistant', content: ${JSON.stringify(reply)}, toolCalls: [{ status: 'completed' }, { status: 'error', name: 'edit_file', arguments: { target: 'old' }, result: 'Edit failed' }, { status: 'denied' }] }] }]));
 `
   );
   return { cmd: process.execPath, args: [file], env: {}, runtime: 'fake' };
@@ -104,7 +104,7 @@ describe('one attempt', () => {
   it('scores a real fix, counts tokens and keeps the user\'s home out of it', async () => {
     seen.length = 0;
     const row = await attempt('add', fakeAgent('good', FIX, 'Fixed.\nRESULT: DONE'));
-    expect(row).toMatchObject({ status: 'finished', solved: true, claim: 'done', changed: ['add.mjs'], tools: { calls: 3, errors: 1, denied: 1 } });
+    expect(row).toMatchObject({ status: 'finished', solved: true, claim: 'done', changed: ['add.mjs'], tools: { calls: 3, errors: 1, denied: 1 }, failedCalls: [{ name: 'edit_file', args: '{"target":"old"}', result: 'Edit failed' }] });
     expect(row.usage).toMatchObject({ modelCalls: 2, promptTokens: 200, evalTokens: 14, uncountedCalls: 0 });
     const seeds = seen.map((s) => s.body.options.seed);
     expect(new Set(seeds).size).toBe(2);

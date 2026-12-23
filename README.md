@@ -112,9 +112,9 @@ flowchart LR
 - **Per-Chat Work Areas & True Git Worktrees**:
   - Every new chat automatically starts in an isolated scratch subfolder inside `otto_worktrees/` (with automatic empty-folder pruning and 1-click **Promote to project…**).
   - Switch to any recent repo/folder directly or click **`+ Branch`** to spin up an isolated Git worktree (`otto/<chat>`) with 1-click merge-back or discard.
-- **107-Model 2026 Hub & Local Model Arena**:
+- **107-Model 2026 Hub & Model Comparison (Preview)**:
   - Browse 107 live-verified Ollama & Hugging Face models (0.5B–35B, including 2B–9B coding, reasoning, vision, abliterated, Heretic, and uncensored variants) with capability/family/VRAM filters.
-  - Compare up to 4 installed models head-to-head in the built-in **Arena** (or CLI `npm run eval:models`) with automatic VRAM unloading between runs, live tok/s & TTFT scorecards, and RSI winner routing.
+  - Compare up to 4 installed models head-to-head in **Models → Compare** (switch it on in Settings → Preview features, or use CLI `npm run eval:models`) with automatic VRAM unloading between runs, live tok/s & TTFT scorecards, and RSI winner routing.
 - **Inline Diffs, Checkpoints & 1-Click Undo**:
   - Every task concludes with a **Turn Changes** card showing created/modified files, expandable inline diffs, and instant checkpoint rollback (`/undo`).
 
@@ -130,7 +130,7 @@ flowchart LR
 | **Otto CLI** | Full agent in your terminal | Shares the exact same tools, memory, Ottobots, safety presets, and session history as the desktop app |
 
 Plus:
-- **1-Click GitHub MCP Hub (`Ctrl+,`)**: 17 pre-configured open-source MCP servers (Playwright, Blender 3D, Context7 Docs, Serena Semantic Code, Desktop Commander, MarkItDown, Repomix, Mermaid, OpenStreetMap, DuckDuckGo, and more).
+- **1-Click MCP Servers (`Ctrl+,`)**: 17 pre-configured open-source MCP servers (Playwright, Blender 3D, Context7 Docs, Serena Semantic Code, Desktop Commander, MarkItDown, Repomix, Mermaid, OpenStreetMap, DuckDuckGo, and more).
 - **Local Voice Companion (`Ctrl+Shift+Space`)**: Floating voice HUD with local Faster-Whisper / OS speech recognition and streaming TTS.
 - **Live Multiplayer Co-Editing**: Optional LAN/Tailscale collaborative editing powered by Yjs with guest-safe tool routing and review mode.
 - **Otto Spider**: An optional interactive desk companion with resource-aware calming when models are active.

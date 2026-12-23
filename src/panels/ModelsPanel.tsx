@@ -24,6 +24,8 @@ import { getApi } from '../lib/ipc';
 import { useConfirmClick } from '../components/dialogHelpers';
 import { CustomModelsSection } from '../components/CustomModelsSection';
 import { ModelArenaView } from '../components/ModelArenaView';
+import { StageBadge } from '../components/StageBadge';
+import { isPreviewOn } from '../../shared/featureStage';
 
 /** Ollama model tags: namespace/name:tag using letters, digits and . _ - (no spaces). */
 const OLLAMA_TAG_RE = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9][a-z0-9._-]*)?$/i;
@@ -101,6 +103,7 @@ export const ModelsPanel: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [hubTab, setHubTab] = useState<'catalog' | 'arena'>('catalog');
+  const comparisonOn = isPreviewOn(config, 'modelComparison');
   const [filter, setFilter] = useState<FilterCap>('all');
   const [sizeTier, setSizeTier] = useState<SizeTier>('all');
   const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
@@ -323,7 +326,7 @@ export const ModelsPanel: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-violet-400" />
-            <h2 className="text-sm font-semibold text-white">Ollama Model Hub</h2>
+            <h2 className="text-sm font-semibold text-white">Models</h2>
             <div className="flex items-center gap-0.5 bg-[#0a0d14] border border-slate-800 rounded-lg p-0.5">
               <button
                 type="button"
@@ -337,6 +340,7 @@ export const ModelsPanel: React.FC = () => {
               >
                 Catalog ({CURATED_MODELS.length})
               </button>
+              {comparisonOn && (
               <button
                 type="button"
                 onClick={() => setHubTab('arena')}
@@ -347,9 +351,10 @@ export const ModelsPanel: React.FC = () => {
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <FlaskConical className="w-3 h-3" />
-                Arena
+                Compare
+                <StageBadge stage="preview" className={hubTab === 'arena' ? '!text-zinc-800 !border-zinc-700' : ''} />
               </button>
+              )}
             </div>
             <span
               className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
@@ -890,7 +895,7 @@ export const ModelsPanel: React.FC = () => {
 
       {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
-        {hubTab === 'arena' ? (
+        {hubTab === 'arena' && comparisonOn ? (
           <ModelArenaView
             onSelectModel={(tag) => {
               void handleSelectModel(tag);
@@ -1299,7 +1304,7 @@ export const ModelsPanel: React.FC = () => {
                     <button
                       onClick={() => void handlePullInShell(m.tag)}
                       className="text-[11px] text-slate-400 hover:text-emerald-300 flex items-center gap-1 transition"
-                      title="Run `ollama pull` in the Embedded Shell"
+                      title="Run `ollama pull` in the Terminal panel"
                     >
                       <Terminal className="w-3 h-3" />
                       Install via Shell

@@ -1,5 +1,5 @@
 //! Fast native helper for Otto Desktop:
-//! - `search <root> <query> [--glob <pat>] [--max <n>] [--max-bytes <n>]`
+//! - `search <root> <query> [--regex] [--files] [--glob <pat>]... [--max <n>] [--max-bytes <n>]`
 //! - `index <root> [--max-files <n>] [--max-bytes <n>]`
 //! - `windows <pid> [pid...]` (Windows only)
 //! - `capture <pid> [window_handle]` (Windows only)

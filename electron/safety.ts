@@ -180,7 +180,7 @@ export class SafetyEngine {
             decision: 'ask',
             riskLevel: 'high',
             forceAsk: true,
-            reason: `Windows power action "${powerAct}" requires confirmation (configurable in Settings -> Permissions & Safety).`,
+            reason: `Windows power action "${powerAct}" requires confirmation (configurable in Settings > Permissions).`,
           };
         }
       }
@@ -324,7 +324,7 @@ export class SafetyEngine {
           decision: 'ask',
           riskLevel: 'medium',
           forceAsk: true,
-          reason: `This runs one-line code: "${cmd.slice(0, 80)}". You chose to be asked first (Permissions & Safety).`,
+          reason: `This runs one-line code: "${cmd.slice(0, 80)}". You chose to be asked first (Settings > Permissions).`,
         };
       }
 
@@ -616,7 +616,7 @@ export class SafetyEngine {
 
       case '/mcp': {
         if (cfg.mcpServers.length === 0) {
-          return { handled: true, output: '[MCP] No MCP servers configured. Add one in Permissions & Settings.' };
+          return { handled: true, output: '[MCP] No MCP servers configured. Add one in Settings > MCP servers.' };
         }
         const lines = cfg.mcpServers.map(
           (s) =>

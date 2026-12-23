@@ -109,7 +109,7 @@ export const ModelArenaView: React.FC<Props> = ({ onSelectModel }) => {
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
               <FlaskConical className="w-3.5 h-3.5 text-cyan-400" />
-              Local Model Arena (Sequential VRAM-Safe Benchmark)
+              Compare models on the same prompt, one after the other
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
               Compare up to 4 installed models head-to-head. Otto unloads VRAM cleanly between each model for fair tok/s &amp; quality numbers.

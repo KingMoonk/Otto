@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inputReport, keyToVk, parseInputActions, readInputResult, resolveNumbers } from '../electron/windowInput';
+import { inputReport, keyToVk, parseInputActions, readInputResult, resolveNumbers, textGoesNowhere } from '../electron/windowInput';
 
 describe('parseInputActions', () => {
   it('reads the string forms models send', () => {
@@ -179,7 +179,39 @@ describe('fill', () => {
     expect(one('fill #2')).toMatchObject({ text: '' });
     expect(one({ type: 'fill', target: 'Task', text: 'milk' })).toEqual({ t: 'fill', on: { name: 'Task' }, text: 'milk' });
   });
+  it('understands "type" with a box', () => {
+    const ada = { t: 'fill', on: { number: 1, name: '' }, text: 'Ada Lovelace' };
+    for (const step of [
+      'type text in #1: Ada Lovelace', 'type in #1: Ada Lovelace', 'type into #1 Ada Lovelace', 'type #1: Ada Lovelace', 'type Ada Lovelace in #1',
+      'type "Ada Lovelace" into the text box #1', 'type text into field #1: "Ada Lovelace"', 'type_text into #1: Ada Lovelace',
+      { type: 'type', target: '#1', text: 'Ada Lovelace' }, { action: 'type', control: 1, text: 'Ada Lovelace' },
+    ]) expect(one(step), JSON.stringify(step)).toEqual(ada);
+    expect(one('type "a@b.org" in "Email"')).toEqual({ t: 'fill', on: { name: 'Email' }, text: 'a@b.org' });
+    expect(one('type in "Email": a@b.org')).toEqual({ t: 'fill', on: { name: 'Email' }, text: 'a@b.org' });
+    expect(parseInputActions([{ type: 'type', x: 5, y: 6, text: 'hi' }]).actions).toMatchObject([{ t: 'click', x: 5, y: 6 }, { t: 'text', text: 'hi' }]);
+  });
+  it('still types everything else as written', () => {
+    for (const text of ['hello world', 'text', 'log in to the site', 'in 5 minutes', '#1', '#1 fan', 'say "hi" in "x"', '10', 'color: #123', 'text in the box'])
+      expect(one(`type ${text}`), text).toEqual({ t: 'text', text });
+  });
   it('asks which box when none is named', () => {
     expect(parseInputActions(['fill hello']).problems[0]).toMatch(/which text box/);
   });
+});
+
+it('does not let typed text disappear into a checkbox', () => {
+  const c = (role: string, name: string, value = '') => ({ id: name, role, name, value, state: [], x: 1, y: 1 });
+  const shown = [c('checkbox', 'Check spelling'), c('checkbox', 'Save automatically'), c('text box', 'Minutes', '5'), c('button', 'OK'), c('radio button', 'Yearly')];
+  const lost = (steps: string[], list = shown) => {
+    const { actions } = parseInputActions(steps);
+    expect(resolveNumbers(actions, shown)).toBeNull();
+    return textGoesNowhere(actions, list);
+  };
+  expect(lost(['click #2', 'type 10', 'click #4'])).toMatch(/"type 10" .*checkbox #2 \(Save automatically\).*"fill #3 10".*#3 "Minutes" \(now "5"\)/);
+  expect(lost(['click #5', 'wait 200', 'type 10'])).toMatch(/radio button/);
+  expect(lost(['click Save automatically', 'type 10'])).toMatch(/takes no text/);
+  expect(lost(['click #2', 'type 10'], [])).toMatch(/Click the place for the text first/);
+  // The keyboard may be somewhere else by then.
+  for (const steps of [['click #3', 'type 10'], ['click #4', 'type 10'], ['click #2', 'key tab', 'type 10'], ['click #2', 'fill #3 10'], ['click 5 5', 'type 10'], ['type 10']])
+    expect(lost(steps), steps.join()).toBeNull();
 });

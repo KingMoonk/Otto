@@ -1,4 +1,5 @@
-//! Multi-threaded case-insensitive workspace text search for Otto's `search_files` tool.
+//! Multi-threaded case-insensitive workspace search for Otto's `search_files` tool: text, patterns
+//! (`--regex`) and file names (`--files`).
 
 use std::collections::HashSet;
 use std::fs;
@@ -28,10 +29,11 @@ const SKIP_DIRS: &[&str] = &[
     ".otto",
 ];
 
-fn glob_matches(pattern: &str, rel_path: &str) -> bool {
-    if pattern.is_empty() {
-        return true;
-    }
+fn glob_matches(patterns: &[String], rel_path: &str) -> bool {
+    patterns.is_empty() || patterns.iter().any(|p| one_glob_matches(p, rel_path))
+}
+
+fn one_glob_matches(pattern: &str, rel_path: &str) -> bool {
     let pat = pattern.replace('\\', "/").to_ascii_lowercase();
     let path = rel_path.replace('\\', "/").to_ascii_lowercase();
     let target = if pat.contains('/') {
@@ -74,7 +76,7 @@ fn collect_files(
     dir: &Path,
     depth: usize,
     max_depth: usize,
-    glob: &str,
+    glob: &[String],
     skip: &HashSet<&str>,
     out: &mut Vec<(PathBuf, String)>,
 ) {
@@ -124,16 +126,41 @@ fn find_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
     haystack.to_lowercase().contains(needle_lower)
 }
 
+enum Matcher {
+    /// Lower case.
+    Text(String),
+    Pattern(regex_lite::Regex),
+}
+
+impl Matcher {
+    fn new(query: &str, is_pattern: bool) -> Result<Self, String> {
+        if !is_pattern {
+            return Ok(Matcher::Text(query.to_lowercase()));
+        }
+        regex_lite::RegexBuilder::new(query)
+            .case_insensitive(true)
+            .build()
+            .map(Matcher::Pattern)
+            .map_err(|e| e.to_string())
+    }
+
+    fn is_match(&self, line: &str) -> bool {
+        match self {
+            Matcher::Text(needle) => needle.is_empty() || find_ascii_ci(line, needle),
+            Matcher::Pattern(re) => re.is_match(line),
+        }
+    }
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if args.len() < 2 {
-        return Err("usage: search <root> <query> [--glob <pat>] [--max <n>] [--max-bytes <n>] [--max-depth <n>]".into());
+        return Err("usage: search <root> <query> [--regex] [--files] [--glob <pat>]... [--max <n>] [--max-bytes <n>] [--max-depth <n>]".into());
     }
     let root = PathBuf::from(&args[0]);
     let query = args[1].trim();
-    if query.is_empty() {
-        return Ok(());
-    }
-    let mut glob = String::new();
+    let mut globs: Vec<String> = Vec::new();
+    let mut is_pattern = false;
+    let mut names_only = false;
     let mut max_hits: usize = 60;
     let mut max_bytes: u64 = 512_000;
     let mut max_depth: usize = 8;
@@ -142,8 +169,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--glob" if i + 1 < args.len() => {
-                glob = args[i + 1].clone();
+                if !args[i + 1].is_empty() {
+                    globs.push(args[i + 1].clone());
+                }
                 i += 2;
+            }
+            "--regex" => {
+                is_pattern = true;
+                i += 1;
+            }
+            "--files" => {
+                names_only = true;
+                i += 1;
             }
             "--max" if i + 1 < args.len() => {
                 max_hits = args[i + 1].parse().unwrap_or(60).clamp(1, 500);
@@ -161,12 +198,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
 
+    if query.is_empty() && !names_only {
+        return Ok(());
+    }
+    let matcher = Arc::new(Matcher::new(query, is_pattern)?);
+
     let skip: HashSet<&str> = SKIP_DIRS.iter().copied().collect();
     let mut files = Vec::new();
-    collect_files(&root, &root, 0, max_depth, &glob, &skip, &mut files);
+    collect_files(&root, &root, 0, max_depth, &globs, &skip, &mut files);
     files.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let needle = Arc::new(query.to_lowercase());
+    if names_only {
+        for (_, rel) in files.iter().filter(|(_, rel)| matcher.is_match(rel)).take(max_hits) {
+            println!("{rel}");
+        }
+        return Ok(());
+    }
+
     let files = Arc::new(files);
     let cursor = Arc::new(AtomicUsize::new(0));
     let hit_count = Arc::new(AtomicUsize::new(0));
@@ -180,7 +228,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut handles = Vec::with_capacity(workers);
     for _ in 0..workers {
         let files = Arc::clone(&files);
-        let needle = Arc::clone(&needle);
+        let matcher = Arc::clone(&matcher);
         let cursor = Arc::clone(&cursor);
         let hit_count = Arc::clone(&hit_count);
         let results = Arc::clone(&results);
@@ -211,7 +259,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let text = String::from_utf8_lossy(&bytes);
                 let mut local = Vec::new();
                 for (line_idx, line) in text.lines().enumerate() {
-                    if find_ascii_ci(line, &needle) {
+                    if matcher.is_match(line) {
                         let trimmed: String = line.trim().chars().take(140).collect();
                         local.push(format!("{rel}:{}: {trimmed}", line_idx + 1));
                         if local.len() + hit_count.load(Ordering::Relaxed) >= max_hits {

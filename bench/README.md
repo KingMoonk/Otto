@@ -34,6 +34,7 @@ Otto runs without `--yes`, so writes outside the project and risky commands are 
 - Everything runs on a desktop nobody sees, so your mouse and keyboard stay yours. Whatever Otto leaves open is closed when the run ends.
 - On that desktop Windows accepts no real mouse or keyboard input, so Otto posts it to the program, as it does when it cannot bring a window to the front. Key combinations such as Ctrl+S do not work that way. `--visible` uses the real mouse and keyboard on your screen; leave the PC alone meanwhile. Results of the two are never mixed.
 - `--off windowControlList` measures what the numbered list of buttons and fields is worth.
+- `--off replyGuard` measures what stopping replies that loop or go in circles is worth.
 
 ## Reading the results
 

@@ -8,6 +8,7 @@ import type {
   FineTuneStage,
   FineTuneState,
 } from '../shared/types';
+import { isPreviewOn } from '../shared/featureStage';
 import {
   BASE_MODEL_PRESETS,
   DEFAULT_AUTO_TRAIN,
@@ -958,7 +959,7 @@ export class FineTuner {
     }
     const cfg = this.deps.getConfig();
     const at = { ...DEFAULT_AUTO_TRAIN, ...(cfg.intelligence.autoTrain || {}) };
-    if (!at.enabled || this.isBusy() || !this.envReady()) return;
+    if (!at.enabled || !isPreviewOn(cfg, 'training') || this.isBusy() || !this.envReady()) return;
     if (idleSec < at.idleMinutes * 60) return;
     if (at.requireAcPower && this.deps.power.isOnBatteryPower()) return;
     if (this.deps.isAgentBusy()) return;

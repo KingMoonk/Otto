@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,8 +39,8 @@ export async function openApp(dir, command = 'powershell -NoProfile -ExecutionPo
       return sent;
     },
     /** Repeats `check` until it stops throwing: a slow PC may still be busy with the last step. */
-    async eventually(check) {
-      for (let left = 12; ; left--) {
+    async eventually(check, tries = 12) {
+      for (let left = tries; ; left--) {
         try {
           return await check();
         } catch (err) {
@@ -47,6 +48,10 @@ export async function openApp(dir, command = 'powershell -NoProfile -ExecutionPo
           await new Promise((r) => setTimeout(r, 250));
         }
       }
+    },
+    /** The first line the program recorded. It may not be there yet, or be locked while it is written. */
+    firstRecord() {
+      return app.eventually(() => JSON.parse(fs.readFileSync(process.env.APP_LOG, 'utf8').split('\n')[0]), 80);
     },
     async close() {
       pm.stopAll();

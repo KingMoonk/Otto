@@ -106,6 +106,55 @@ function parseFill(rest: string, a: Record<string, unknown>): InputAction | null
   return on && { t: 'fill', on, text };
 }
 
+const BOX = '(?:the\\s+)?(?:(?:text\\s*box|box|field|control|input)\\s*)?(#\\s*\\d{1,3})';
+const TYPE_INTO = new RegExp(`^(?:text\\s+)?(?:(?:in|into)\\s+${BOX}(?:\\s*[:=]\\s*|\\s+)|${BOX}\\s*[:=]\\s*)([\\s\\S]+)$`, 'i');
+const TYPE_IN_NAMED = /^(?:text\s+)?(?:in|into)\s+(["\u201c][^"\u201d]+["\u201d])\s*[:=]\s*([\s\S]+)$/i;
+const TEXT_THEN_BOX = new RegExp(`^([\\s\\S]+?)\\s+(?:in|into)\\s+${BOX}$`, 'i');
+const QUOTED_THEN_NAMED = /^(["\u201c][^"\u201d]*["\u201d])\s+(?:in|into)\s+(["\u201c][^"\u201d]+["\u201d])$/i;
+
+/**
+ * "type text in #1: Ada", "type Ada in #1", "type into #1: Ada": models say where to type although only
+ * `fill` has a target. Typed as plain text, the words "text in #1:" ended up in the form.
+ */
+function parseTypeInto(rest: string): InputAction | null {
+  const s = rest.trim();
+  let m = TYPE_INTO.exec(s);
+  let target = m?.[1] ?? m?.[2];
+  let text = m?.[3];
+  if (!m && (m = TYPE_IN_NAMED.exec(s))) [, target, text] = m;
+  else if (!m && (m = TEXT_THEN_BOX.exec(s) ?? QUOTED_THEN_NAMED.exec(s))) [, text, target] = m;
+  const on = target && text ? parseControlRef(target) : null;
+  // Here quotes only mark where the text starts and ends.
+  return on && { t: 'fill', on, text: text!.replace(/^(?:"([^"]*)"|'([^']*)'|\u201c([^\u201d]*)\u201d)$/, '$1$2$3').slice(0, 2000) };
+}
+
+/** Clicking one of these gives it the keyboard, and it throws typed text away. */
+const TAKES_NO_TEXT = new Set(['checkbox', 'radio button']);
+
+/** Typing right after clicking a checkbox: the text would be lost and the steps after it save the old value. */
+export function textGoesNowhere(actions: InputAction[], shown: WindowControl[]): string | null {
+  let at: ControlRef | null = null;
+  for (const a of actions) {
+    if (a.t === 'wait') continue;
+    if (a.t === 'text' && at && a.text.trim()) {
+      const boxes = shown.map((c, i) => ({ c, n: i + 1 })).filter(({ c }) => c.role === 'text box' || c.role === 'number box');
+      const say = (b: (typeof boxes)[number]) => `#${b.n}${b.c.name ? ` "${b.c.name}"` : ''}${b.c.value ? ` (now "${b.c.value.slice(0, 40)}")` : ''}`;
+      return (
+        `"${describeAction(a)}" comes right after clicking the ${at.role} ${describeRef(at)}, which takes no text. ` +
+        (boxes.length
+          ? `Name the text box: "fill #${boxes[0].n} ${a.text.slice(0, 30)}" replaces what is in it. Text boxes: ${boxes.slice(0, 8).map(say).join(', ')}`
+          : 'Click the place for the text first')
+      );
+    }
+    at = null;
+    if (a.t !== 'click' || !a.on) continue;
+    const { on } = a;
+    const role = on.role ?? shown.find((c) => c.name.toLowerCase() === on.name.toLowerCase())?.role ?? '';
+    if (TAKES_NO_TEXT.has(role)) at = { ...on, role };
+  }
+  return null;
+}
+
 /** Fills in what each "#number" stands for in the list the model was shown. */
 export function resolveNumbers(actions: InputAction[], shown: WindowControl[]): { problem: string } | null {
   for (const a of actions) {
@@ -271,9 +320,14 @@ export function parseInputActions(raw: unknown): { actions: InputAction[]; probl
       // "+", "?", "*": typed as text, which needs no guess about the keyboard layout.
       else if (/^[^\sa-z0-9]$/i.test(name)) for (let i = 0; i < times; i++) actions.push({ t: 'text', text: name });
       else problems.push(`"${JSON.stringify(item)}": unknown key "${name}"`);
-    } else if (base === 'type' || base === 'text') {
-      const text = String(a.text ?? '');
-      if (text) actions.push({ t: 'text', text: text.slice(0, 500) });
+    } else if (base === 'type' || base === 'text' || base === 'typetext') {
+      const text = String(a.text ?? (typeof item === 'string' ? words : a.value) ?? '');
+      const into = typeof item === 'string' ? parseTypeInto(words) : (a.target ?? a.control ?? a.element) !== undefined ? parseFill('', { ...a, text }) : null;
+      if (into) actions.push(into);
+      else if (text) {
+        if (typeof item !== 'string' && isNum(a.x) && isNum(a.y)) actions.push({ t: 'click', x: num(a.x), y: num(a.y), right: false, double: false });
+        actions.push({ t: 'text', text: text.slice(0, 500) });
+      }
     } else if (base === 'wait' || base === 'sleep') {
       const v = num(a.ms ?? a.x ?? 500) || 500;
       // "wait 1" / "wait 2" mean seconds: nobody waits 1 ms on purpose.

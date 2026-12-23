@@ -1,4 +1,5 @@
 import { parseTaskItems } from '../shared/agentChain';
+import { switchedOffPreview } from '../shared/featureStage';
 import { webSearch } from './webSearch';
 import { findSymbolRanges, replaceSymbol } from './symbolEdit';
 import { loadAgentDefs, type AgentDef } from './agentDefs';
@@ -50,11 +51,10 @@ import { hiddenVarHint } from './commandEnv';
 import { filesWithoutTests } from './finishChecks';
 import { gitLaunch, lockHint, policyFor, prepareCommands, setLockDataDir, type CommandPolicy } from './commandLock';
 import { describeProcess, looksLikeGuiLaunch, pickWindow, ProcessManager, type ProcessWindow, signatureChange, signatureDetailCells, withScriptInterpreter } from './processManager';
-import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, warmWindowTools } from './windowInput';
+import { inputReport, parseInputActions, resolveNumbers, sendWindowInput, textGoesNowhere, warmWindowTools } from './windowInput';
 import { chooseControls, describeControls, readControls, type WindowControl } from './windowControls';
 import { captureScreen } from './screenCapture';
-import { makeGlobMatcher, SEARCH_SKIP_DIRS } from './globMatch';
-import { runFastSearch } from './nativeHelper';
+import { searchWorkspace } from './workspaceSearch';
 import { checkLeadingCd, mapForeignRootedPath, stripRepeatedWorkspacePrefix } from './pathMapping';
 import { LEAD_AGENT_ID } from './agentBoards';
 import type { RsiJournal } from './rsiJournal';
@@ -983,55 +983,7 @@ export class ToolEngine {
         const query = String(args.query || '').trim();
         const glob = String(args.glob || '').trim();
         if (!query) return 'Missing search query.';
-        const fastHits = await runFastSearch({
-          root: config.workspacePath,
-          query,
-          glob: glob || undefined,
-          maxHits: 60,
-          maxBytes: 200_000,
-          signal,
-        });
-        if (fastHits !== null) {
-          return fastHits.length > 0 ? fastHits.join('\n') : `No matches found for "${query}".`;
-        }
-        const globOk = makeGlobMatcher(glob);
-        const hits: string[] = [];
-        const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-
-        const scan = (dir: string, depth: number) => {
-          if (depth > 5 || hits.length >= 60) return;
-          let entries: fs.Dirent[] = [];
-          try {
-            entries = fs.readdirSync(dir, { withFileTypes: true });
-          } catch {
-            return;
-          }
-          for (const e of entries) {
-            if (SEARCH_SKIP_DIRS.has(e.name)) continue;
-            const full = path.join(dir, e.name);
-            if (e.isDirectory()) {
-              scan(full, depth + 1);
-            } else if (e.isFile()) {
-              if (glob && !globOk(path.relative(config.workspacePath, full))) continue;
-              try {
-                const st = fs.statSync(full);
-                if (st.size > 200_000) continue;
-                const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
-                for (let i = 0; i < lines.length; i++) {
-                  if (regex.test(lines[i])) {
-                    const rel = path.relative(config.workspacePath, full).replace(/\\/g, '/');
-                    hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
-                    if (hits.length >= 60) break;
-                  }
-                }
-              } catch {
-                // ignore unreadable
-              }
-            }
-          }
-        };
-        scan(config.workspacePath, 0);
-        return hits.length > 0 ? hits.join('\n') : `No matches found for "${query}".`;
+        return searchWorkspace(config.workspacePath, query, glob, signal);
       }
 
       case 'run_shell': {
@@ -1118,6 +1070,8 @@ export class ToolEngine {
         const stale = byNumber && shown?.hwnd !== win.hwnd;
         const unknown = resolveNumbers(actions, stale ? [] : shown?.controls || []);
         if (unknown) return `Nothing was sent: ${!shown ? 'the controls had not been listed yet' : stale && shown.controls.length ? `the last list of controls was for another window, not "${win.title}"` : unknown.problem}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
+        const lost = textGoesNowhere(actions, shown && shown.hwnd === win.hwnd ? shown.controls : []);
+        if (lost) return `Nothing was sent, not even the other steps: ${lost}.\n${describeProcess(rec, windows)}${await this.listControls(rec.id, win)}`;
         const before = (await this.processes.captureWindowPng(win.pid, win.hwnd)).sig;
         const printed = rec.output;
         const sent = await sendWindowInput(win.pid, actions, win.hwnd);
@@ -2086,6 +2040,8 @@ export class ToolEngine {
           });
           return 'Opened Otto Settings.';
         }
+        const off = switchedOffPreview(this.store.getConfig(), panel);
+        if (off) return `${off.name} is a preview feature and it is switched off. The user can switch it on in Settings > Preview features (app_open_panel with panel "settings" and settingsSection "preview").`;
         this.onUiAction?.({ type: 'open_panel', panelId: panel as PanelId });
         return `Opened ${panel} panel.`;
       }

@@ -27,6 +27,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { OmniMechMascot } from './OmniMechMascot';
+import { isPreviewOn } from '../../shared/featureStage';
 import { formatVoiceHotkey } from './dialogHelpers';
 
 export const Titlebar: React.FC = () => {
@@ -384,6 +385,7 @@ export const Titlebar: React.FC = () => {
           </>
         )}
 
+        {(isPreviewOn(config, 'collaboration') || collabState.mode !== 'off') && (
         <button
           type="button"
           onClick={() => setCollabModalOpen(true)}
@@ -395,10 +397,10 @@ export const Titlebar: React.FC = () => {
           }`}
           title={
             collabState.mode === 'hosting'
-              ? `Hosting Live Collab (${collabState.peers.length} connected)`
+              ? `Hosting a live session (${collabState.peers.length} connected)`
               : collabState.mode === 'joined'
                 ? `Joined ${collabState.roomName} (${collabState.peers.length} online)`
-                : 'Host or Join Tailscale Multiplayer Live Collab'
+                : 'Edit a project together with other people (Preview)'
           }
         >
           <Users className="w-3 h-3" />
@@ -411,6 +413,7 @@ export const Titlebar: React.FC = () => {
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)] animate-pulse" />
           )}
         </button>
+        )}
       </div>
 
       {/* Right: Top-Right Thread Nav + Ottobots + Telemetry + Window Controls */}
