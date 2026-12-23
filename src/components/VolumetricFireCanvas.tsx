@@ -1,5 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
-import { isStopMotion, motionFrameDelayMs } from '../lib/motionStyle';
+import { motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useEffect, useRef } from 'react';
 import { cavityHealFrac, chunkToWorld, type RipChunk, type RipDebris } from '../lib/terrainRip';
 import { advanceChannel, biteHeat, biteOpenFrac, createChannel, resetChannel, type BiteSpot } from '../lib/spiderAntics';
@@ -1489,7 +1489,9 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
 
     const scheduleTick = () => {
       if (disposed || rafId || paceTimer !== null) return;
-      const delayMs = motionFrameDelayMs({ tier: 'lively', calmLevel: getCalmLevel() });
+      // This only runs while there is fire, a beam or something broken. Smoke and sparks appear per picture,
+      // so fewer pictures would mean a thin effect, trailing behind the spider.
+      const delayMs = motionFrameDelayMs({ tier: 'lively', calmLevel: getCalmLevel(), power: true });
       if (delayMs <= 0) {
         rafId = requestAnimationFrame(tick);
       } else {
@@ -1969,7 +1971,7 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
       scheduleTick();
       if (calmGate(now)) return;
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
-      const dt = Math.max(0, Math.min(isStopMotion() ? 0.072 : 0.033, (now - lastTs) / 1000));
+      const dt = Math.max(0, Math.min(0.033, (now - lastTs) / 1000));
       lastTs = now;
       const em = emitterRef.current;
 

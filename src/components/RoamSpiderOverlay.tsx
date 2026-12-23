@@ -1,5 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
-import { isStopMotion, motionFrameDelayMs } from '../lib/motionStyle';
+import { motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { SpiderActionStep, SpiderEmotion } from '../../shared/types';
@@ -3814,6 +3814,8 @@ export const RoamSpiderOverlay: React.FC = () => {
       }
     };
 
+    // Whether the last picture was followed by a stop-motion pause rather than by the next one.
+    let paced = false;
     const step = (now: number) => {
       rafId = 0;
       if (stepDisposed || document.hidden) return;
@@ -3826,7 +3828,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       let nextStepDelay = calmLevel === 2 ? 120 : calmLevel === 1 ? 32 : 0;
       try {
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
-      const dt = Math.max(0, Math.min(isStopMotion() ? 0.068 : 0.034, (now - lastTs) / 1000));
+      const dt = Math.max(0, Math.min(paced ? 0.068 : 0.034, (now - lastTs) / 1000));
       lastTs = now;
       const p = physRef.current;
       const st = silkStateRef.current;
@@ -7420,7 +7422,23 @@ export const RoamSpiderOverlay: React.FC = () => {
         !dronesBusy() &&
         !anticsBusy(ants);
       const tier = p.sleeping && isMotionlessOnFloor ? 'sleep' : isMotionlessOnFloor ? 'idle' : 'lively';
-      nextStepDelay = motionFrameDelayMs({ tier, calmLevel, dragging: p.grabbed });
+      // Webs, flight, falls and every power were tuned for small time steps, and spawn sparks per picture.
+      const power =
+        isBreathingFire ||
+        p.surface === 'air' ||
+        p.surface === 'web' ||
+        p.surface === 'ragdoll' ||
+        silkCanvasVisible ||
+        !!breachTaskRef.current ||
+        !!ripTaskRef.current ||
+        !!st.active ||
+        st.rescueStrands.length > 0 ||
+        st.snapped.length > 0 ||
+        st.particles.length > 0 ||
+        dronesBusy() ||
+        anticsBusy(ants);
+      nextStepDelay = motionFrameDelayMs({ tier, calmLevel, dragging: p.grabbed, power });
+      paced = calmLevel === 0 && nextStepDelay > 34;
       } finally {
         scheduleStepNext(nextStepDelay);
       }

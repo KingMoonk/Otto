@@ -127,6 +127,12 @@ export class Stage {
     window.addEventListener("pointercancel", (e) => this.release(e), { ...on, capture: true })
     document.documentElement.addEventListener("pointerleave", () => !this.down && (this.pointer = null), on)
     window.addEventListener("resize", () => still() && this.still(), on)
+    // The system setting can change while it is out.
+    calm.addEventListener("change", () => {
+      if (!this.running) return
+      this.pause()
+      this.start()
+    }, on)
     window.addEventListener("blur", () => (this.away = performance.now()), on)
     window.addEventListener("focus", () => {
       // Back after a while? It noticed.
@@ -379,13 +385,14 @@ export class Stage {
     const t0 = performance.now()
     // A slow graphics chip gets fewer dots rather than a stutter.
     const gap = now - this.last
-    if (gap < 40 && !this.wasNapping) this.pace += (gap - this.pace) * 0.03
+    if (gap < 60 && !this.wasNapping) this.pace += (gap - this.pace) * 0.03
     if (this.pace > 22 && this.fine > 1) {
       this.fine -= 0.5
       this.pace = 16
     }
     this.look()
-    this.owed += Math.min(0.15, Math.max(0, (now - this.last) / 1000))
+    // Long enough for the slowest beat (280 ms asleep), or sleepers would live in slow motion.
+    this.owed += Math.min(0.32, Math.max(0, (now - this.last) / 1000))
     this.last = now
     const n = Math.floor(this.owed / STEP)
     this.owed -= n * STEP
@@ -398,7 +405,7 @@ export class Stage {
     const calmLevel = getCalmLevel()
     const sleeping = act?.name === "sleep" && Math.abs(body.v[0]) < 1 && !mote && !this.fx.busy
     const tier = sleeping ? "sleep" : this.lively ? "lively" : "idle"
-    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held })
+    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held, power: this.fx.vivid || !!this.mind.chute })
     if (delayMs > 0) {
       this.napping = true
       this.nap = setTimeout(() => {

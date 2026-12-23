@@ -1,4 +1,5 @@
 /** Light, dust and shadow around the animal, on a plain 2D canvas. */
+import { inSmallSteps } from "../motionStyle"
 import type { Chute } from "./cloth"
 import { clamp, dot as along, norm, type V3 } from "./math"
 import type { Fx, Mind, Mote } from "./mind"
@@ -83,8 +84,15 @@ export class Effects {
   get busy() {
     return this.bits.length > 0
   }
+  /** Fire, ink and the like: worth every picture, even in stop-motion. */
+  get vivid() {
+    return this.bits.some((b) => b.kind === "fire" || b.kind === "ink" || b.kind === "burst")
+  }
 
   step(dt: number) {
+    inSmallSteps(dt, (h) => this.move(h))
+  }
+  private move(dt: number) {
     for (const b of this.bits) {
       b.age += dt
       const drag = Math.exp(-(b.kind === "burst" ? 2.4 : b.kind === "ink" || b.kind === "dust" ? 4 : b.kind === "fire" ? 2 : 0.4) * dt)
