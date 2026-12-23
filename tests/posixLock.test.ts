@@ -45,7 +45,8 @@ describe('the rules for a lock', () => {
 
 /** Every attack runs twice: without the lock it must work, or "blocked" would prove nothing. */
 describe.runIf(canLock)('locked commands on macOS and Linux', () => {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'otto-plock-')));
+  // Not os.tmpdir(): on macOS that is so long that a socket in here would pass the limit of 104 letters.
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(canLock ? '/tmp' : os.tmpdir(), 'otto-plock-')));
   const ws = path.join(base, "my (pro)ject's");
   const outside = path.join(base, 'outside');
   const data = path.join(base, 'data');
