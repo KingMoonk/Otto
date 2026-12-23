@@ -45,7 +45,7 @@ const MAX_OUTPUT = 12_000;
  * stop_process tools, so a GUI or server does not block (or get killed by) run_shell's timeout.
  */
 export class ProcessManager {
-  private procs = new Map<string, { rec: ManagedProcess; child: ChildProcessWithoutNullStreams }>();
+  private procs = new Map<string, { rec: ManagedProcess; child: ChildProcessWithoutNullStreams; locked: boolean }>();
   private seq = 0;
 
   /** With a locked policy, `prepareCommands` must have finished first. */
@@ -71,7 +71,7 @@ export class ProcessManager {
     child.on('exit', (code) => {
       rec.exitCode = code ?? 0;
     });
-    this.procs.set(id, { rec, child });
+    this.procs.set(id, { rec, child, locked: isWin && launch.exe !== exe });
     return rec;
   }
 
@@ -86,8 +86,16 @@ export class ProcessManager {
   stop(id: string): boolean {
     const p = this.procs.get(String(id || '').trim());
     if (!p) return false;
-    if (p.rec.exitCode === null) killProcessTree(p.child);
+    if (p.rec.exitCode === null && !this.endLocked(p)) killProcessTree(p.child);
     return true;
+  }
+
+  /**
+   * A locked command lives in a job that Windows ends together with the lock helper, so ending the
+   * helper is enough. taskkill has to list every process first and can time out on a busy PC.
+   */
+  private endLocked(p: { child: ChildProcessWithoutNullStreams; locked: boolean }): boolean {
+    return p.locked && p.child.kill();
   }
 
   /**
@@ -96,7 +104,7 @@ export class ProcessManager {
    */
   stopAll(): void {
     for (const p of this.procs.values()) {
-      if (p.rec.exitCode !== null) continue;
+      if (p.rec.exitCode !== null || this.endLocked(p)) continue;
       if (os.platform() === 'win32' && p.child.pid) {
         try {
           execFileSync('taskkill', ['/PID', String(p.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 8000 });
