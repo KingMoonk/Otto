@@ -29,6 +29,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Check that commands can be locked to a folder
+        run: |
+          sudo apt-get install -y bubblewrap
+          npx vitest run tests/posixLock.test.ts tests/commandLock.test.ts
+
       - name: Build web and Electron
         run: npm run build
 

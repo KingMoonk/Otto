@@ -536,23 +536,26 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
               </div>
             </section>
 
-            {/Windows/i.test(navigator.userAgent) && (
-              <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 space-y-1.5 text-xs">
-                <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={config.safety.lockCommands === true}
-                    onChange={(e) => void updateConfig((c) => ({ ...c, safety: { ...c.safety, lockCommands: e.target.checked } }))}
-                    className="accent-rose-500"
-                  />
-                  <span>Lock commands to the project folder</span>
-                  <StageBadge stage="preview" />
-                </label>
-                <p className="text-[11px] text-slate-400">
-                  Windows stops Otto's commands from changing anything outside your project. They can still read files and use the internet, but cannot commit to Git or install programs globally. The first command in a big project takes a few seconds longer, and programs built in the project stay limited while this is on.
-                </p>
-              </section>
-            )}
+            <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 space-y-1.5 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={config.safety.lockCommands === true}
+                  onChange={(e) => void updateConfig((c) => ({ ...c, safety: { ...c.safety, lockCommands: e.target.checked } }))}
+                  className="accent-rose-500"
+                />
+                <span>Lock commands to the project folder</span>
+                <StageBadge stage="preview" />
+              </label>
+              <p className="text-[11px] text-slate-400">
+                Your system stops Otto's commands from changing anything outside your project. They can still read files and use the internet, but cannot commit to Git or install programs globally.{' '}
+                {/Windows/i.test(navigator.userAgent)
+                  ? 'The first command in a big project takes a few seconds longer, and programs built in the project stay limited while this is on.'
+                  : /Linux/i.test(navigator.userAgent)
+                    ? 'This needs the bubblewrap package. Programs the commands start cannot open windows while this is on.'
+                    : 'Programs that make their own sandbox, such as Chrome or swift build, may not start while this is on.'}
+              </p>
+            </section>
 
             {/* Secrets */}
             <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 space-y-1.5 text-xs">

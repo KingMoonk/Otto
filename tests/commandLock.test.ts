@@ -38,10 +38,6 @@ describe('when the lock cannot be applied', () => {
     const res = await new ShellManager().runOneShot('echo ran', ws, 20_000, undefined, { workspace: '', lock: true });
     expect(res).toMatchObject({ exitCode: 125, stdout: '' });
   });
-
-  it.skipIf(isWin)('says that it needs Windows', async () => {
-    await expect(prepareCommands(policy)).rejects.toThrow('only works on Windows');
-  });
 });
 
 describe('Otto\'s own tools while commands are locked', () => {
@@ -77,6 +73,8 @@ describe('Otto\'s own tools while commands are locked', () => {
 
 it('explains a refusal only when the lock is on', () => {
   expect(lockHint("fatal: Unable to create '.git/index.lock': Permission denied", policy)).toContain('locked to the project folder');
+  expect(lockHint("touch: cannot touch '/etc/x': Read-only file system", policy)).toContain('locked to the project folder');
+  expect(lockHint('mktemp: mkstemp failed on /var/folders/x/T/tmp.a: Operation not permitted', policy)).toContain('$TMPDIR/');
   expect(lockHint('Access to the path is denied', { workspace: ws })).toBe('');
   expect(lockHint('all good', policy)).toBe('');
 });
