@@ -1232,7 +1232,7 @@ function computeImpactAnticipation(
  *
  * - Pixel-exact Range.getClientRects() text-line collision (falls cleanly into empty background air!)
  * - Solid-only web anchors (text, UI buttons, panel dividers, walls, ceiling — NEVER blank background!)
- * - Spider-Man pendulum grapple + apex vaults + Verlet rope stretch, stress vibration, sparks & two-half SNAP!
+ * - Web pendulum grapple + apex vaults + Verlet rope stretch, stress vibration, sparks & two-half SNAP!
  * - Interactive grab-rescue webs when dragged, last-second fall-catch weight-snap,
  *   and persistent detached mini-desk + laptop web-pull + green dotted dither vanish when dragged off its computer!
  */
@@ -1738,7 +1738,7 @@ export const RoamSpiderOverlay: React.FC = () => {
     });
   }, []);
 
-  /** Launch an acrobatic Spider-Man pendulum swing to a real solid UI/text/divider anchor (never shooting through solid dividers!) */
+  /** Launch an acrobatic web pendulum swing to a real solid UI/text/divider anchor (never shooting through solid dividers!) */
   const launchAcrobaticSwing = useCallback(
     (preferDirX = 0, chains = 0): boolean => {
       const p = physRef.current;
@@ -1814,7 +1814,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         p.vy = -90;
         return true;
       }
-      // Give Otto an acrobatic vault kick perpendicular to the silk so it swings like Spider-Man!
+      // Give Otto an acrobatic vault kick perpendicular to the silk for a wide pendulum swing!
       const dx = anchor.x - p.x;
       const swingSide = Math.sign(dx) || (preferDirX || (Math.random() < 0.5 ? 1 : -1));
       p.vx = swingSide * (175 + Math.random() * 110);
@@ -5174,7 +5174,7 @@ export const RoamSpiderOverlay: React.FC = () => {
           p.nextDecisionAt = nowDate + 3600 + Math.random() * 3400;
         }
       } else if (st.active && (st.active.mode === 'swing' || st.active.mode === 'fallCatch')) {
-        // ---- ACROBATIC SPIDER-MAN PENDULUM SWING & CALCULATED FALL-CATCH / WEIGHT-SNAP PHYSICS! ----
+        // ---- ACROBATIC WEB PENDULUM SWING & CALCULATED FALL-CATCH / WEIGHT-SNAP PHYSICS! ----
         const silk = st.active;
         const dxA = silk.anchorX - p.x;
         const dyA = silk.anchorY - p.y;
@@ -5371,13 +5371,13 @@ export const RoamSpiderOverlay: React.FC = () => {
               snapActiveSilk(true);
             }
             p.surface = 'air';
-            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.8);
+            brainRef.current?.recordSkillOutcome('web_swing', 0.8);
           } else if (elapsedMs > 780 || (p.vy < 45 && elapsedMs > 280)) {
             // Smooth calculated fall brake complete! Release gracefully onto landing trajectory
             st.active = null;
             p.surface = 'air';
             p.vy = Math.min(p.vy, 95);
-            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.9);
+            brainRef.current?.recordSkillOutcome('web_swing', 0.9);
           }
         } else if (reel && st.active) {
           const mounted = reel.phase === 'in' && reel.mount !== 'none' && distA < 30;
@@ -5429,7 +5429,7 @@ export const RoamSpiderOverlay: React.FC = () => {
               applyImpactShock(0.22, 0, -1);
               startCuriousPause(1600);
               p.nextDecisionAt = Date.now() + 2600 + Math.random() * 2000;
-              brainRef.current?.recordSkillOutcome('spiderman_swing', 0.95);
+              brainRef.current?.recordSkillOutcome('web_swing', 0.95);
             }
           } else if (lowered || elapsedMs > silk.maxDurationMs) {
             // Back down (or out of time): let go of the line and drop the last bit.
@@ -5438,10 +5438,10 @@ export const RoamSpiderOverlay: React.FC = () => {
             p.vy = Math.min(p.vy, 60);
             p.fallStartY = p.y;
             p.fallCatchAttempted = true;
-            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.85);
+            brainRef.current?.recordSkillOutcome('web_swing', 0.85);
           }
         } else {
-          const swingMastery = brainRef.current?.getMastery('spiderman_swing') ?? 0.2;
+          const swingMastery = brainRef.current?.getMastery('web_swing') ?? 0.2;
           const pastApex = elapsedMs > 500 && p.vy < -60 && Math.abs(p.vx) > 90;
           if (pastApex || distA < 42 || elapsedMs > silk.maxDurationMs) {
             st.active = null;
@@ -5451,8 +5451,8 @@ export const RoamSpiderOverlay: React.FC = () => {
             p.angVel = Math.sign(p.vx || 1) * (320 + swingMastery * 160);
             p.fallStartY = p.y;
             p.fallCatchAttempted = false;
-            brainRef.current?.recordSkillOutcome('spiderman_swing', 0.9);
-            // Higher learned swing mastery unlocks smoother chained 2-swing Spider-Man traversals!
+            brainRef.current?.recordSkillOutcome('web_swing', 0.9);
+            // Higher learned swing mastery unlocks smoother chained 2-swing traversals!
             const chainChance = 0.28 + swingMastery * 0.42;
             if (
               !calm &&
@@ -6413,7 +6413,7 @@ export const RoamSpiderOverlay: React.FC = () => {
               } else {
                 p.nextDecisionAt = nowDate + 2000;
               }
-            } else if (chosenSkill === 'spiderman_swing' && canSwing) {
+            } else if (chosenSkill === 'web_swing' && canSwing) {
               const prefDir = p.x > window.innerWidth * 0.5 ? -1 : 1;
               if (!launchAcrobaticSwing(prefDir, 0)) {
                 p.nextDecisionAt = nowDate + 2200;
@@ -7038,7 +7038,7 @@ export const RoamSpiderOverlay: React.FC = () => {
 
       if (!p.grabbed) applyAnticsLook(ants, p);
 
-      // ---- POPULATE AAA VISUAL & GAME-FEEL JUICE SIGNALS (Emotions, Omnidroid Tuck, Rim Light, Scan Cone, Grooming!) ----
+      // ---- POPULATE AAA VISUAL & GAME-FEEL JUICE SIGNALS (Emotions, Sphere Tuck, Rim Light, Scan Cone, Grooming!) ----
       const j = juiceRef.current;
       const isFiringNow = now < p.fireUntil && !p.grabbed && !p.sleeping;
       const isSprintingNow =
@@ -7524,7 +7524,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         releaseSpeed = Math.hypot(rawVx, rawVy);
       }
 
-      // If Otto still had elastic rescue strands clinging tight when you let go gently -> SLINGSHOT back into a Spider-Man swing!!
+      // If Otto still had elastic rescue strands clinging tight when you let go gently -> SLINGSHOT back into a web swing!
       if (st.rescueStrands.length > 0 && releaseSpeed < 380) {
         // Compute elastic slingshot impulse from all stretched rescue strands!
         let slingVx = rawVx * 0.4;
@@ -7537,7 +7537,7 @@ export const RoamSpiderOverlay: React.FC = () => {
           slingVx += (dx / d) * stretch * 5.2;
           slingVy += (dy / d) * stretch * 5.2;
         }
-        // Keep the highest-anchored strand as an active Spider-Man swing and release the extra strands cleanly!
+        // Keep the highest-anchored strand as an active web swing and release the extra strands cleanly!
         st.rescueStrands.sort((a, b) => a.anchorY - b.anchorY);
         const primary = st.rescueStrands[0];
         for (let i = 1; i < st.rescueStrands.length; i++) {
