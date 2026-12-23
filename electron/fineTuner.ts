@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { stopTree } from './stopTree';
 import type {
   AgentConfig,
   FineTuneCheck,
@@ -207,7 +208,7 @@ function run(
 function killTree(child: ChildProcess): void {
   if (!child.pid || child.exitCode !== null) return;
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    void stopTree(child.pid);
   } else {
     child.kill('SIGTERM');
   }

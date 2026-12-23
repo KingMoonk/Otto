@@ -7,6 +7,7 @@
 //! - `controls <pid> [window_handle]` (Windows only)
 //! - `os <key|list-windows|window|minimize-all> ...` (Windows only)
 //! - `orphans <parent_pid> [since_filetime_utc]` (Windows only)
+//! - `stop <pid>`: end a program and everything it started (Windows only)
 //! - `lock ... -- <command>` / `mark <dir>` / `unlock <dir>`: run a command that can only write to given folders (Windows only)
 
 #[cfg(windows)]
@@ -81,6 +82,13 @@ fn main() {
         "orphans" => {
             if let Err(e) = win32::cmd_orphans(&args[1..]) {
                 eprintln!("orphans error: {e}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(windows)]
+        "stop" => {
+            if let Err(e) = win32::cmd_stop(&args[1..]) {
+                eprintln!("stop error: {e}");
                 std::process::exit(1);
             }
         }

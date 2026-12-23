@@ -22,6 +22,8 @@ type LPARAM = isize;
 const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
 const TH32CS_SNAPPROCESS: DWORD = 0x0000_0002;
 const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
+const PROCESS_TERMINATE: DWORD = 0x0001;
+const SYNCHRONIZE: DWORD = 0x0010_0000;
 const PW_RENDERFULLCONTENT: UINT = 2;
 const DIB_RGB_COLORS: UINT = 0;
 const BI_RGB: DWORD = 0;
@@ -166,6 +168,8 @@ extern "system" {
     fn CloseHandle(h_object: HANDLE) -> BOOL;
     fn GetTickCount() -> DWORD;
     fn GetCurrentThreadId() -> DWORD;
+    fn TerminateProcess(h_process: HANDLE, u_exit_code: UINT) -> BOOL;
+    fn WaitForSingleObject(h_handle: HANDLE, dw_milliseconds: DWORD) -> DWORD;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: *mut u16, lpdw_size: *mut DWORD) -> BOOL;
     fn GetProcessTimes(
@@ -1643,6 +1647,99 @@ pub fn cmd_os(args: &[String]) -> Result<(), String> {
         }
         other => Err(format!("unknown os subcommand: {other}")),
     }
+}
+
+/// A process to end. The open handle also keeps Windows from giving its number to another program.
+struct Doomed {
+    pid: DWORD,
+    handle: HANDLE,
+    created: u64,
+}
+
+impl Doomed {
+    fn open(pid: DWORD) -> Option<Doomed> {
+        if pid <= 4 || pid == std::process::id() {
+            return None;
+        }
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let (mut made, mut exit_t, mut kern, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+            if GetProcessTimes(handle, &mut made, &mut exit_t, &mut kern, &mut user) == 0 {
+                CloseHandle(handle);
+                return None;
+            }
+            Some(Doomed { pid, handle, created: ((made.dw_high_date_time as u64) << 32) | made.dw_low_date_time as u64 })
+        }
+    }
+}
+
+impl Drop for Doomed {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+/// Every running process with the number of the one that started it.
+fn all_parents() -> Vec<(DWORD, DWORD)> {
+    let mut out = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return out;
+        }
+        let mut entry: PROCESSENTRY32W = zeroed();
+        entry.dw_size = size_of::<PROCESSENTRY32W>() as DWORD;
+        let mut more = Process32FirstW(snap, &mut entry) != 0;
+        while more {
+            out.push((entry.th32_process_id, entry.th32_parent_process_id));
+            more = Process32NextW(snap, &mut entry) != 0;
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
+/// `otto-helper stop <pid>`: ends a program and everything it started, and waits until they are gone.
+/// taskkill asks a Windows service for the list first, which can refuse ("Call cancelled") on a busy PC.
+pub fn cmd_stop(args: &[String]) -> Result<(), String> {
+    let pid: DWORD = args.first().and_then(|s| s.parse().ok()).ok_or("usage: stop <pid>")?;
+    let mut tree = vec![Doomed::open(pid).ok_or_else(|| format!("cannot open process {pid}"))?];
+    let mut ended = 0;
+    // Again until nothing new turns up: a program may start another just before it ends.
+    while ended < tree.len() {
+        for p in &tree[ended..] {
+            unsafe {
+                TerminateProcess(p.handle, 1);
+            }
+        }
+        ended = tree.len();
+        let all = all_parents();
+        let mut i = 0;
+        while i < tree.len() {
+            let (pid, created) = (tree[i].pid, tree[i].created);
+            for &(child, parent) in &all {
+                if parent != pid || tree.iter().any(|p| p.pid == child) {
+                    continue;
+                }
+                // Older than its parent: that number belonged to another program back then.
+                if let Some(found) = Doomed::open(child).filter(|c| c.created >= created) {
+                    tree.push(found);
+                }
+            }
+            i += 1;
+        }
+    }
+    let left = tree.iter().filter(|p| unsafe { WaitForSingleObject(p.handle, 2000) } != 0).count();
+    if left > 0 {
+        return Err(format!("{left} of {} did not end", tree.len()));
+    }
+    println!("OK {}", tree.len());
+    Ok(())
 }
 
 /// Native Win32 orphan child lookup: `orphans <parent_pid> [since_filetime_utc]`.

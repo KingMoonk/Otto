@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ShellOutputEvent } from '../shared/types';
 import { runNativeOrphans } from './nativeHelper';
+import { stopTree, stopTreeSync } from './stopTree';
 import { launchFor, prepareCommands, type CommandPolicy } from './commandLock';
 
 interface ShellSession {
@@ -89,11 +90,7 @@ export function killOrphanedChildren(parentPid: number, startedAtMs?: number): n
     );
     const pids = out.split(/\s+/).map(Number).filter((n) => n > 0);
     for (const child of pids) {
-      try {
-        execFileSync('taskkill', ['/PID', String(child), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10000 });
-      } catch {
-        // already gone
-      }
+      stopTreeSync(child);
     }
     return pids.length;
   } catch {
@@ -101,17 +98,9 @@ export function killOrphanedChildren(parentPid: number, startedAtMs?: number): n
   }
 }
 
-function killPidsAsync(pids: number[]): Promise<number> {
-  if (pids.length === 0) return Promise.resolve(0);
-  return new Promise((resolve) => {
-    let remaining = pids.length;
-    for (const child of pids) {
-      execFile('taskkill', ['/PID', String(child), '/T', '/F'], { windowsHide: true, timeout: 10000 }, () => {
-        remaining -= 1;
-        if (remaining === 0) resolve(pids.length);
-      });
-    }
-  });
+async function killPidsAsync(pids: number[]): Promise<number> {
+  await Promise.all(pids.map(stopTree));
+  return pids.length;
 }
 
 /** Non-blocking variant of `killOrphanedChildren` so main-process IPC/UI never stalls on WMI/CIM. */
@@ -171,25 +160,7 @@ export function killProcessTree(proc: ChildProcess | null | undefined, signal: N
   if (!proc || proc.pid === undefined || proc.exitCode !== null) return;
   const pid = proc.pid;
   if (os.platform() === 'win32') {
-    try {
-      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        stdio: 'ignore',
-      });
-      killer.on('error', () => {
-        try {
-          proc.kill();
-        } catch {
-          // ignore
-        }
-      });
-    } catch {
-      try {
-        proc.kill();
-      } catch {
-        // ignore
-      }
-    }
+    void stopTree(pid);
     return;
   }
   try {

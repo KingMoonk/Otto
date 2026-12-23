@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { listFiles } from './tasks.mjs';
 
 /** Folders that tools create on their own; they are not edits to the project. */
@@ -111,7 +112,19 @@ function killTree(pid) {
   return new Promise((resolve) => {
     if (!pid) return resolve();
     if (process.platform === 'win32') {
-      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15_000 }, () => resolve());
+      // taskkill can fail with "Call cancelled" on a busy PC, and a program left running keeps its folder locked.
+      const helper = fileURLToPath(new URL('../../build/otto-helper.exe', import.meta.url));
+      execFile(helper, ['stop', String(pid)], { windowsHide: true, timeout: 15_000 }, (failed) => {
+        if (!failed) return resolve();
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15_000 }, (refused) => {
+          try {
+            if (refused) process.kill(pid);
+          } catch {
+            // already gone
+          }
+          resolve();
+        });
+      });
       return;
     }
     try {

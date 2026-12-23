@@ -1,6 +1,7 @@
-import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { stopTreeSync } from './stopTree';
 import { buildPowerShellArgs, childEnv, killProcessTree, translateForPowerShell } from './shellManager';
 import { psHost } from './psHost';
 import { PROC_TYPES } from './winTypes';
@@ -92,7 +93,7 @@ export class ProcessManager {
 
   /**
    * A locked command lives in a job that Windows ends together with the lock helper, so ending the
-   * helper is enough. taskkill has to list every process first and can time out on a busy PC.
+   * helper is enough.
    */
   private endLocked(p: { child: ChildProcessWithoutNullStreams; locked: boolean }): boolean {
     return p.locked && p.child.kill();
@@ -100,18 +101,14 @@ export class ProcessManager {
 
   /**
    * Stops every program still running. Synchronous on Windows: it runs during app/CLI shutdown, and
-   * a fire-and-forget taskkill dies with the exiting parent before it gets to kill anything.
+   * a fire-and-forget stop dies with the exiting parent before it gets to kill anything.
    */
   stopAll(): void {
     for (const p of this.procs.values()) {
       if (p.rec.exitCode !== null || this.endLocked(p)) continue;
       if (os.platform() === 'win32' && p.child.pid) {
-        try {
-          execFileSync('taskkill', ['/PID', String(p.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 8000 });
-          continue;
-        } catch {
-          // fall through to the async kill
-        }
+        stopTreeSync(p.child.pid);
+        continue;
       }
       killProcessTree(p.child);
     }

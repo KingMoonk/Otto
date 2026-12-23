@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import {
   runNativeOs,
   runNativeWindows,
 } from '../electron/nativeHelper';
+import { stopTree, stopTreeSync } from '../electron/stopTree';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-native-'));
 afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -75,4 +77,45 @@ describe('Rust native helper (otto-helper)', () => {
     const none = await runNativeOrphans(999_999_999);
     expect(none).toEqual([]);
   }, 15_000);
+});
+
+describe('stopping a program with everything it started', () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** A program that starts one, which starts another. Resolves with all three process numbers. */
+  const family = async () => {
+    const leaf = 'console.log(process.pid);setInterval(()=>{},1e3)';
+    const start = (code: string) => `console.log(process.pid);require('child_process').spawn(process.execPath,['-e',${JSON.stringify(code)}],{stdio:'inherit'});setInterval(()=>{},1e3)`;
+    const child = spawn(process.execPath, ['-e', start(start(leaf))], { windowsHide: true });
+    let out = '';
+    await new Promise<void>((resolve) => child.stdout.on('data', (d) => (out += d).trim().split(/\s+/).length === 3 && resolve()));
+    return { child, pids: out.trim().split(/\s+/).map(Number) };
+  };
+
+  for (const [name, stop] of [['stopTree', stopTree], ['stopTreeSync', async (pid: number) => stopTreeSync(pid)]] as const) {
+    it.runIf(os.platform() === 'win32')(`${name} ends all of them and nothing else`, async () => {
+      const [mine, other] = await Promise.all([family(), family()]);
+      try {
+        await stop(mine.child.pid!);
+        expect(mine.pids.filter(alive)).toEqual([]);
+        expect(other.pids.filter(alive)).toEqual(other.pids);
+      } finally {
+        await stopTree(other.child.pid!);
+      }
+      expect(other.pids.filter(alive)).toEqual([]);
+    }, 30_000);
+  }
+
+  it.runIf(os.platform() === 'win32')('the helper says so when there is nothing to stop', () => {
+    const helper = findNativeHelper()!;
+    expect(spawnSync(helper, ['stop', '999999999']).status).toBe(1);
+    expect(spawnSync(helper, ['stop', '0']).status).toBe(1);
+    expect(spawnSync(helper, ['stop']).status).toBe(1);
+  });
 });
