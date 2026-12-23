@@ -8,6 +8,7 @@
  * window catches whoever misses the box.
  */
 import { getCalmLevel } from "../calm"
+import { motionFrameDelayMs } from "../motionStyle"
 import { Effects } from "./effects"
 import { BASE, FLOOR, type Land } from "./land"
 import type { V3 } from "./math"
@@ -75,7 +76,24 @@ export class Stage {
   private spots: Spot[] = []
   private stale = true
   private scanned = 0
-  private readonly eyes = new MutationObserver(() => (this.stale = true))
+  private readonly eyes = new MutationObserver((records) => {
+    for (let i = 0; i < records.length; i++) {
+      const t = records[i].target
+      const el = t.nodeType === 1 ? (t as Element) : t.parentElement
+      if (
+        el &&
+        (el === document.documentElement ||
+          el === document.body ||
+          el.closest("[data-spider-ui],[data-otto-decor],[data-otto-composer]"))
+      ) {
+        continue
+      }
+      this.stale = true
+      return
+    }
+  })
+  private lastGlTransform = ""
+  private lastFxTransform = ""
   private word: Range | null = null
   /** The box it lives on, and its top edge as of this frame. */
   private host: HTMLElement | null = null
@@ -114,6 +132,18 @@ export class Stage {
       // Back after a while? It noticed.
       if (this.away && performance.now() - this.away > 180_000 && this.running) this.cue("open")
       this.away = 0
+    }, on)
+    document.addEventListener("visibilitychange", () => {
+      if (!this.running || still()) return
+      if (document.hidden) {
+        cancelAnimationFrame(this.raf)
+        this.raf = 0
+        clearTimeout(this.nap)
+        this.napping = false
+      } else if (!this.raf && !this.napping) {
+        this.last = performance.now()
+        this.raf = requestAnimationFrame(this.frame)
+      }
     }, on)
     for (const e of ["scroll", "resize", "transitionend", "animationend"]) window.addEventListener(e, () => (this.stale = true), { ...on, capture: true, passive: true })
     this.eyes.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "open", "data-state"] })
@@ -315,21 +345,23 @@ export class Stage {
     this.running = true
     this.last = performance.now()
     if (still()) this.still()
-    else this.raf = requestAnimationFrame(this.frame)
+    else if (!document.hidden) this.raf = requestAnimationFrame(this.frame)
   }
   pause() {
     this.running = false
     cancelAnimationFrame(this.raf)
+    this.raf = 0
     clearTimeout(this.nap)
+    this.napping = false
   }
   /** Something happened, so do not wait out the slow beat of a sleeper. */
   private rouse() {
-    if (!this.napping || this.roused) return
+    if (!this.napping || this.roused || !this.running || document.hidden || still()) return
     this.roused = true
     clearTimeout(this.nap)
-    this.raf = requestAnimationFrame(this.frame)
+    this.napping = false
+    if (!this.raf) this.raf = requestAnimationFrame(this.frame)
   }
-  private odd = false
   private get lively() {
     const { act, body, mote, held } = this.mind
     return held || !!mote || this.fx.busy || !["look", "sit", "sleep", "watch"].includes(act?.name ?? "") || Math.hypot(body.v[0], body.v[1]) > 8
@@ -339,37 +371,43 @@ export class Stage {
   private roused = false
 
   private readonly frame = (now: number) => {
-    if (!this.running) return
+    this.raf = 0
+    if (!this.running || document.hidden || still()) return
     this.wasNapping = this.napping
     this.roused = false
     this.napping = false
     const t0 = performance.now()
     // A slow graphics chip gets fewer dots rather than a stutter.
     const gap = now - this.last
-    if (gap < 60 && !this.wasNapping) this.pace += (gap - this.pace) * 0.03
+    if (gap < 40 && !this.wasNapping) this.pace += (gap - this.pace) * 0.03
     if (this.pace > 22 && this.fine > 1) {
       this.fine -= 0.5
       this.pace = 16
     }
     this.look()
-    this.owed += Math.min(0.1, Math.max(0, (now - this.last) / 1000))
+    this.owed += Math.min(0.15, Math.max(0, (now - this.last) / 1000))
     this.last = now
     const n = Math.floor(this.owed / STEP)
     this.owed -= n * STEP
     if (this.edge) {
       if (n) this.live(n)
-      // Sitting around looks just as smooth at half the pictures.
-      this.odd = !this.odd
-      if (this.odd || this.lively) this.draw()
+      this.draw()
     }
     this.ms += (performance.now() - t0 - this.ms) * 0.05
-    const { act, body, mote } = this.mind
-    // Asleep it only breathes, and that takes far fewer pictures. The same goes for an app nobody uses.
-    const slow = (act?.name === "sleep" && Math.abs(body.v[0]) < 1 && !mote && !this.fx.busy) || (getCalmLevel() === 2 && !this.lively)
-    if (slow) {
+    const { act, body, mote, held } = this.mind
+    const calmLevel = getCalmLevel()
+    const sleeping = act?.name === "sleep" && Math.abs(body.v[0]) < 1 && !mote && !this.fx.busy
+    const tier = sleeping ? "sleep" : this.lively ? "lively" : "idle"
+    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held })
+    if (delayMs > 0) {
       this.napping = true
-      this.nap = setTimeout(() => (this.raf = requestAnimationFrame(this.frame)), 70)
-    } else this.raf = requestAnimationFrame(this.frame)
+      this.nap = setTimeout(() => {
+        if (!this.running || document.hidden || still() || this.raf) return
+        this.raf = requestAnimationFrame(this.frame)
+      }, delayMs)
+    } else {
+      this.raf = requestAnimationFrame(this.frame)
+    }
   }
 
   private live(n: number) {
@@ -443,20 +481,42 @@ export class Stage {
       }
     }
 
-    // Light and shadow, all over the page above the box.
-    const [w, h] = [Math.round(innerWidth * dpr), Math.round(Math.min(innerHeight, Math.max(r.top + DOWN, page(ground) + DOWN)) * dpr)]
+    // Light and shadow: when only the ground shadow/glow under feet is visible, use a compact positioned
+    // canvas instead of clearing & compositing a full-screen 1440x800+ texture every frame (pixel-identical!).
+    const wideFx = this.fx.busy || !!mind.thread || !!mind.lift || !!mind.chute || !!mind.mote
+    let fxLeft = 0
+    let fxTop = 0
+    let w: number
+    let h: number
+    if (wideFx) {
+      w = Math.round(innerWidth * dpr)
+      h = Math.round(Math.min(innerHeight, Math.max(r.top + DOWN, page(ground) + DOWN)) * dpr)
+    } else {
+      const boxW = Math.max(180, Math.ceil(body.size.half * k * 4.8))
+      const boxH = Math.max(40, Math.ceil(14 * k) + 8)
+      fxLeft = Math.round(body.at[0] * k - boxW / 2)
+      fxTop = Math.round(page(mind.world.ground) - 4)
+      w = Math.round(boxW * dpr)
+      h = Math.round(boxH * dpr)
+    }
     if (f.width !== w || f.height !== h) {
       ;[f.width, f.height] = [w, h]
       f.style.width = `${w / dpr}px`
       f.style.height = `${h / dpr}px`
+      this.stained = false
+    }
+    const nextFxTransform = wideFx ? "" : `translate3d(${fxLeft}px, ${fxTop}px, 0)`
+    if (nextFxTransform !== this.lastFxTransform) {
+      this.lastFxTransform = nextFxTransform
+      f.style.transform = nextFxTransform
     }
     if (this.stained) c.clearRect(0, 0, w, h)
     this.stained = true
     this.fx.draw(
       c,
       mind,
-      (x) => x * k * dpr,
-      (y) => page(y) * dpr,
+      (x) => (x * k - fxLeft) * dpr,
+      (y) => (page(y) - fxTop) * dpr,
       k * dpr,
     )
 
@@ -473,7 +533,11 @@ export class Stage {
     // On its feet the picture stays put; only a leap takes it along.
     const lift = Math.max(0, (body.at[1] - ground) * k - 60)
     const bottom = Math.round(page(ground) - lift) + 40
-    g.style.transform = `translate(${left}px, ${bottom - VIEW.h}px)`
+    const nextGlTransform = `translate3d(${left}px, ${bottom - VIEW.h}px, 0)`
+    if (nextGlTransform !== this.lastGlTransform) {
+      this.lastGlTransform = nextGlTransform
+      g.style.transform = nextGlTransform
+    }
     model.begin([body.at[0], ground, 0])
     this.sp.draw(model, body, { wide: Math.min(1, mind.fear + (mind.act?.name === "chase" ? 0.4 : 0)) })
     renderer.clear()

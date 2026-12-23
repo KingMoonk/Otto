@@ -779,6 +779,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'data-animations',
       config?.animationsEnabled === false ? 'off' : 'on'
     );
+    root.setAttribute(
+      'data-motion',
+      config?.stopMotion === false ? 'smooth' : 'stop-motion'
+    );
 
     const uiFontMap: Record<string, string> = {
       inter: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
@@ -806,6 +810,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     config?.mascot,
     config?.uiDensity,
     config?.animationsEnabled,
+    config?.stopMotion,
     config?.uiFontFamily,
     config?.codeFontFamily,
     config?.uiFontSize,

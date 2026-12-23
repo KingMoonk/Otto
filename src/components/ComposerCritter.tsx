@@ -1,4 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
+import { motionFrameDelayMs } from '../lib/motionStyle';
 import {
   baseSceneForState,
   computeOrbTarget,
@@ -429,7 +430,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
         return;
       }
 
-      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      const dt = Math.min(0.12, Math.max(0.001, (now - last) / 1000));
       last = now;
       const t = now / 1000;
       if (geomDirty) {
@@ -577,7 +578,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
         Math.abs(pose.x) < 0.08 &&
         Math.abs(pose.y) < 0.08 &&
         orbs.every((o) => Math.abs(o.vx) < 2 && Math.abs(o.vy) < 2 && o.trail.length === 0);
-      scheduleNext(calm === 2 ? 120 : calm === 1 ? 32 : isCalmRest ? 34 : 0);
+      scheduleNext(motionFrameDelayMs({ tier: isCalmRest ? 'idle' : 'lively', calmLevel: calm }));
     };
 
     const drawStatic = () => {

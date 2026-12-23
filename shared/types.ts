@@ -1413,6 +1413,8 @@ export interface AgentConfig {
   codeFontFamily?: 'jetbrains' | 'cascadia' | 'fira' | 'consolas';
   uiFontSize?: number; // Base UI/text size in px (12 - 18, default 14)
   animationsEnabled?: boolean;
+  /** Crisp "animated on 3s" stop-motion cadence (~17fps lively, 10fps idle; smooth while dragging). Default true. */
+  stopMotion?: boolean;
   spiderEnabled?: boolean;
   /** Who keeps you company: 'otto' (the robot spider, default) or an animal id from shared/mascots.ts. */
   mascot?: string;

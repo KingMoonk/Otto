@@ -1,4 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
+import { isStopMotion, motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { SpiderActionStep, SpiderEmotion } from '../../shared/types';
@@ -3825,7 +3826,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       let nextStepDelay = calmLevel === 2 ? 120 : calmLevel === 1 ? 32 : 0;
       try {
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
-      const dt = Math.max(0, Math.min(0.034, (now - lastTs) / 1000));
+      const dt = Math.max(0, Math.min(isStopMotion() ? 0.068 : 0.034, (now - lastTs) / 1000));
       lastTs = now;
       const p = physRef.current;
       const st = silkStateRef.current;
@@ -7401,8 +7402,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         setMechState((prev) => (prev === nextState ? prev : nextState));
       }
 
-      if (
-        nextStepDelay === 0 &&
+      const isMotionlessOnFloor =
         allFeetSettled &&
         p.surface === 'floor' &&
         !p.grabbed &&
@@ -7418,11 +7418,9 @@ export const RoamSpiderOverlay: React.FC = () => {
         st.snapped.length === 0 &&
         st.particles.length === 0 &&
         !dronesBusy() &&
-        !anticsBusy(ants)
-      ) {
-        // Motionless on a floor with no active silk/VFX: pace via 34ms timer (~28fps) instead of empty 60Hz VSync.
-        nextStepDelay = 34;
-      }
+        !anticsBusy(ants);
+      const tier = p.sleeping && isMotionlessOnFloor ? 'sleep' : isMotionlessOnFloor ? 'idle' : 'lively';
+      nextStepDelay = motionFrameDelayMs({ tier, calmLevel, dragging: p.grabbed });
       } finally {
         scheduleStepNext(nextStepDelay);
       }

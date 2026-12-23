@@ -64,6 +64,8 @@ export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> 
     return () => {
       window.removeEventListener('input', typed, true);
       stage.current = null;
+      const win = window as unknown as { __ottoCompanion?: Stage };
+      if (win.__ottoCompanion === mine) delete win.__ottoCompanion;
       away();
     };
   }, []);

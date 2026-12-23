@@ -1,4 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
+import { motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useEffect, useRef } from 'react';
 import { shortRandomId } from '../../shared/randomId';
 import type { SpiderEmotion } from '../../shared/types';
@@ -568,7 +569,7 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
         grads = createMascotGradients(ctx, pal.eye);
       }
 
-      const dt = isStaticSnap ? 0.016 : Math.min(0.05, Math.max(0.004, (now - prevMs) / 1000));
+      const dt = isStaticSnap ? 0.016 : Math.min(0.11, Math.max(0.004, (now - prevMs) / 1000));
       prevMs = now;
       const elapsed = isStaticSnap ? 0 : (now - startMs) / 1000;
 
@@ -1408,8 +1409,8 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
             (brace.jawOpen || 0) < 0.02 &&
             (brace.scanCone || 0) < 0.02 &&
             (brace.rimGlow || 0) < 0.02));
-      // Use timer-paced wakeups when stationary or calm so Chromium skips empty 60Hz VSync commits.
-      const nextDelay = calm === 2 ? 120 : calm === 1 ? 32 : isCalmStationary ? 36 : 0;
+      const tier = curState === 'sleeping' ? 'sleep' : isCalmStationary ? 'idle' : 'lively';
+      const nextDelay = motionFrameDelayMs({ tier, calmLevel: calm, dragging: curState === 'grabbed' });
       scheduleNext(nextDelay);
     };
 

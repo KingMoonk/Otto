@@ -839,6 +839,16 @@
 [data-animations="off"] .composer-ghost-caret {
   animation: none !important;
 }
+/* Stop-motion mode: stepped cadence so Chromium does not wake the 60Hz GPU compositor for idle carets/LEDs. */
+[data-motion="stop-motion"] .composer-ghost-caret {
+  animation-timing-function: steps(2, end);
+}
+[data-motion="stop-motion"] .composer-led {
+  animation-timing-function: steps(4, end);
+}
+[data-motion="stop-motion"] .composer-scan-sheen {
+  animation-timing-function: steps(14, end);
+}
 @media (prefers-reduced-motion: reduce) {
   .composer-ghost-caret {
     animation: none !important;

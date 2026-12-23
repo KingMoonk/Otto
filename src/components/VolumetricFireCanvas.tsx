@@ -1,4 +1,5 @@
-import { createCalmGate } from '../lib/calm';
+import { createCalmGate, getCalmLevel } from '../lib/calm';
+import { isStopMotion, motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useEffect, useRef } from 'react';
 import { cavityHealFrac, chunkToWorld, type RipChunk, type RipDebris } from '../lib/terrainRip';
 import { advanceChannel, biteHeat, biteOpenFrac, createChannel, resetChannel, type BiteSpot } from '../lib/spiderAntics';
@@ -1470,9 +1471,34 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
     window.addEventListener('resize', onResize);
 
     let rafId = 0;
+    let paceTimer: ReturnType<typeof setTimeout> | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
     let lastTs = performance.now();
+
+    const cancelActiveFrame = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (paceTimer !== null) {
+        clearTimeout(paceTimer);
+        paceTimer = null;
+      }
+    };
+
+    const scheduleTick = () => {
+      if (disposed || rafId || paceTimer !== null) return;
+      const delayMs = motionFrameDelayMs({ tier: 'lively', calmLevel: getCalmLevel() });
+      if (delayMs <= 0) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        paceTimer = setTimeout(() => {
+          paceTimer = null;
+          if (!disposed && !rafId) rafId = requestAnimationFrame(tick);
+        }, delayMs);
+      }
+    };
 
     const hasPendingEmitterWork = (em: FireEmitterState): boolean =>
       em.active ||
@@ -1500,7 +1526,7 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
     };
 
     const wake = () => {
-      if (disposed || rafId) return;
+      if (disposed || rafId || paceTimer !== null) return;
       if (idleTimer !== null) {
         clearTimeout(idleTimer);
         idleTimer = null;
@@ -1940,10 +1966,10 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
       rafId = 0;
       if (disposed) return;
       // Re-arm first so an exception in one frame can never silently kill the effect loop.
-      rafId = requestAnimationFrame(tick);
+      scheduleTick();
       if (calmGate(now)) return;
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
-      const dt = Math.max(0, Math.min(0.033, (now - lastTs) / 1000));
+      const dt = Math.max(0, Math.min(isStopMotion() ? 0.072 : 0.033, (now - lastTs) / 1000));
       lastTs = now;
       const em = emitterRef.current;
 
@@ -2488,10 +2514,7 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
           canvas.style.display = 'none';
           canvasVisible = false;
         }
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
+        cancelActiveFrame();
         scheduleIdlePoll();
         return;
       }
@@ -3828,7 +3851,7 @@ export const VolumetricFireCanvas: React.FC<VolumetricFireCanvasProps> = React.m
     }
     return () => {
       disposed = true;
-      if (rafId) cancelAnimationFrame(rafId);
+      cancelActiveFrame();
       if (idleTimer !== null) clearTimeout(idleTimer);
       if (emitterRef.current.wake === wake) emitterRef.current.wake = undefined;
       window.removeEventListener('resize', onResize);

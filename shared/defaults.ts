@@ -1913,6 +1913,7 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
     codeFontFamily: 'jetbrains',
     uiFontSize: 14,
     animationsEnabled: true,
+    stopMotion: true,
     spiderEnabled: true,
     mascot: 'otto',
     previewFeatures: {},

@@ -1,4 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
+import { motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useEffect, useRef } from 'react';
 import type { CritterState } from './ComposerCritter';
 
@@ -286,7 +287,7 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
         scheduleNext(calm === 2 ? 110 : 28);
         return;
       }
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.min(0.12, (now - last) / 1000);
       last = now;
       if (geomDirty) {
         readGeom();
@@ -382,7 +383,7 @@ export const ComposerCircuitry: React.FC<{ state: CritterState; meter?: Composer
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      scheduleNext(calm === 2 ? 120 : calm === 1 ? 32 : 0);
+      scheduleNext(motionFrameDelayMs({ tier: 'lively', calmLevel: calm }));
     };
 
     const start = () => {

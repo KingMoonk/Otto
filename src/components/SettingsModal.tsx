@@ -985,6 +985,22 @@ export const SettingsModal: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="flex items-center justify-between p-3 rounded-xl bg-[#090d16] border border-zinc-800 cursor-pointer">
                     <div>
+                      <div className="font-medium text-zinc-200">Stop-Motion Style</div>
+                      <div className="text-[10px] text-zinc-500">
+                        Crisp animated-on-3s cadence (~17 fps lively, 10 fps idle; smooth while dragging) for lower CPU &amp; GPU use
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={config.stopMotion !== false}
+                      onChange={(e) =>
+                        void updateConfig((c) => ({ ...c, stopMotion: e.target.checked }))
+                      }
+                      className="accent-cyan-400"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-3 rounded-xl bg-[#090d16] border border-zinc-800 cursor-pointer">
+                    <div>
                       <div className="font-medium text-zinc-200">Reactive Glimmer &amp; Magma Effects</div>
                       <div className="text-[10px] text-zinc-500">
                         Situational green &amp; magma-flow dotted auras during thinking/editing
@@ -999,7 +1015,7 @@ export const SettingsModal: React.FC = () => {
                       className="accent-cyan-400"
                     />
                   </label>
-                  <label className="flex items-center justify-between p-3 rounded-xl bg-[#090d16] border border-zinc-800">
+                  <label className="sm:col-span-2 flex items-center justify-between p-3 rounded-xl bg-[#090d16] border border-zinc-800">
                     <div>
                       <div className="font-medium text-zinc-200">Interface Density</div>
                       <div className="text-[10px] text-zinc-500">Comfortable vs compact padding</div>
