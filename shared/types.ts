@@ -53,6 +53,7 @@ export type SpiderActionKind =
   | 'web_yank'
   | 'web_pull'
   | 'deploy_drones'
+  | 'jetpack'
   | 'climb_wall'
   | 'ceiling_prowl'
   | 'spawn_desk'

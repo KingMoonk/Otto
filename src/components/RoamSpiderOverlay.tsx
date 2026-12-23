@@ -89,11 +89,13 @@ import {
 
 import {
   anticsBusy,
+  anticsAboveLayout,
   anticsClickThrough,
   anticsKinematic,
   disposeAntics,
   debugBlow,
   anticsOwnsSpider,
+  anticsPose,
   applyAnticsLook,
   attachPointerTracker,
   cancelAntics,
@@ -107,7 +109,9 @@ import {
   type AnticsHost,
   type AnticsState,
   type DebugAntic,
+  startJetpack,
 } from './spiderAnticsController';
+import { toMascotSpace } from '../lib/spiderJetpack';
 import { editableGlyph, textFieldGlyph } from '../lib/caretRect';
 
 interface RectBox {
@@ -3292,6 +3296,20 @@ export const RoamSpiderOverlay: React.FC = () => {
         }
         return out;
       },
+      charAt: findCharAt,
+      fling: (vx, vy, spin) => {
+        const p = physRef.current;
+        p.throwWall = findContainingPanel(p.x, p.y, sampleWorldGeometry().panels);
+        p.vx = vx;
+        p.vy = vy;
+        p.angVel = spin;
+        p.fallStartY = p.y;
+        p.fallCatchAttempted = false;
+        p.surface = 'ragdoll';
+        p.currentPlatform = null;
+        p.currentWall = null;
+        p.desiredWall = null;
+      },
       blastSmall: (x, y, r, clip) => {
         ensureFireDomain();
         const em = fireEmitterRef.current;
@@ -6072,8 +6090,8 @@ export const RoamSpiderOverlay: React.FC = () => {
             if (now >= p.fireUntil && elapsedStep > 350) stepDone = true;
           } else if (curStep.action === 'spawn_desk') {
             if (now >= p.deskUntil && elapsedStep > 400) stepDone = true;
-          } else if (curStep.action === 'deploy_drones') {
-            // The drones carry on by themselves; the sequence moves on once they're out.
+          } else if (curStep.action === 'deploy_drones' || curStep.action === 'jetpack') {
+            // These carry on by themselves; the sequence moves on once they're started.
             if (elapsedStep > 900) stepDone = true;
           } else if (curStep.action === 'web_swing' || curStep.action === 'web_yank' || curStep.action === 'web_pull') {
             if (!st.active && elapsedStep > 450) stepDone = true;
@@ -6143,6 +6161,8 @@ export const RoamSpiderOverlay: React.FC = () => {
             juiceRef.current.crouchUntil = now + 95;
             const prefDir = next.direction === 'left' ? -1 : next.direction === 'right' ? 1 : p.x > window.innerWidth * 0.5 ? -1 : 1;
             launchAcrobaticSwing(prefDir, 0);
+          } else if (next.action === 'jetpack') {
+            startJetpack(ants);
           } else if (next.action === 'deploy_drones') {
             const aimed = Boolean(next.target) || typeof next.x === 'number';
             launchDrones(2 + Math.floor(Math.random() * 3), aimed ? { target: pt, kamikazeChance: 0.6 } : undefined);
@@ -6969,8 +6989,11 @@ export const RoamSpiderOverlay: React.FC = () => {
       }
 
       // Clamp cleanly inside desktop window
-      p.x = Math.max(FOOT_OFFSET + 2, Math.min(window.innerWidth - FOOT_OFFSET - 2, p.x));
-      p.y = Math.max(CEILING_Y + FOOT_OFFSET, Math.min(window.innerHeight - FOOT_OFFSET - 2, p.y));
+      const aboveLayout = anticsAboveLayout(ants);
+      if (!aboveLayout) {
+        p.x = Math.max(FOOT_OFFSET + 2, Math.min(window.innerWidth - FOOT_OFFSET - 2, p.x));
+        p.y = Math.max(CEILING_Y + FOOT_OFFSET, Math.min(window.innerHeight - FOOT_OFFSET - 2, p.y));
+      }
 
       // ---- SOLID DIVIDERS (VERTICAL & HORIZONTAL): last line of defense for EVERY movement mode ----
       // Otto may ONLY pass through a divider where a burned breach hole is visibly open right now;
@@ -6980,7 +7003,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         const underground =
           task?.kind === 'tunnel' && (task.phase === 'diving' || task.phase === 'tunneling');
         const legal = lastLegalPosRef.current;
-        if (!underground) {
+        if (!underground && !aboveLayout) {
           if (solidDividers.length > 0) {
             const pen = resolveDividerPenetration({
               x: p.x,
@@ -7269,6 +7292,19 @@ export const RoamSpiderOverlay: React.FC = () => {
         brace.feetBobY = (brace.feetBobY ?? 0) * Math.max(0, 1 - dt * 12);
         brace.feetSlopeTiltDeg = (brace.feetSlopeTiltDeg ?? 0) * Math.max(0, 1 - dt * 12);
         brace.feetWeightShiftX = (brace.feetWeightShiftX ?? 0) * Math.max(0, 1 - dt * 12);
+      }
+
+      // Jetpack: legs splayed in flight, wrapped around the cursor, or holding a letter.
+      const pose = p.grabbed ? null : anticsPose(ants, p);
+      if (pose) {
+        const feet = toMascotSpace(
+          pose.feet.map((f, i) => f ?? { x: planted[i]?.wx ?? p.x, y: planted[i]?.wy ?? p.y }),
+          p.x,
+          p.y,
+          p.angle
+        );
+        footTargetsRef.current = feet;
+        brace.jawOpen = Math.max(brace.jawOpen ?? 0, pose.jaw);
       }
 
       // Render live silk, snapped whips, stress sparks, detached green-dither desk & flying laptop!

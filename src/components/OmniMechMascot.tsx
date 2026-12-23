@@ -20,6 +20,8 @@ export interface SpiderFootTarget {
   /** Local SVG coordinates relative to viewBox (center = 50, 56) */
   x: number;
   y: number;
+  /** Which way the knee bends (default: the leg's own side, right for feet below the body). */
+  bend?: -1 | 1;
 }
 
 export interface SpiderKinematics {
@@ -680,7 +682,7 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
         finTargetR = -12 - Math.sin(elapsed * 15) * 10;
       } else if (curState === 'flying') {
         bodyY = -1;
-        bodyRot = Math.sin(elapsed * 10) * 5.2;
+        bodyRot = extFeet ? 0 : Math.sin(elapsed * 10) * 5.2;
         finTargetL = -16;
         finTargetR = 16;
       } else if (curState === 'walking' || curState === 'running') {
@@ -811,7 +813,7 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
         } else if (curState === 'grabbed') {
           targetFx = leg.hipX + leg.side * 22 + Math.sin(elapsed * 14 + leg.phase) * 7.5;
           targetFy = leg.hipY + 38 + Math.cos(elapsed * 12 + leg.phase) * 4.5;
-        } else if (curState === 'flying') {
+        } else if (curState === 'flying' && !extFeet) {
           if (grappleActive > 0.1) {
             const leadSide: -1 | 1 = grappleDirX >= 0 ? 1 : -1;
             if (leg.index === 0 && leg.side === leadSide) {
@@ -860,7 +862,8 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
           targetFy = leg.restFootY - Math.max(0, Math.sin(ang)) * lift;
         }
 
-        const solved = solveTwoBoneIK(hx, hy, targetFx, targetFy, leg.femurLen, leg.tibiaLen, leg.side);
+        const bend = extFeet?.[i]?.bend ?? leg.side;
+        const solved = solveTwoBoneIK(hx, hy, targetFx, targetFy, leg.femurLen, leg.tibiaLen, bend);
         legHx[i] = hx;
         legHy[i] = hy;
         legKx[i] = solved.kx;

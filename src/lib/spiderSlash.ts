@@ -48,6 +48,8 @@ export function parseSpiderSlashCommand(rawInput: string): SpiderActionStep[] | 
     } else if (/^(drones?|swarm|strafe|airstrike|kamikaze)\b/.test(t)) {
       const target = tok.replace(/^\S+\s*/, '').trim() || undefined;
       steps.push({ action: 'deploy_drones', target, caption: 'Drones out!' });
+    } else if (/^(jetpack|jet|boost|fly)\b/.test(t)) {
+      steps.push({ action: 'jetpack', caption: 'Need fuel. Five letters!' });
     } else if (/^(pull|tug|drag)\b/.test(t)) {
       steps.push({ action: 'web_pull', caption: 'Heave!' });
     } else if (/^(yank|rip)\b/.test(t)) {

@@ -44,7 +44,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   { name: 'agents', description: 'List defined Ottobot agents (.otto/agents/*.md)', scopes: ALL, main: true, group: 'Agent' },
   { name: 'goal', args: '[goal|stop|resume]', description: 'Keep working on a goal across turns until it is checked and met', scopes: CONVO, group: 'Agent' },
   { name: 'init', description: 'Have the agent write an AGENTS.md guide for this project', scopes: CONVO, group: 'Agent' },
-  { name: 'spider', args: '<moves>', description: 'Choreograph the spider (tazer, laser, breach, backflip, roll, groom, show)', scopes: CONVO, group: 'Agent' },
+  { name: 'spider', args: '<moves>', description: 'Choreograph the spider (jetpack, tazer, laser, breach, backflip, roll, groom, show)', scopes: CONVO, group: 'Agent' },
 
   // Model
   { name: 'model', args: '[name]', description: 'Show or switch the active Ollama model', scopes: ALL, main: true, group: 'Model' },

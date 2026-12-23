@@ -1,8 +1,8 @@
 /**
  * Runs Otto's antics on top of the roaming spider: web-zips between chat lines, dangling from the
  * ceiling on a thread, cursor hunting, desk scenes (scanner drones, perp checks, a burning computer,
- * leaving with a bundle of papers), static zaps on typed letters, and maintenance mode on the input
- * box while the model works.
+ * leaving with a bundle of papers), static zaps on typed letters, the jetpack (spiderJetpackAntic),
+ * and maintenance mode on the input box while the model works.
  *
  * The overlay owns the spider's physics; this module is handed the physics object each frame and
  * either nudges it (targets, speed caps, look direction) or, during a scripted move, drives it
@@ -53,6 +53,26 @@ import {
   drawFakeCursor,
   drawThread,
 } from './spiderAnticsDraw';
+import {
+  cancelJet,
+  createJet,
+  drawJet,
+  dropGaps,
+  fillTank,
+  jetActive,
+  jetAirborne,
+  jetKinematic,
+  jetPose,
+  jetSummary,
+  jetVisible,
+  pickJet,
+  startJetRun,
+  stepJet,
+  wrapUpRide,
+  type JetFx,
+  type JetState,
+  type LetterHit,
+} from './spiderJetpackAntic';
 
 export type AnticsSurface = 'air' | 'floor' | 'leftWall' | 'rightWall' | 'ceiling' | 'web' | 'ragdoll';
 
@@ -119,6 +139,10 @@ export interface AnticsHost {
   burnHole?(x: number, y: number, burnMs: number): void;
   /** A box-sized explosion (the drone blast, scaled down), kept inside `clip`. Visual only. */
   blastSmall?(x: number, y: number, r: number, clip: ClipBand): void;
+  /** The letter painted at (x, y), if there is one. */
+  charAt?(x: number, y: number): LetterHit | null;
+  /** Throw the spider: it tumbles and bounces around the pane it is over. */
+  fling?(vx: number, vy: number, spin: number): void;
 }
 
 /** Seconds spent lasering each divider hole before the zip flies through it. */
@@ -285,7 +309,8 @@ export interface AnticsState {
   lastComputerFireAt: number;
   lastLeaveAt: number;
   maint: Maint;
-  pointer: { x: number; y: number; t: number; speed: number; movedAt: number };
+  pointer: { x: number; y: number; t: number; speed: number; movedAt: number; inside: boolean; down: boolean };
+  jet: JetState;
   cocoon: { x: number; y: number; age: number } | null;
   scratch: number[];
   t: number;
@@ -346,7 +371,8 @@ export function createAntics(): AnticsState {
       tipY: 0,
       lean: 0,
     },
-    pointer: { x: 0, y: 0, t: 0, speed: 0, movedAt: -1e9 },
+    pointer: { x: 0, y: 0, t: 0, speed: 0, movedAt: -1e9, inside: false, down: false },
+    jet: createJet(now),
     cocoon: null,
     scratch: [],
     t: 0,
@@ -357,6 +383,7 @@ export function createAntics(): AnticsState {
 
 /** Remove the heat-shimmer DOM (overlay unmount). */
 export function disposeAntics(s: AnticsState): void {
+  cancelJet(s.jet);
   s.heatWarp.dispose();
 }
 
@@ -372,9 +399,31 @@ export function attachPointerTracker(s: AnticsState): () => void {
     ptr.y = e.clientY;
     ptr.t = now;
     ptr.movedAt = now;
+    ptr.inside = true;
+    ptr.down = e.buttons !== 0;
   };
+  const onButton = (e: MouseEvent) => {
+    s.pointer.down = e.buttons !== 0;
+  };
+  const onLeave = () => {
+    s.pointer.inside = false;
+  };
+  const onTextMoved = () => dropGaps(s.jet);
+  const root = document.documentElement;
   window.addEventListener('mousemove', onMove, { passive: true });
-  return () => window.removeEventListener('mousemove', onMove);
+  window.addEventListener('mousedown', onButton, { passive: true, capture: true });
+  window.addEventListener('mouseup', onButton, { passive: true, capture: true });
+  root.addEventListener('mouseleave', onLeave);
+  window.addEventListener('resize', onTextMoved);
+  document.addEventListener('scroll', onTextMoved, { passive: true, capture: true });
+  return () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mousedown', onButton, { capture: true });
+    window.removeEventListener('mouseup', onButton, { capture: true });
+    root.removeEventListener('mouseleave', onLeave);
+    window.removeEventListener('resize', onTextMoved);
+    document.removeEventListener('scroll', onTextMoved, { capture: true });
+  };
 }
 
 function maintActive(s: AnticsState): boolean {
@@ -382,14 +431,45 @@ function maintActive(s: AnticsState): boolean {
   return ph === 'open' || ph === 'work' || ph === 'close' || ph === 'leave';
 }
 
-/** While Otto works inside the input box, clicks must go through it to the box's controls. */
+/**
+ * While Otto works inside the input box, clicks must go through it to the box's controls. On the
+ * cursor he is under every click, so they must go through him there too.
+ */
 export function anticsClickThrough(s: AnticsState): boolean {
-  return maintActive(s);
+  return maintActive(s) || jetAirborne(s.jet);
+}
+
+/** Flying or riding the cursor: in front of the panes, so dividers and the window's edge don't stop him. */
+export function anticsAboveLayout(s: AnticsState): boolean {
+  return jetAirborne(s.jet);
+}
+
+/** Leg and jaw pose the jetpack wants this frame, or null. */
+export function anticsPose(s: AnticsState, p: AnticsPhys): ReturnType<typeof jetPose> {
+  return jetPose(s.jet, p);
+}
+
+/** `/spider jetpack`: eat five letters now and fly at the cursor. */
+export function startJetpack(s: AnticsState): boolean {
+  if (maintActive(s) || s.maint.phase === 'travel') return false;
+  s.hunt = null;
+  s.huntCap = Infinity;
+  startJetRun(s.jet);
+  return true;
+}
+
+function jetFx(s: AnticsState, host: AnticsHost): JetFx {
+  return {
+    spawn: (x, y, vx, vy, life, size, kind) => spawn(s, x, y, vx, vy, life, size, kind),
+    burst: (x, y, n, kind, speed, up) => burst(s, x, y, n, kind, speed, up),
+    zipTo: (x, line) =>
+      startZip(s, host.p, x, line.top - host.foot, line, { windup: 0.16, flip: Math.random() < 0.5, ceilingY: host.ceilingY }),
+  };
 }
 
 /** True while antics drive the spider: the overlay's own decision-making should stand back. */
 export function anticsOwnsSpider(s: AnticsState): boolean {
-  return !!s.move || !!s.hunt || maintActive(s) || s.maint.phase === 'travel';
+  return !!s.move || !!s.hunt || jetActive(s.jet) || maintActive(s) || s.maint.phase === 'travel';
 }
 
 export function anticsBusy(s: AnticsState): boolean {
@@ -403,7 +483,8 @@ export function anticsBusy(s: AnticsState): boolean {
     !!s.carry ||
     !!s.desk ||
     s.maint.phase !== 'off' ||
-    !!s.cocoon
+    !!s.cocoon ||
+    jetVisible(s.jet)
   );
 }
 
@@ -439,6 +520,7 @@ export function cancelAntics(s: AnticsState, p: AnticsPhys): void {
   s.hunt = null;
   s.huntCap = Infinity;
   s.lookAt = null;
+  cancelJet(s.jet);
   if (s.desk && s.desk.ev === 'computerFire') s.desk = null;
   if (s.carry) {
     for (let i = 0; i < s.carry.count; i++) dropPaper(s, p, 0.7 + Math.random() * 0.3);
@@ -475,6 +557,7 @@ export function pickAntic(s: AnticsState, host: AnticsHost, now: number): 'handl
   if (p.surface === 'leftWall' || p.surface === 'rightWall') return Math.random() < 0.35 ? 'ceiling_prowl' : null;
   if (p.surface !== 'floor') return null;
   const ptr = s.pointer;
+  if (pickJet(s.jet, host, ptr, jetFx(s, host), now)) return 'handled';
   if (
     now - s.lastHuntAt > 38_000 &&
     now - ptr.movedAt < 5000 &&
@@ -586,10 +669,12 @@ export function stepAntics(s: AnticsState, host: AnticsHost, dt: number, now: nu
   if (now - ptr.t > 90) ptr.speed *= Math.pow(0.82, dt * 60);
 
   if (p.grabbed) {
-    if (s.move || s.hunt || s.carry || maintActive(s) || s.maint.phase === 'travel') cancelAntics(s, p);
+    if (s.move || s.hunt || s.carry || jetActive(s.jet) || maintActive(s) || s.maint.phase === 'travel') cancelAntics(s, p);
   }
 
   stepHuntAntic(s, host, dt, now);
+  stepJet(s.jet, host, ptr, jetFx(s, host), { moving: !!s.move, idle: s.maint.phase === 'off' && !s.desk }, dt, now);
+  if (s.jet.lookAt && !s.move) s.lookAt = s.jet.lookAt;
   stepDesk(s, host, dt, now);
   stepCarry(s, host, now);
   stepMaint(s, host, dt, now);
@@ -1190,6 +1275,11 @@ function stepMaint(s: AnticsState, host: AnticsHost, dt: number, now: number): v
 
   if (m.phase === 'off') {
     if (!working || p.grabbed) return;
+    if (jetAirborne(s.jet)) {
+      // Off the cursor first.
+      wrapUpRide(s.jet);
+      return;
+    }
     if (host.othersBusy()) {
       if (!m.waitSince) m.waitSince = now;
       // Let a web or rip in progress finish, but don't wait forever on a stuck task.
@@ -1205,6 +1295,7 @@ function stepMaint(s: AnticsState, host: AnticsHost, dt: number, now: number): v
     if (!el || !box) return;
     host.interrupt(false);
     s.move = null;
+    cancelJet(s.jet);
     startMaintTravel(s, host, el, box, now);
     return;
   }
@@ -1740,7 +1831,7 @@ export function anticsPassingHoles(s: AnticsState): boolean {
 
 export function anticsKinematic(s: AnticsState, host: AnticsHost, dt: number, now: number): boolean {
   const mv = s.move;
-  if (!mv) return false;
+  if (!mv) return jetKinematic(s.jet, host, s.pointer, jetFx(s, host), dt, now);
   const p = host.p;
   mv.t += dt;
   if (mv.kind === 'scene') return true; // the desk scene positions Otto itself
@@ -1804,6 +1895,13 @@ export function anticsKinematic(s: AnticsState, host: AnticsHost, dt: number, no
     p.vy = (ny - p.y) / Math.max(dt, 1e-3);
     p.x = nx;
     p.y = ny;
+    if (!mv.holes) {
+      // A line under load is never a perfect arc: he swings a little to and fro on the way.
+      const sway = Math.sin(u * Math.PI) * Math.sin(u * 7.5 + mv.x0) * 5;
+      const sp = Math.hypot(p.vx, p.vy) || 1;
+      p.x += (-p.vy / sp) * sway;
+      p.y += (p.vx / sp) * sway;
+    }
     p.surface = 'web';
     p.moveSpeed = Math.min(400, Math.hypot(p.vx, p.vy));
     const base = mv.angle0 + (0 - mv.angle0) * smooth(u * 1.4);
@@ -1840,6 +1938,12 @@ export function anticsKinematic(s: AnticsState, host: AnticsHost, dt: number, no
       p.fallCatchAttempted = false;
       host.crouch(110);
       s.move = null;
+      if (mv.then !== 'maint' && p.surface === 'floor') {
+        // Lands with a stumble, some worse than others.
+        const dir = mv.x1 >= mv.x0 ? 1 : -1;
+        p.vx = dir * rand(0, 55);
+        p.angle = dir * rand(-4, 15);
+      }
       if (mv.then === 'maint') maintArrive(s, host);
       else if (Math.random() < 0.3) p.nextDecisionAt = Date.now() + 500; // sometimes chain another
     }
@@ -1917,6 +2021,8 @@ export function drawAntics(s: AnticsState, ctx: CanvasRenderingContext2D, host: 
   if (!s.heatParent) s.heatParent = ctx.canvas.parentElement;
 
   if (m.box && m.layout && m.phase !== 'off' && m.phase !== 'travel') drawMaintenance(s, ctx, host, t);
+
+  drawJet(s.jet, ctx, host, now);
 
   // Dangling / zipping thread.
   const mv = s.move;
@@ -2371,7 +2477,7 @@ function drawMaintenance(s: AnticsState, ctx: CanvasRenderingContext2D, host: An
 // Dev hooks (window.__ottoSpider in dev builds): force an antic to check it visually.
 // ------------------------------------------------------------------------------------------------
 
-export type DebugAntic = 'hunt' | 'zip' | 'dangle' | DeskEvent;
+export type DebugAntic = 'hunt' | 'zip' | 'dangle' | 'jetpack' | 'jetpackNow' | DeskEvent;
 
 export function debugAntic(s: AnticsState, host: AnticsHost, kind: DebugAntic): boolean {
   const p = host.p;
@@ -2386,6 +2492,11 @@ export function debugAntic(s: AnticsState, host: AnticsHost, kind: DebugAntic): 
       return p.surface === 'floor' && startLineZip(s, host, now);
     case 'dangle':
       return p.surface === 'ceiling' && startDangle(s, host, now);
+    case 'jetpackNow':
+      fillTank(s.jet);
+      return startJetpack(s);
+    case 'jetpack':
+      return startJetpack(s);
     default:
       if (p.surface !== 'floor') return false;
       p.deskUntil = now + 8000;
@@ -2430,5 +2541,6 @@ export function debugAnticsSummary(s: AnticsState, p?: AnticsPhys): Record<strin
     papers: s.papers.length,
     particles: s.particles.length,
     zaps: s.zaps.length,
+    jet: jetSummary(s.jet),
   };
 }
