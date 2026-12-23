@@ -69,6 +69,45 @@ jobs:
         if: matrix.shard == 1
         run: npm run bench:check
 
+  display-scaling:
+    name: Window control on a scaled display (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/otto-helper
+
+      - name: Build native Rust helper
+        run: npm run build:native
+
+      - name: Check at 150%
+        run: |
+          ./bench/scaling/set-scale.ps1 150
+          node bench/scaling/check.mjs 150
+        env:
+          SCALING_SHOTS: scaling-shots/150
+
+      - name: Check at 125%
+        if: ${{ !cancelled() }}
+        run: |
+          ./bench/scaling/set-scale.ps1 125
+          node bench/scaling/check.mjs 125
+        env:
+          SCALING_SHOTS: scaling-shots/125
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: scaling-shots
+          path: scaling-shots
+
   test-macos:
     name: Tests (macOS Apple Silicon)
     runs-on: macos-latest
