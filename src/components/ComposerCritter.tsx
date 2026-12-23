@@ -1,5 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
-import { motionFrameDelayMs } from '../lib/motionStyle';
+import { inSmallSteps, motionFrameDelayMs } from '../lib/motionStyle';
 import {
   baseSceneForState,
   computeOrbTarget,
@@ -486,10 +486,12 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
       for (let i = 0; i < orbs.length; i++) {
         const o = orbs[i];
         const tg = computeOrbTarget({ scene, i, t, ts, sx, sy, half, seed, env });
-        o.vx += ((tg.x - o.x) * k - o.vx * damp) * dt;
-        o.vy += ((tg.y - o.y) * k - o.vy * damp) * dt;
-        o.x += o.vx * dt;
-        o.y += o.vy * dt;
+        inSmallSteps(dt, (h) => {
+          o.vx += ((tg.x - o.x) * k - o.vx * damp) * h;
+          o.vy += ((tg.y - o.y) * k - o.vy * damp) * h;
+          o.x += o.vx * h;
+          o.y += o.vy * h;
+        });
         o.z += (tg.z - o.z) * Math.min(1, dt * 10);
         o.glow += (tg.glow - o.glow) * Math.min(1, dt * 8);
         clampInside(o, 3.5);

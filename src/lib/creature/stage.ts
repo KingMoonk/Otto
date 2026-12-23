@@ -405,7 +405,7 @@ export class Stage {
     const calmLevel = getCalmLevel()
     const sleeping = act?.name === "sleep" && Math.abs(body.v[0]) < 1 && !mote && !this.fx.busy
     const tier = sleeping ? "sleep" : this.lively ? "lively" : "idle"
-    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held })
+    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held, power: this.fx.vivid || !!this.mind.chute })
     if (delayMs > 0) {
       this.napping = true
       this.nap = setTimeout(() => {

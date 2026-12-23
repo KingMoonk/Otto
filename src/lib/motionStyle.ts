@@ -23,10 +23,12 @@ export function motionFrameDelayMs(opts: {
   tier: MotionTier;
   calmLevel: CalmLevel;
   dragging?: boolean;
+  /** Fire, webs, flight, anything thrown or falling: never stop-motion. These need every picture. */
+  power?: boolean;
   stopMotion?: boolean;
 }): number {
   const { tier, calmLevel, dragging = false } = opts;
-  const stop = opts.stopMotion ?? isStopMotion();
+  const stop = !opts.power && (opts.stopMotion ?? isStopMotion());
   if (dragging) return 0;
 
   if (stop) {
@@ -56,4 +58,13 @@ export function motionFrameDelayMs(opts: {
     case 'portrait':
       return calmLevel === 2 ? 400 : calmLevel === 1 ? 95 : 48;
   }
+}
+
+/**
+ * Runs `step` often enough for springs to stay stable, however far apart the pictures are. One big
+ * step of 100 ms makes a stiff spring swing further each time instead of settling.
+ */
+export function inSmallSteps(dt: number, step: (dt: number) => void, max = 0.02): void {
+  const n = Math.max(1, Math.ceil(dt / max));
+  for (let i = 0; i < n; i++) step(dt / n);
 }

@@ -1,5 +1,5 @@
 import { createCalmGate, getCalmLevel } from '../lib/calm';
-import { motionFrameDelayMs } from '../lib/motionStyle';
+import { inSmallSteps, motionFrameDelayMs } from '../lib/motionStyle';
 import React, { useEffect, useRef } from 'react';
 import { shortRandomId } from '../../shared/randomId';
 import type { SpiderEmotion } from '../../shared/types';
@@ -769,10 +769,12 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
       const rotAccel = (bodyRot - prevBodyRot) / Math.max(0.008, dt);
       prevBodyRot = bodyRot;
       const inertiaKick = Math.max(-22, Math.min(22, -rotAccel * 0.14));
-      leftFinVel += ((finTargetL + inertiaKick - leftFinPos) * 165 - leftFinVel * 14) * dt;
-      leftFinPos += leftFinVel * dt;
-      rightFinVel += ((finTargetR + inertiaKick - rightFinPos) * 165 - rightFinVel * 14) * dt;
-      rightFinPos += rightFinVel * dt;
+      inSmallSteps(dt, (h) => {
+        leftFinVel += ((finTargetL + inertiaKick - leftFinPos) * 165 - leftFinVel * 14) * h;
+        leftFinPos += leftFinVel * h;
+        rightFinVel += ((finTargetR + inertiaKick - rightFinPos) * 165 - rightFinVel * 14) * h;
+        rightFinPos += rightFinVel * h;
+      });
 
       const extAngle = (kin ? kin.angle : angleRef.current) || 0;
       const faceShiftX = smoothYaw * 4.4;
@@ -1410,7 +1412,12 @@ export const OmniMechMascot: React.FC<OmniMechMascotProps> = React.memo(({
             (brace.scanCone || 0) < 0.02 &&
             (brace.rimGlow || 0) < 0.02));
       const tier = curState === 'sleeping' ? 'sleep' : isCalmStationary ? 'idle' : 'lively';
-      const nextDelay = motionFrameDelayMs({ tier, calmLevel: calm, dragging: curState === 'grabbed' });
+      const power =
+        curState === 'fire' ||
+        curState === 'flying' ||
+        impact >= 0.02 ||
+        (!!brace && (brace.impactShock >= 0.02 || (brace.grappleActive || 0) >= 0.02 || (brace.jawOpen || 0) >= 0.02 || (brace.rimGlow || 0) >= 0.02));
+      const nextDelay = motionFrameDelayMs({ tier, calmLevel: calm, dragging: curState === 'grabbed', power });
       scheduleNext(nextDelay);
     };
 
