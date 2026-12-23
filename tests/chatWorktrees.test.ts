@@ -9,6 +9,7 @@ import {
   createGitChatWorktree,
   discardGitChatWorktree,
   isInsideOttoWorktrees,
+  legacyOttoWorktreesRoot,
   listRecentWorkAreas,
   mergeGitChatWorktree,
   promoteScratchWorktree,
@@ -22,33 +23,38 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'otto-chat-wt-'));
 afterAll(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
 describe('chat worktrees & work-area picker', () => {
-  it('resolves otto_worktrees inside Otto root for dev & writable packaged installs, with safe fallback', () => {
+  it('resolves otto_worktrees inside Otto root for dev, and in the home folder for installs (updates wipe the install folder)', () => {
     const devApp = path.join(tmpRoot, 'dev-otto');
     fs.mkdirSync(devApp, { recursive: true });
     const devRoot = resolveOttoWorktreesRoot({ isPackaged: false, appPath: devApp, homeDir: tmpRoot });
     expect(devRoot).toBe(path.join(devApp, OTTO_WORKTREES_DIR_NAME));
     expect(fs.existsSync(devRoot)).toBe(true);
 
-    const winPkg = path.join(tmpRoot, 'LocalAppData', 'Programs', 'Otto');
-    fs.mkdirSync(winPkg, { recursive: true });
-    const winRoot = resolveOttoWorktreesRoot({
-      isPackaged: true,
-      execPath: path.join(winPkg, 'Otto.exe'),
-      homeDir: tmpRoot,
-      platform: 'win32',
-    });
-    expect(winRoot).toBe(path.join(winPkg, OTTO_WORKTREES_DIR_NAME));
+    const home = path.join(tmpRoot, 'home');
+    fs.mkdirSync(home, { recursive: true });
+    const root = resolveOttoWorktreesRoot({ isPackaged: true, appPath: devApp, homeDir: home });
+    expect(root).toBe(path.join(home, 'Otto', OTTO_WORKTREES_DIR_NAME));
+  });
 
-    // macOS packaged .app bundle is read-only -> falls back to ~/Otto/otto_worktrees
-    const macHome = path.join(tmpRoot, 'mac-home');
-    fs.mkdirSync(macHome, { recursive: true });
-    const macRoot = resolveOttoWorktreesRoot({
-      isPackaged: true,
-      execPath: '/Applications/Otto.app/Contents/MacOS/Otto',
-      homeDir: macHome,
-      platform: 'darwin',
+  it('still finds the folder older installs kept inside the install folder, and never makes one there', () => {
+    const install = path.join(tmpRoot, 'LocalAppData', 'Programs', 'Otto');
+    fs.mkdirSync(install, { recursive: true });
+    const execPath = path.join(install, 'Otto.exe');
+    expect(legacyOttoWorktreesRoot({ isPackaged: true, execPath })).toBeNull();
+    expect(fs.readdirSync(install)).toEqual([]);
+
+    const legacy = path.join(install, OTTO_WORKTREES_DIR_NAME);
+    const oldChat = createChatWorktreeDir({ worktreesRoot: legacy, label: 'old chat' }).path;
+    expect(legacyOttoWorktreesRoot({ isPackaged: true, execPath })).toBe(legacy);
+    expect(legacyOttoWorktreesRoot({ isPackaged: false, execPath })).toBeNull();
+
+    // A chat folder from the old place is still scratch, not a project of the user's.
+    const areas = listRecentWorkAreas({
+      sessions: [],
+      allowedPaths: [oldChat],
+      worktreesRoots: [path.join(tmpRoot, 'elsewhere'), legacy],
     });
-    expect(macRoot).toBe(path.join(macHome, 'Otto', OTTO_WORKTREES_DIR_NAME));
+    expect(areas).toEqual([]);
   });
 
   it('creates unique worktree subfolders inside otto_worktrees and detects containment', () => {
@@ -82,7 +88,7 @@ describe('chat worktrees & work-area picker', () => {
       sessions,
       allowedPaths: [scratch, folderB, deleted, repoA],
       currentWorkspace: scratch,
-      worktreesRoot,
+      worktreesRoots: [worktreesRoot],
     });
     expect(list.map((r) => ({ name: r.name, isGitRepo: r.isGitRepo }))).toEqual([
       { name: 'my-git-repo', isGitRepo: true },

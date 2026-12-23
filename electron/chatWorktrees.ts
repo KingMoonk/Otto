@@ -24,30 +24,20 @@ function isWritableDir(dir: string): boolean {
  * scratch folders so new chats never accidentally pollute the previous repo/workspace.
  *
  * - Dev checkout (`!isPackaged`): `<appPath>/otto_worktrees` (ignored by `.gitignore`).
- * - Packaged install: `<execDir>/otto_worktrees` when writable (e.g. `%LOCALAPPDATA%\Programs\Otto\otto_worktrees`),
- *   falling back to `~/Otto/otto_worktrees` on read-only installs (macOS `.app` bundles / `Program Files`).
+ * - Packaged install: `~/Otto/otto_worktrees`. Never inside the install folder: an update or an
+ *   uninstall deletes everything in there, including the files a chat made.
  */
 export function resolveOttoWorktreesRoot(opts?: {
   isPackaged?: boolean;
   appPath?: string;
-  execPath?: string;
   homeDir?: string;
-  platform?: NodeJS.Platform;
 }): string {
   const isPackaged = opts?.isPackaged ?? false;
   const homeDir = opts?.homeDir ?? os.homedir();
-  const platform = opts?.platform ?? process.platform;
 
   const candidates: string[] = [];
   if (!isPackaged && opts?.appPath) {
     candidates.push(path.join(path.resolve(opts.appPath), OTTO_WORKTREES_DIR_NAME));
-  } else if (isPackaged && opts?.execPath && platform !== 'darwin') {
-    const execDir = path.dirname(path.resolve(opts.execPath));
-    const lower = execDir.toLowerCase();
-    // Skip system-protected Program Files directories that aren't user-writable
-    if (!lower.includes('\\program files\\') && !lower.includes('\\program files (x86)\\')) {
-      candidates.push(path.join(execDir, OTTO_WORKTREES_DIR_NAME));
-    }
   }
   candidates.push(path.join(homeDir, 'Otto', OTTO_WORKTREES_DIR_NAME));
 
@@ -57,6 +47,21 @@ export function resolveOttoWorktreesRoot(opts?: {
   const fallback = candidates[candidates.length - 1];
   fs.mkdirSync(fallback, { recursive: true });
   return fallback;
+}
+
+/**
+ * `<execDir>/otto_worktrees`, where installed versions up to 1.1.0 kept chat folders, or null when
+ * there is none. Chats still point there, so it stays usable; the installer (build/installer.nsh)
+ * carries it across updates. New folders are never made in it.
+ */
+export function legacyOttoWorktreesRoot(opts: { isPackaged: boolean; execPath: string }): string | null {
+  if (!opts.isPackaged) return null;
+  const dir = path.join(path.dirname(path.resolve(opts.execPath)), OTTO_WORKTREES_DIR_NAME);
+  try {
+    return fs.statSync(dir).isDirectory() ? dir : null;
+  } catch {
+    return null;
+  }
 }
 
 function slugifyLabel(label: string): string {
@@ -117,7 +122,8 @@ export function listRecentWorkAreas(params: {
   sessions: ChatSession[];
   allowedPaths: string[];
   currentWorkspace?: string;
-  worktreesRoot: string;
+  /** Every folder that holds scratch folders: the current one and, on older installs, the legacy one. */
+  worktreesRoots: string[];
   limit?: number;
 }): RecentWorkArea[] {
   const limit = params.limit ?? 10;
@@ -127,7 +133,7 @@ export function listRecentWorkAreas(params: {
   const consider = (rawPath: string | undefined) => {
     if (!rawPath || out.length >= limit) return;
     const resolved = path.resolve(rawPath);
-    if (isInsideOttoWorktrees(resolved, params.worktreesRoot)) return;
+    if (params.worktreesRoots.some((root) => isInsideOttoWorktrees(resolved, root))) return;
     const key = resolved.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     if (seen.has(key)) return;
     try {

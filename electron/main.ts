@@ -52,6 +52,8 @@ import {
   promoteScratchWorktree,
   pruneEmptyScratchWorktrees,
   removeScratchWorktreeIfEmpty,
+  isInsideOttoWorktrees,
+  legacyOttoWorktreesRoot,
   resolveOttoWorktreesRoot,
 } from './chatWorktrees';
 import { AppStore } from './store';
@@ -1746,8 +1748,16 @@ function registerIpcHandlers(): void {
     resolveOttoWorktreesRoot({
       isPackaged: app.isPackaged,
       appPath: app.getAppPath(),
-      execPath: process.execPath,
     });
+  /** The current root first, then the one inside the install folder if an older version left it. */
+  const getAllChatWorktreesRoots = () => {
+    const legacy = legacyOttoWorktreesRoot({ isPackaged: app.isPackaged, execPath: process.execPath });
+    return legacy ? [getChatWorktreesRoot(), legacy] : [getChatWorktreesRoot()];
+  };
+  const chatWorktreesRootOf = (folderPath: string) => {
+    const roots = getAllChatWorktreesRoots();
+    return roots.find((root) => isInsideOttoWorktrees(folderPath, root)) ?? roots[0];
+  };
 
   const applyActiveWorkspace = (folderPath: string): AgentConfig => {
     const resolved = path.resolve(folderPath);
@@ -1784,7 +1794,7 @@ function registerIpcHandlers(): void {
       sessions: store.getSessions(),
       allowedPaths: cfg.safety.allowedPaths,
       currentWorkspace: cfg.workspacePath,
-      worktreesRoot: getChatWorktreesRoot(),
+      worktreesRoots: getAllChatWorktreesRoots(),
     });
   });
   ipcMain.handle('workspace:createGitWorktree', (_ev, repoPath: string, label?: string) => {
@@ -1840,15 +1850,18 @@ function registerIpcHandlers(): void {
     }
   );
   ipcMain.handle('workspace:pruneScratch', (_ev, folderPath?: string) => {
-    const root = getChatWorktreesRoot();
     if (folderPath) {
-      return { removed: removeScratchWorktreeIfEmpty({ folderPath, worktreesRoot: root }) ? [folderPath] : [] };
+      const worktreesRoot = chatWorktreesRootOf(folderPath);
+      return { removed: removeScratchWorktreeIfEmpty({ folderPath, worktreesRoot }) ? [folderPath] : [] };
     }
     const keepPaths = [
       store.getConfig().workspacePath,
       ...store.getSessions().map((s) => s.workspacePath || '').filter(Boolean),
     ];
-    return { removed: pruneEmptyScratchWorktrees({ worktreesRoot: root, keepPaths }) };
+    const removed = getAllChatWorktreesRoots().flatMap((worktreesRoot) =>
+      pruneEmptyScratchWorktrees({ worktreesRoot, keepPaths })
+    );
+    return { removed };
   });
   ipcMain.handle('workspace:promoteScratch', async (_ev, scratchPath: string) => {
     const dialogOpts: Electron.OpenDialogOptions = {
@@ -1865,7 +1878,7 @@ function registerIpcHandlers(): void {
     const res = promoteScratchWorktree({
       scratchPath: String(scratchPath || ''),
       destinationDir: result.filePaths[0],
-      worktreesRoot: getChatWorktreesRoot(),
+      worktreesRoot: chatWorktreesRootOf(String(scratchPath || '')),
     });
     if (res.ok && res.destination) {
       applyActiveWorkspace(res.destination);

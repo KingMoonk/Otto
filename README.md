@@ -110,7 +110,7 @@ flowchart LR
   - Combines core memory, episodic recall, semantic search, and a repository knowledge graph (`Graphify`), plus an automatic **Reflexion Playbook** that distills recurring compiler/test lessons per workspace.
   - Includes an optional secret-scrubbed **QLoRA Fine-Tuning Kit** ([`scripts/finetune-jack/`](scripts/finetune-jack/README.md)) so 👍-rated sessions can train a custom local adapter.
 - **Per-Chat Work Areas & True Git Worktrees**:
-  - Every new chat automatically starts in an isolated scratch subfolder inside `otto_worktrees/` (with automatic empty-folder pruning and 1-click **Promote to project…**).
+  - Every new chat automatically starts in an isolated scratch subfolder inside `otto_worktrees/` (in `%USERPROFILE%\Otto` for the installed app; with automatic empty-folder pruning and 1-click **Promote to project…**).
   - Switch to any recent repo/folder directly or click **`+ Branch`** to spin up an isolated Git worktree (`otto/<chat>`) with 1-click merge-back or discard.
 - **107-Model 2026 Hub & Model Comparison (Preview)**:
   - Browse 107 live-verified Ollama & Hugging Face models (0.5B–35B, including 2B–9B coding, reasoning, vision, abliterated, Heretic, and uncensored variants) with capability/family/VRAM filters.
