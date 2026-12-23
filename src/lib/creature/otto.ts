@@ -256,7 +256,7 @@ const OTTO: Behaviour[] = [
   {
     name: "triumph",
     prio: 1,
-    keep: 1.2,
+    keep: 1.35,
     // Tests pass.
     *run(m) {
       const b = m.body
@@ -273,7 +273,7 @@ const OTTO: Behaviour[] = [
   {
     name: "ohno",
     prio: 1,
-    keep: 1.2,
+    keep: 1.35,
     // Something failed. It hides its face, peeks, and pulls itself together.
     *run(m) {
       const b = m.body
@@ -296,7 +296,7 @@ const OTTO: Behaviour[] = [
   {
     name: "stamp",
     prio: 1,
-    keep: 1.1,
+    keep: 1.35,
     // A file was saved: signed and sealed.
     *run(m) {
       const b = m.body

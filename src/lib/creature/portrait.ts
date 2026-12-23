@@ -122,7 +122,7 @@ export function drawPortrait(el: HTMLCanvasElement, animal: string, o: PortraitO
     const tall = Math.max(12, Math.min(19, body.size.tall * 0.86))
     const near = { x: lerp(body.at[0], body.nose[0], 0.72), y: lerp(body.at[1], body.head[1], 0.8), zoom: px / tall }
     const span = Math.max(body.size.half * 2.5, body.size.tall * 1.35)
-    const view = o.whole ? { x: body.at[0], y: span * 0.44, zoom: px / span } : near
+    const view = o.whole ? { x: body.at[0], y: Math.min(span * 0.44, body.size.tall * 0.52), zoom: px / span } : near
     const draw = () => {
       if (el.width !== px) el.width = el.height = px
       c.clearRect(0, 0, px, px)

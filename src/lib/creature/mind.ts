@@ -187,6 +187,8 @@ export class Mind {
 
   /** Something happened in the app. */
   cue(what: News, from?: V3) {
+    // In mid-air good news has to wait. Bad news makes it let go.
+    if (this.lift && (what === "pass" || what === "saved")) return this.later(0.5, () => this.cue(what))
     this.quiet = 0
     if (what === "sent") {
       this.mote = { kind: "message", p: from ?? add(this.body.at, [40, 0, 0]), v: [this.dice.range(-90, -40), 190, 0], age: 0 }

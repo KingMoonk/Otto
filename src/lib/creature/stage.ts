@@ -64,6 +64,7 @@ export class Stage {
   private path: { x: number; y: number; t: number }[] = []
   private caret: { x: number; y: number; at: number } | null = null
   private stained = false
+  private seen = false
   /** How finely it is drawn, and how long pictures take to appear while it is lively. */
   private fine = 2
   private pace = 16
@@ -432,6 +433,16 @@ export class Stage {
     const ground = body.ground
     const page = (y: number) => innerHeight - y * k
 
+    // The graphics chip needs a moment the first time. No shadow without an animal.
+    if (!renderer?.ready()) return
+    if (!this.seen) {
+      this.seen = true
+      if (!still()) {
+        this.fx.add("burst", body.at, 0.8)
+        mind.cue("open")
+      }
+    }
+
     // Light and shadow, all over the page above the box.
     const [w, h] = [Math.round(innerWidth * dpr), Math.round(Math.min(innerHeight, Math.max(r.top + DOWN, page(ground) + DOWN)) * dpr)]
     if (f.width !== w || f.height !== h) {
@@ -450,7 +461,6 @@ export class Stage {
     )
 
     // The animal.
-    if (!renderer?.ready()) return
     const ss = Math.min(this.fine, dpr >= 1.5 ? 1.5 : 2)
     const px = dpr * ss
     const [gw, gh] = [Math.round(VIEW.w * px), Math.round(VIEW.h * px)]

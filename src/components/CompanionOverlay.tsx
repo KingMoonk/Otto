@@ -11,7 +11,7 @@ import { findWorkAnchor } from '../lib/workAnchor';
  * is decided in lib/creature; this only tells it what goes on in the app.
  */
 export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> = ({ animal, onFail }) => {
-  const { streaming, awareness, pendingQuestion, pendingApproval, spiderCommand, clearSpiderCommand } = useApp();
+  const { config, streaming, awareness, pendingQuestion, pendingApproval, spiderCommand, clearSpiderCommand } = useApp();
   const holder = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
   const first = useRef(animal);
@@ -52,7 +52,6 @@ export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> 
     stage.current = mine;
     (window as unknown as { __ottoCompanion?: Stage }).__ottoCompanion = mine;
     mine.start();
-    mine.cue('open');
 
     const typed = (e: Event) => {
       const el = e.target;
@@ -70,6 +69,16 @@ export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> 
   }, []);
 
   useEffect(() => stage.current?.swap(animal), [animal]);
+
+  // Animations switched on or off: it sits down, or gets going again. The page learns about it right after this.
+  const moves = config?.animationsEnabled !== false;
+  useEffect(() => {
+    const later = setTimeout(() => {
+      stage.current?.pause();
+      stage.current?.start();
+    });
+    return () => clearTimeout(later);
+  }, [moves]);
 
   // A message sets off from the chat box; when the reply is finished, that calls for something.
   const wasActive = useRef(streaming.active);

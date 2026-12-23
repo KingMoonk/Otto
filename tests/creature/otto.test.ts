@@ -70,6 +70,15 @@ describe("animals in Otto", { timeout: 60_000 }, () => {
       m.cue(news)
       expect(run(m, 6, world())).toContain(act)
     }
+    // In the middle of work as well, and without being called back to it halfway.
+    const m = wake(id)
+    const busy = world({ agent: "busy", task: { kind: "search", at: [340, 116, 0] } })
+    run(m, 8, busy, () => m.act?.name === "assist" && !m.lift && m.body.state === "walk")
+    m.cue("fail")
+    run(m, 4, busy, () => m.act?.name === "ohno")
+    let s = 0
+    run(m, 4, busy, () => (s += DT) && m.act?.name !== "ohno")
+    expect(s).toBeGreaterThan(1.8)
   })
 
   it.each(animals)("%s does what it is told", (id) => {
