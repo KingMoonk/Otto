@@ -8,6 +8,7 @@ import type {
   KnowledgeGraph,
   MemoryState,
 } from './types';
+import { MASCOTS, OTTO_MASCOT, findMascot, pickMascot } from './mascots';
 import { findSlash, parseAutoCompactArg, slashHelpText, type SlashScope } from './slashCommands';
 import { parseGoalArgs, type GoalCommand } from './goal';
 
@@ -187,6 +188,21 @@ export async function runSlash(input: string, host: SlashHost): Promise<SlashRes
     case 'spider':
       if (!host.spider) return { handled: false };
       return { handled: host.spider(args) };
+
+    case 'companion': {
+      const now = findMascot(host.config?.mascot ?? 'otto') ?? OTTO_MASCOT;
+      const list = `Pick one with /companion <name>:\n${MASCOTS.map((m) => `• ${m.name} (${m.kind}): ${m.habit}`).join('\n')}`;
+      const a = args.trim().toLowerCase();
+      if (!a) return { handled: true, output: `${now.name} (${now.kind}) keeps you company. ${list}` };
+      if (a === 'on' || a === 'off') {
+        await host.updateConfig((c) => ({ ...c, spiderEnabled: a === 'on' }));
+        return { handled: true, output: a === 'on' ? `${now.name} is back.` : `${now.name} went home. /companion on brings them back.` };
+      }
+      const next = findMascot(a);
+      if (!next) return { handled: true, output: `No companion called "${args.trim()}". ${list}` };
+      await host.updateConfig((c) => pickMascot(c, next.id));
+      return { handled: true, output: `${next.name} (${next.kind}) is here. ${next.habit}.` };
+    }
 
     case 'context':
       return { handled: true, output: contextReport(host) };

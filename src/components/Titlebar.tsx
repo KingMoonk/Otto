@@ -26,7 +26,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { OmniMechMascot } from './OmniMechMascot';
+import { MascotMark } from './MascotMark';
+import { animalOf } from '../../shared/mascots';
 import { isPreviewOn } from '../../shared/featureStage';
 import { formatVoiceHotkey } from './dialogHelpers';
 
@@ -98,6 +99,7 @@ export const Titlebar: React.FC = () => {
   };
 
   const assistantNick = config?.assistantNickname || 'Otto';
+  const companionName = animalOf(config?.mascot)?.name ?? `${assistantNick}'s spider`;
   const workingCount = rabbits.filter((r) => r.status === 'working').length;
   const unreadTotal = rabbits.reduce((sum, r) => sum + (r.unreadCount || 0), 0);
   const activeRabbit =
@@ -163,7 +165,7 @@ export const Titlebar: React.FC = () => {
       <div className="flex items-center gap-2 shrink-0">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-md bg-[var(--sa-accent-soft)] border border-[var(--sa-border-strong)] flex items-center justify-center">
-            <OmniMechMascot state="idle" size={20} animate={false} />
+            <MascotMark state="idle" size={20} animate={false} />
           </div>
           <span className="font-semibold text-xs tracking-tight text-[var(--sa-text)]">Otto</span>
         </div>
@@ -264,16 +266,16 @@ export const Titlebar: React.FC = () => {
                 }))
               }
               aria-pressed={config.spiderEnabled !== false}
-              aria-label={config.spiderEnabled !== false ? 'Hide spider companion' : 'Show spider companion'}
+              aria-label={config.spiderEnabled !== false ? 'Hide companion' : 'Show companion'}
               className="flex items-center gap-1 px-1.5 py-1 hover:bg-white/5 text-[11px] transition"
               title={
                 config.spiderEnabled !== false
-                  ? `Hide ${assistantNick} spider companion`
-                  : `Show ${assistantNick} spider companion`
+                  ? `Hide ${companionName}`
+                  : `Show ${companionName}`
               }
             >
               <span className={config.spiderEnabled !== false ? 'opacity-100' : 'opacity-40 grayscale'}>
-                <OmniMechMascot state="idle" size={16} animate={false} />
+                <MascotMark state="idle" size={16} animate={false} />
               </span>
               <span
                 className={`w-1.5 h-1.5 rounded-full ${

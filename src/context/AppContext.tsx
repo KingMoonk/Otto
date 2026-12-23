@@ -1,4 +1,5 @@
 import { useCalmController } from '../lib/useCalmController';
+import { MASCOT_VARIABLES, mascotColours } from '../lib/mascotTheme';
 import { markCalmProgress, markCalmWorking } from '../lib/calm';
 import { explainError } from '../../shared/errorHelp';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
@@ -764,9 +765,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Apply live Theme, Density, Font Family & Text Size CSS attributes onto <html>
   useEffect(() => {
-    const theme: AppThemeId = config?.theme || 'cyberpunk';
+    const colours = config?.theme === 'companion' ? mascotColours(config.mascot) : null;
+    // Otto's own spider wears the default colours.
+    const theme: AppThemeId = config?.theme === 'companion' && !colours ? 'cyberpunk' : config?.theme || 'cyberpunk';
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
+    for (const name of MASCOT_VARIABLES) {
+      if (colours) root.style.setProperty(name, colours[name]);
+      else root.style.removeProperty(name);
+    }
     root.setAttribute('data-density', config?.uiDensity || 'comfortable');
     root.setAttribute(
       'data-animations',
@@ -796,6 +803,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.dispatchEvent(new Event('otto:typography-changed'));
   }, [
     config?.theme,
+    config?.mascot,
     config?.uiDensity,
     config?.animationsEnabled,
     config?.uiFontFamily,

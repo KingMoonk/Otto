@@ -1914,6 +1914,7 @@ export function createDefaultConfig(workspacePath: string): AgentConfig {
     uiFontSize: 14,
     animationsEnabled: true,
     spiderEnabled: true,
+    mascot: 'otto',
     previewFeatures: {},
     spiderHealSeconds: 2.5,
     spiderModel: '',

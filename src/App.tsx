@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDownLeft, Link2, Loader2, Pin, PinOff, RotateCcw, X } from 'lucide-react';
 import { PANEL_CATALOG, type PanelId } from '../shared/types';
+import { animalOf } from '../shared/mascots';
 import { AppProvider, useApp } from './context/AppContext';
 import { Titlebar } from './components/Titlebar';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -16,6 +17,9 @@ const CommandPalette = lazy(() =>
 );
 const OnboardingWizard = lazy(() =>
   import('./components/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
+);
+const CompanionOverlay = lazy(() =>
+  import('./components/CompanionOverlay').then((m) => ({ default: m.CompanionOverlay }))
 );
 const RoamSpiderOverlay = lazy(() =>
   import('./components/RoamSpiderOverlay').then((m) => ({ default: m.RoamSpiderOverlay }))
@@ -284,13 +288,20 @@ const MainWorkspaceRouter: React.FC = () => {
       <Suspense fallback={null}>
         <CommandPalette />
         <OnboardingWizard />
-        {config && config.spiderEnabled !== false && <RoamSpiderOverlay />}
+        {config && config.spiderEnabled !== false && <Companion mascot={config.mascot} />}
         <SettingsModal />
         <DocsModal />
         <CollabModal />
       </Suspense>
     </div>
   );
+};
+
+/** Otto's own spider, or the animal picked in Settings. Without 3D graphics it is always the spider. */
+const Companion: React.FC<{ mascot?: string }> = ({ mascot }) => {
+  const animal = animalOf(mascot);
+  const [failed, setFailed] = useState(false);
+  return animal && !failed ? <CompanionOverlay animal={animal.id} onFail={() => setFailed(true)} /> : <RoamSpiderOverlay />;
 };
 
 export const App: React.FC = () => {

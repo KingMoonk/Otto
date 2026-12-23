@@ -11,6 +11,7 @@ import {
   Mic,
   Network,
   Palette,
+  PawPrint,
   RefreshCw,
   RotateCcw,
   Search,
@@ -21,6 +22,7 @@ import {
   Bot,
 } from 'lucide-react';
 import type { AppThemeId } from '../../shared/types';
+import { MASCOTS, pickMascot } from '../../shared/mascots';
 import { useApp } from '../context/AppContext';
 import { switchedOffPreview } from '../../shared/featureStage';
 import { getApi } from '../lib/ipc';
@@ -131,6 +133,13 @@ export const CommandPalette: React.FC = () => {
           run: () => updateConfig((prev) => ({ ...prev, theme: t })),
         })
       ),
+      ...MASCOTS.map((m) => ({
+        id: `companion-${m.id}`,
+        label: `Companion → ${m.name} the ${m.kind}`,
+        subtitle: m.habit,
+        icon: <PawPrint className="w-4 h-4" style={{ color: m.accent }} />,
+        run: () => updateConfig((prev) => pickMascot(prev, m.id)),
+      })),
       {
         id: 'reset-mode-layout',
         label: `Reset ${viewMode === 'code' ? 'Code' : 'Chat'} Layout to Default`,

@@ -13,7 +13,8 @@ import {
   type ProceduralSeed,
 } from '../lib/critterScenes';
 import React, { useEffect, useRef } from 'react';
-import { OmniMechMascot, type OmniMechState } from './OmniMechMascot';
+import { MascotMark } from './MascotMark';
+import type { OmniMechState } from './OmniMechMascot';
 
 export type { CritterState };
 
@@ -636,7 +637,7 @@ export const ComposerCritter: React.FC<{ state: CritterState; size?: number; mec
   return (
     <>
       <span ref={mascotRef} className="inline-flex relative z-[11] will-change-transform">
-        <OmniMechMascot state={mech} size={size} animate />
+        <MascotMark state={mech} size={size} animate />
       </span>
       <canvas
         ref={canvasRef}

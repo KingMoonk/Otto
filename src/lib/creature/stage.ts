@@ -1,0 +1,485 @@
+/**
+ * Puts one animal on the edge of the chat box and keeps it alive: feeds it what
+ * it can see, lets you pick it up, and draws it. Two canvases follow it around;
+ * neither takes any clicks.
+ *
+ * From Perch, fitted to Otto's window: the chat box can move, change or be
+ * missing, there are several panels to climb around in, and the bottom of the
+ * window catches whoever misses the box.
+ */
+import { getCalmLevel } from "../calm"
+import { Effects } from "./effects"
+import { BASE, FLOOR, type Land } from "./land"
+import type { V3 } from "./math"
+import { type Memory, Mind, type News, type Task, type World } from "./mind"
+import { Model } from "./model"
+import type { Order } from "./orders"
+import { Renderer } from "./render"
+import { scan, sidesOf, type Spot, wordAt } from "./scan"
+import { type Species, speciesOf } from "./species"
+
+const STEP = 1 / 120
+/** Size on screen compared to the drawing board. */
+const SCALE = 1.12
+/** The window onto the animal, and the strip for light and dust, in CSS pixels. */
+const VIEW = { w: 264, h: 216 }
+const DOWN = 16
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)")
+const still = () => calm.matches || document.documentElement.dataset.animations === "off"
+/** What it lives on: any of these. */
+const HOME = "[data-otto-composer]"
+/** Your click goes to these, even with an animal in front of them. */
+const CONTROLS = "button,a[href],input,textarea,select,label,summary,[role=button],[role=tab],[role=option],[role=menuitem],[role=separator],[role=switch]"
+/** Where nobody is picked up. */
+const OVERLAYS = "[role=dialog],[aria-modal=true],[role=menu],[role=listbox]"
+
+export interface Hooks {
+  agent: () => World["agent"]
+  /** What Otto is working on, with its place in the window in CSS pixels. */
+  task: () => { kind: Task["kind"]; x?: number; y?: number } | null
+}
+interface Edge {
+  left: number
+  top: number
+  width: number
+}
+
+let lives = Math.floor(Math.random() * 1e6)
+
+export class Stage {
+  mind: Mind
+  private sp: Species
+  private model: Model
+  private renderer: Renderer | null = null
+  private readonly fx: Effects
+  private readonly c2: CanvasRenderingContext2D
+  private raf = 0
+  private nap = 0 as unknown as ReturnType<typeof setTimeout>
+  private last = 0
+  private owed = 0
+  private running = false
+  private pointer: { x: number; y: number } | null = null
+  private down: { x: number; y: number; id: number } | null = null
+  private path: { x: number; y: number; t: number }[] = []
+  private caret: { x: number; y: number; at: number } | null = null
+  private stained = false
+  /** How finely it is drawn, and how long pictures take to appear while it is lively. */
+  private fine = 2
+  private pace = 16
+  /** Average cost of one frame, for keeping an eye on it. */
+  ms = 0
+  private readonly off = new AbortController()
+  /** What there is to climb on, and whether that may have changed. */
+  private spots: Spot[] = []
+  private stale = true
+  private scanned = 0
+  private readonly eyes = new MutationObserver(() => (this.stale = true))
+  private word: Range | null = null
+  /** The box it lives on, and its top edge as of this frame. */
+  private host: HTMLElement | null = null
+  private box: Edge | null = null
+  private sought = -1e4
+  /** What one look around costs, so that a full page is looked at less often. */
+  private cost = 0
+  private task: Task | null = null
+  private asked = 0
+  private away = 0
+
+  constructor(
+    private readonly glCanvas: HTMLCanvasElement,
+    private readonly fxCanvas: HTMLCanvasElement,
+    animal: string,
+    private readonly hooks: Hooks,
+  ) {
+    this.sp = speciesOf(animal)
+    this.model = new Model(this.sp.coats)
+    this.fx = new Effects(this.sp.accent)
+    this.c2 = fxCanvas.getContext("2d")!
+    this.look(true)
+    this.mind = this.wake(null)
+    this.light()
+    const on = { signal: this.off.signal }
+    glCanvas.addEventListener("webglcontextlost", (e) => (e.preventDefault(), (this.renderer = null)), on)
+    glCanvas.addEventListener("webglcontextrestored", () => this.light(), on)
+    window.addEventListener("pointermove", (e) => this.move(e), { ...on, capture: true, passive: true })
+    window.addEventListener("pointerdown", (e) => this.press(e), { ...on, capture: true })
+    window.addEventListener("pointerup", (e) => this.release(e), { ...on, capture: true })
+    window.addEventListener("pointercancel", (e) => this.release(e), { ...on, capture: true })
+    document.documentElement.addEventListener("pointerleave", () => !this.down && (this.pointer = null), on)
+    window.addEventListener("resize", () => still() && this.still(), on)
+    window.addEventListener("blur", () => (this.away = performance.now()), on)
+    window.addEventListener("focus", () => {
+      // Back after a while? It noticed.
+      if (this.away && performance.now() - this.away > 180_000 && this.running) this.cue("open")
+      this.away = 0
+    }, on)
+    for (const e of ["scroll", "resize", "transitionend", "animationend"]) window.addEventListener(e, () => (this.stale = true), { ...on, capture: true, passive: true })
+    this.eyes.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "open", "data-state"] })
+  }
+
+  private light() {
+    try {
+      this.renderer = new Renderer(this.glCanvas)
+    } catch (e) {
+      console.warn("The animal stays home:", e)
+    }
+  }
+
+  /** Whether it can be drawn at all. */
+  get ok() {
+    return !!this.renderer
+  }
+  private get unit() {
+    return this.sp.size * SCALE
+  }
+  private get edge() {
+    return this.box
+  }
+  /** Finds the box it lives on. Without one, the bottom of the window has to do. */
+  private look(now = false) {
+    const t = performance.now()
+    const usable = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect()
+      return el.isConnected && r.width > 120 && r.top > 60 && r.top < innerHeight - 8 && r.left < innerWidth - 60 && r.right > 60
+    }
+    if (now || t - this.sought > 400 || !this.host?.isConnected) {
+      this.sought = t
+      const all = [...document.querySelectorAll<HTMLElement>(HOME)].filter(usable)
+      const typing = all.find((el) => el.contains(document.activeElement))
+      const next = typing ?? (this.host && all.includes(this.host) ? this.host : (all.sort((a, b) => b.offsetWidth - a.offsetWidth)[0] ?? null))
+      if (next !== this.host) this.stale = true
+      this.host = next
+    }
+    const r = this.host?.getBoundingClientRect()
+    this.box = r?.width ? { left: r.left, top: r.top, width: r.width } : { left: 0, top: innerHeight - 6, width: innerWidth }
+  }
+  private world(x: number, y: number): V3 {
+    return [x / this.unit, (innerHeight - y) / this.unit, 0]
+  }
+
+  private wake(at: V3 | null) {
+    const r = this.edge
+    const wide = (r?.width ?? 400) / this.unit
+    const ground = (innerHeight - (r?.top ?? innerHeight - 90)) / this.unit
+    const left = (r?.left ?? 0) / this.unit
+    const x = at ? at[0] : left + wide * 0.72
+    const body = this.sp.make(x, x > left + wide / 2 ? Math.PI - 0.4 : 0.4)
+    body.move([0, ground + (at ? 16 : 0), 0])
+    const mind = new Mind(this.sp.id, body, lives++)
+    mind.fx = (kind, p, amount, dir) => this.fx.add(kind, p, amount, dir)
+    if (at) body.leap([0, 30, 0])
+    const key = `otto.life.${this.sp.id}`
+    try {
+      const old = JSON.parse(localStorage.getItem(key) ?? "null") as Memory | null
+      if (old?.moves) mind.memory = { moves: old.moves, bond: old.bond ?? 0 }
+    } catch {
+      // It starts over, then.
+    }
+    mind.onLearn = () => {
+      try {
+        localStorage.setItem(key, JSON.stringify(mind.memory))
+      } catch {
+        // Full or not allowed: it will have to learn that again.
+      }
+    }
+    return mind
+  }
+
+  /** Looks at the page again when something on it moved. */
+  private survey(now: number): Land {
+    const r = this.edge!
+    const k = this.unit
+    const above = (document.querySelector("header")?.getBoundingClientRect().bottom ?? 0) + 6
+    const on = this.spots.find((s) => s.id === (this.mind.on?.id ?? FLOOR))
+    // Whatever it stands on is watched all the time, the rest now and then.
+    const moved = on ? !on.el.isConnected || on.el.getBoundingClientRect().top !== on.top : false
+    const pause = Math.max(this.mind.perched || this.mind.body.state === "leap" ? 110 : 380, this.cost * 40)
+    if ((moved && now - this.scanned > 30) || (this.stale && now - this.scanned > pause)) {
+      const t = performance.now()
+      this.spots = scan(document.getElementById("root") ?? document.body, { x0: 4, x1: innerWidth - 4, y0: above, y1: innerHeight - 6 })
+      this.cost += (performance.now() - t - this.cost) * 0.4
+      this.stale = false
+      this.scanned = now
+    }
+    const up = (y: number) => (innerHeight - y) / k
+    const across = (x: number) => x / k
+    const room: [number, number] = [0, across(innerWidth)]
+    const top = up(above)
+    const right = r.left + r.width
+    // Nothing right at the edge of the box, where the feet would not know which is which.
+    const close = (s: Spot) => s.x1 > r.left && s.x0 < right && Math.abs(r.top - s.y) < 14
+    const surfaces = this.spots.filter((s) => up(s.y) + this.mind.rest * 1.4 < top && !close(s)).map((s) => ({ id: s.id, kind: s.kind, x0: across(s.x0), x1: across(s.x1), y: up(s.y) }))
+    const sides = sidesOf(this.spots).map((s) => ({ x: across(s.x), y0: up(s.bottom), y1: up(s.top), blocks: s.blocks }))
+    const base = this.host ? [{ id: BASE, kind: "floor" as const, x0: 0, x1: room[1], y: up(innerHeight - 5) }] : []
+    return {
+      room,
+      top,
+      surfaces: [{ id: FLOOR, kind: "floor", x0: across(r.left), x1: across(right), y: up(r.top) }, ...base, ...surfaces],
+      sides: [{ x: room[0], y0: -1e4, y1: 1e4, blocks: -1 }, { x: room[1], y0: -1e4, y1: 1e4, blocks: 1 }, ...sides],
+    }
+  }
+
+  /** Which word is at this place, for somebody who puts a nose to it. */
+  private readonly read = (id: number, x: number) => {
+    const spot = this.spots.find((s) => s.id === id)
+    this.word = spot ? wordAt(spot, x * this.unit) : null
+    const shine = CSS.highlights
+    if (this.word) shine?.set("otto-word", new Highlight(this.word))
+    return this.word?.toString() ?? ""
+  }
+
+  /** Another animal takes its place. */
+  swap(animal: string) {
+    if (animal === this.sp.id) return
+    const k = this.unit
+    const old = this.mind.body.at
+    const px = old[0] * k
+    this.fx.tint = speciesOf(animal).accent
+    this.sp = speciesOf(animal)
+    this.model = new Model(this.sp.coats)
+    this.down = null
+    this.mind = this.wake([px / this.unit, 0, 0])
+    this.fx.add("burst", this.mind.body.at, 1)
+    if (still()) this.still()
+  }
+
+  // ---------------------------------------------------------------- what it notices
+
+  typed(x: number, y: number) {
+    this.caret = { x, y, at: performance.now() }
+    this.rouse()
+  }
+  command(orders: readonly Order[]) {
+    this.mind.command(orders)
+    this.rouse()
+  }
+  cue(what: News, from?: { x: number; y: number }) {
+    this.mind.cue(what, from && this.world(from.x, from.y))
+    this.rouse()
+  }
+
+  private hit(e: PointerEvent) {
+    if (still() || (e.target as Element).closest?.(OVERLAYS)) return false
+    if ((e.target as Element).closest?.(CONTROLS)) return false
+    const [x, y] = this.world(e.clientX, e.clientY)
+    return this.mind.body.touch(x, y) < 1.6
+  }
+  private move(e: PointerEvent) {
+    this.pointer = { x: e.clientX, y: e.clientY }
+    if (this.down) {
+      const far = Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y)
+      this.path = [...this.path.filter((p) => e.timeStamp - p.t < 90), { x: e.clientX, y: e.clientY, t: e.timeStamp }]
+      if (!this.mind.held && far > 5) this.mind.grab(this.world(this.down.x, this.down.y))
+      if (this.mind.held) this.mind.drag(this.world(e.clientX, e.clientY))
+    }
+    const over = !!this.down || (this.running && this.hit(e))
+    document.documentElement.classList.toggle("over-animal", over)
+    document.documentElement.classList.toggle("holding-animal", this.mind.held)
+    this.rouse()
+  }
+  private press(e: PointerEvent) {
+    if (e.button !== 0 || !this.running || !this.hit(e)) return
+    // The page underneath must not notice: no lost focus, no text selected.
+    e.preventDefault()
+    e.stopPropagation()
+    const stop = (c: Event) => (c.preventDefault(), c.stopPropagation())
+    window.addEventListener("mousedown", stop, { capture: true, once: true })
+    window.addEventListener("click", stop, { capture: true, once: true })
+    setTimeout(() => window.removeEventListener("mousedown", stop, true), 60)
+    window.addEventListener("pointerup", () => setTimeout(() => window.removeEventListener("click", stop, true), 60), { once: true })
+    this.down = { x: e.clientX, y: e.clientY, id: e.pointerId }
+    this.path = []
+  }
+  private release(e: PointerEvent) {
+    if (!this.down || e.pointerId !== this.down.id) return
+    this.down = null
+    document.documentElement.classList.remove("holding-animal")
+    if (!this.mind.held) {
+      if (e.type === "pointerup") this.mind.poke()
+      return
+    }
+    const p = this.path.filter((q) => e.timeStamp - q.t < 90)
+    const [a, b] = [p[0], p.at(-1)]
+    const s = a && b && b.t > a.t ? 1000 / (b.t - a.t) / this.unit : 0
+    const v: [number, number] = s ? [(b!.x - a.x) * s, (a.y - b!.y) * s] : [0, 0]
+    const k = Math.min(1, 620 / Math.max(1, Math.hypot(...v)))
+    this.mind.drop([v[0] * k, v[1] * k, 0])
+  }
+
+  // ------------------------------------------------------------------- the loop
+
+  start() {
+    if (this.running) return
+    this.running = true
+    this.last = performance.now()
+    if (still()) this.still()
+    else this.raf = requestAnimationFrame(this.frame)
+  }
+  pause() {
+    this.running = false
+    cancelAnimationFrame(this.raf)
+    clearTimeout(this.nap)
+  }
+  /** Something happened, so do not wait out the slow beat of a sleeper. */
+  private rouse() {
+    if (!this.napping || this.roused) return
+    this.roused = true
+    clearTimeout(this.nap)
+    this.raf = requestAnimationFrame(this.frame)
+  }
+  private odd = false
+  private get lively() {
+    const { act, body, mote, held } = this.mind
+    return held || !!mote || this.fx.busy || !["look", "sit", "sleep", "watch"].includes(act?.name ?? "") || Math.hypot(body.v[0], body.v[1]) > 8
+  }
+  private napping = false
+  private wasNapping = false
+  private roused = false
+
+  private readonly frame = (now: number) => {
+    if (!this.running) return
+    this.wasNapping = this.napping
+    this.roused = false
+    this.napping = false
+    const t0 = performance.now()
+    // A slow graphics chip gets fewer dots rather than a stutter.
+    const gap = now - this.last
+    if (gap < 60 && !this.wasNapping) this.pace += (gap - this.pace) * 0.03
+    if (this.pace > 22 && this.fine > 1) {
+      this.fine -= 0.5
+      this.pace = 16
+    }
+    this.look()
+    this.owed += Math.min(0.1, Math.max(0, (now - this.last) / 1000))
+    this.last = now
+    const n = Math.floor(this.owed / STEP)
+    this.owed -= n * STEP
+    if (this.edge) {
+      if (n) this.live(n)
+      // Sitting around looks just as smooth at half the pictures.
+      this.odd = !this.odd
+      if (this.odd || this.lively) this.draw()
+    }
+    this.ms += (performance.now() - t0 - this.ms) * 0.05
+    const { act, body, mote } = this.mind
+    // Asleep it only breathes, and that takes far fewer pictures. The same goes for an app nobody uses.
+    const slow = (act?.name === "sleep" && Math.abs(body.v[0]) < 1 && !mote && !this.fx.busy) || (getCalmLevel() === 2 && !this.lively)
+    if (slow) {
+      this.napping = true
+      this.nap = setTimeout(() => (this.raf = requestAnimationFrame(this.frame)), 70)
+    } else this.raf = requestAnimationFrame(this.frame)
+  }
+
+  private live(n: number) {
+    const { mind } = this
+    const r = this.edge!
+    const k = this.unit
+    const ground = (innerHeight - r.top) / k
+    // The window changed size: that is not an earthquake.
+    const jump = ground - mind.world.ground
+    if (mind.world.ground && Math.abs(jump) > 50 && !mind.perched && mind.body.state === "walk") mind.body.move([0, jump, 0])
+    const c = this.caret && performance.now() - this.caret.at < 700 ? this.world(this.caret.x, this.caret.y) : null
+    const now = performance.now()
+    if (now - this.asked > 300) {
+      this.asked = now
+      const t = this.hooks.task()
+      this.task = t && { kind: t.kind, at: t.x !== undefined && t.y !== undefined ? this.world(t.x, t.y) : null }
+    }
+    const land = this.survey(now)
+    const world: World = {
+      ground,
+      land,
+      read: this.read,
+      cursor: this.pointer && this.world(this.pointer.x, this.pointer.y),
+      caret: c && [c[0], c[1], 8],
+      agent: this.hooks.agent(),
+      task: this.task,
+    }
+    for (let i = 0; i < n; i++) mind.step(STEP, world)
+    this.fx.step(n * STEP)
+    if (this.word && mind.act?.name !== "inspect") {
+      CSS.highlights?.delete("otto-word")
+      this.word = null
+    }
+    if (mind.broken) this.mind = this.wake([(r.left + r.width / 2) / k, 0, 0])
+  }
+
+  /** For people who prefer no motion: it sits there, that is all. */
+  private still() {
+    this.look(true)
+    const r = this.edge
+    if (!r) return
+    this.mind = this.wake(null)
+    const { body } = this.mind
+    const ground = (innerHeight - r.top) / this.unit
+    this.mind.world = { ...this.mind.world, ground }
+    for (let i = 0; i < 60; i++) body.step(STEP, ground)
+    const paint = () => {
+      if (!this.running) return
+      if (this.renderer?.ready()) this.draw()
+      else setTimeout(paint, 60)
+    }
+    paint()
+  }
+
+  private draw() {
+    const { mind, model, renderer, glCanvas: g, fxCanvas: f, c2: c } = this
+    const { body } = mind
+    const r = this.edge!
+    const k = this.unit
+    const dpr = devicePixelRatio
+    const ground = body.ground
+    const page = (y: number) => innerHeight - y * k
+
+    // Light and shadow, all over the page above the box.
+    const [w, h] = [Math.round(innerWidth * dpr), Math.round(Math.min(innerHeight, Math.max(r.top + DOWN, page(ground) + DOWN)) * dpr)]
+    if (f.width !== w || f.height !== h) {
+      ;[f.width, f.height] = [w, h]
+      f.style.width = `${w / dpr}px`
+      f.style.height = `${h / dpr}px`
+    }
+    if (this.stained) c.clearRect(0, 0, w, h)
+    this.stained = true
+    this.fx.draw(
+      c,
+      mind,
+      (x) => x * k * dpr,
+      (y) => page(y) * dpr,
+      k * dpr,
+    )
+
+    // The animal.
+    if (!renderer?.ready()) return
+    const ss = Math.min(this.fine, dpr >= 1.5 ? 1.5 : 2)
+    const px = dpr * ss
+    const [gw, gh] = [Math.round(VIEW.w * px), Math.round(VIEW.h * px)]
+    if (g.width !== gw || g.height !== gh) {
+      ;[g.width, g.height] = [gw, gh]
+      g.style.width = `${gw / px}px`
+      g.style.height = `${gh / px}px`
+    }
+    const left = Math.round(body.at[0] * k - VIEW.w / 2)
+    // On its feet the picture stays put; only a leap takes it along.
+    const lift = Math.max(0, (body.at[1] - ground) * k - 60)
+    const bottom = Math.round(page(ground) - lift) + 40
+    g.style.transform = `translate(${left}px, ${bottom - VIEW.h}px)`
+    model.begin([body.at[0], ground, 0])
+    this.sp.draw(model, body, { wide: Math.min(1, mind.fear + (mind.act?.name === "chase" ? 0.4 : 0)) })
+    renderer.clear()
+    renderer.creature(
+      model,
+      { x: -left * px, y: (bottom - innerHeight) * px, zoom: k * px },
+      { tint: this.sp.accent, body: mind.charge * 0.55, eyes: mind.charge * 0.8 },
+    )
+  }
+
+  dispose() {
+    this.pause()
+    this.off.abort()
+    this.eyes.disconnect()
+    this.renderer?.dispose()
+    CSS.highlights?.delete("otto-word")
+    document.documentElement.classList.remove("over-animal", "holding-animal")
+  }
+}

@@ -124,7 +124,7 @@ flowchart LR
 
 | Surface | What It Is | Highlights |
 | --- | --- | --- |
-| **Otto Desktop** | Main local-first AI workspace | 6 themes (Cyberpunk, Obsidian, Magma, Matrix, Nordic, Synthwave), resizable panes, detachable always-on-top windows, built-in GitHub updater |
+| **Otto Desktop** | Main local-first AI workspace | 6 themes (Cyberpunk, Obsidian, Magma, Matrix, Nordic, Synthwave), a companion on your chat box (Otto's robot spider or one of 15 animals with matching colours, `/companion fox`), resizable panes, detachable always-on-top windows, built-in GitHub updater |
 | **Otto Chat** | Conversational & multimodal agent | Stride routing, live thinking traces, inline SVG charts & image lightbox, interactive Ask-User cards, clipboard screenshot paste |
 | **Otto Code** | Ultra-fast CodeMirror 6 IDE | Single persistent editor with 24-tab `<1ms` LRU cache, GPU canvas minimap, `Ctrl+P` Quick Open, `Ctrl+G` Go-to-Line, live streamed edits, local Ollama FIM (`Tab`) autocomplete |
 | **Otto CLI** | Full agent in your terminal | Shares the exact same tools, memory, Ottobots, safety presets, and session history as the desktop app |

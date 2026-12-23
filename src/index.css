@@ -101,6 +101,21 @@
   --sa-glow: rgba(217, 70, 239, 0.22);
 }
 
+/* An animal under the cursor can be petted and picked up. */
+.over-animal,
+.over-animal * {
+  cursor: grab !important;
+}
+.holding-animal,
+.holding-animal * {
+  cursor: grabbing !important;
+}
+/* The word an animal has its nose on. */
+::highlight(otto-word) {
+  color: var(--sa-accent);
+  text-shadow: 0 0 12px var(--sa-accent);
+}
+
 /* Respect Accessibility & User Animations Toggle */
 [data-animations="off"] .text-glimmer-active,
 [data-animations="off"] .text-glimmer-magma,

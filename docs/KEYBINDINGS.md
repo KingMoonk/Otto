@@ -60,6 +60,7 @@ Type `/` in Chat, Code, or CLI for suggestions (`Tab` completes). `/help` lists 
 | `/instinct [request]` | Instinct mode: picks Plan, Ask, or Sprint per message | Chat, Code, CLI |
 | `/init` | Have Otto write an `AGENTS.md` guide for this project | Chat, Code |
 | `/spider <moves>` | Choreograph the desk spider (`jetpack`, `tazer`, `laser`, `breach`, `backflip`, `roll`, `groom`, `show`) | Chat, Code |
+| `/companion [name\|on\|off]` | Pick who keeps you company: Otto's spider or one of fifteen animals (`fox`, `owl`, `dragon`, ...) | Chat, Code |
 | `/model [name]` | Show or switch the active Ollama model | Chat, Code, Shell, CLI |
 | `/ctx <4k\|8k\|16k\|32k>` | Set the context window size | Chat, Code, Shell, CLI |
 | `/pull <model>` | Download an Ollama model | Chat, Code, Shell |

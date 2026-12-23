@@ -51,6 +51,7 @@ import {
   reactToToolResult,
   type SpiderWorkFocus,
 } from '../lib/spiderWorkAwareness';
+import { findWorkAnchor } from '../lib/workAnchor';
 import {
   MAX_DRONES,
   blastLaunch,
@@ -2972,46 +2973,9 @@ export const RoamSpiderOverlay: React.FC = () => {
       workKeyRef.current = { key: '', at: 0 };
       return;
     }
-    const sameFile = (a: string, b: string) => {
-      const x = a.replace(/\\/g, '/').toLowerCase();
-      const y = b.replace(/\\/g, '/').toLowerCase();
-      return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
-    };
-    const visible = (r: DOMRect) => r.width > 4 && r.height > 4 && r.bottom > CEILING_Y + 20 && r.top < window.innerHeight - 20;
     const findAnchor = (focus: SpiderWorkFocus): { x: number; y: number } | null => {
-      if ((focus.kind === 'edit' || focus.kind === 'read') && focus.file) {
-        const activeTab = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"][title]');
-        const editor = document.querySelector<HTMLElement>('.cm-editor');
-        if (editor && activeTab && sameFile(activeTab.title, focus.file)) {
-          const er = editor.getBoundingClientRect();
-          if (focus.line) {
-            for (const g of editor.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement')) {
-              if (g.textContent?.trim() !== String(focus.line)) continue;
-              const gr = g.getBoundingClientRect();
-              if (gr.top >= er.top && gr.bottom <= er.bottom && visible(gr)) {
-                return { x: Math.min(er.right - HALF - 12, er.left + 150), y: gr.top - FOOT_OFFSET };
-              }
-            }
-          }
-          if (visible(er)) return { x: Math.min(er.right - HALF - 12, er.left + 150), y: er.top + 28 - FOOT_OFFSET };
-        }
-        for (const t of document.querySelectorAll<HTMLElement>('[role="tab"][title]')) {
-          if (!sameFile(t.title, focus.file)) continue;
-          const tr = t.getBoundingClientRect();
-          if (visible(tr)) return { x: tr.left + tr.width / 2, y: tr.top - FOOT_OFFSET };
-        }
-      }
-      if (focus.kind === 'shell') {
-        const sh = document.querySelector<HTMLElement>('.xterm, [data-panel-id="shell"]');
-        const r = sh?.getBoundingClientRect();
-        if (r && visible(r)) return { x: r.left + Math.min(r.width - 40, 120), y: r.top - FOOT_OFFSET };
-      }
-      if (focus.kind === 'search' || focus.kind === 'web' || focus.kind === 'think' || focus.kind === 'read') {
-        const bubble = document.querySelector<HTMLElement>('[data-streaming-bubble="true"]');
-        const r = bubble?.getBoundingClientRect();
-        if (r && visible(r)) return { x: r.right - 48, y: r.top - FOOT_OFFSET };
-      }
-      return null;
+      const at = findWorkAnchor(focus, CEILING_Y, HALF + 12);
+      return at && { x: at.x, y: at.y - FOOT_OFFSET };
     };
 
     const tick = () => {

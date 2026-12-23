@@ -45,6 +45,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   { name: 'goal', args: '[goal|stop|resume]', description: 'Keep working on a goal across turns until it is checked and met', scopes: CONVO, group: 'Agent' },
   { name: 'init', description: 'Have the agent write an AGENTS.md guide for this project', scopes: CONVO, group: 'Agent' },
   { name: 'spider', args: '<moves>', description: 'Choreograph the spider (jetpack, tazer, laser, breach, backflip, roll, groom, show)', scopes: CONVO, group: 'Agent' },
+  { name: 'companion', aliases: ['mascot', 'pet'], args: '[name|on|off]', description: 'Pick who keeps you company: Otto, or an animal such as fox, owl or dragon', scopes: CONVO, group: 'App' },
 
   // Model
   { name: 'model', args: '[name]', description: 'Show or switch the active Ollama model', scopes: ALL, main: true, group: 'Model' },
@@ -69,7 +70,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
 ];
 
 /** Commands that need the app window; everything else also works in the terminal CLI. */
-const APP_ONLY = new Set(['spider', 'mode', 'settings', 'voice']);
+const APP_ONLY = new Set(['spider', 'companion', 'mode', 'settings', 'voice']);
 // The scope arrays are shared between commands, so give each command its own copy.
 for (const c of SLASH_COMMANDS) if (!APP_ONLY.has(c.name) && (c.scopes.includes('chat') || c.scopes.includes('shell'))) c.scopes = [...c.scopes, 'cli'];
 

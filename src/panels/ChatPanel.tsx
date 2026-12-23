@@ -66,7 +66,7 @@ import { parseSpiderSlashCommand } from '../lib/spiderSlash';
 import { getApi } from '../lib/ipc';
 import { renderSafeMarkdown } from '../lib/markdown';
 import { AskUserQuestionCard } from '../components/AskUserQuestionCard';
-import { OmniMechMascot } from '../components/OmniMechMascot';
+import { MascotMark } from '../components/MascotMark';
 import { ComposerCritter, type CritterState } from '../components/ComposerCritter';
 import { ComposerCircuitry } from '../components/ComposerCircuitry';
 import { buildSessionTree, flattenSessionTree } from '../../shared/sessionTree';
@@ -437,7 +437,7 @@ const MessageBubble = React.memo(function MessageBubble({
     <div className={`group flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
       {!isUser && (
         <div className="w-8 h-8 rounded-xl bg-[var(--sa-surface)] border border-[var(--sa-border)] flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
-          <OmniMechMascot state="idle" size={26} animate={false} />
+          <MascotMark state="idle" size={26} animate={false} />
         </div>
       )}
 
@@ -2311,7 +2311,7 @@ export const ChatPanel: React.FC = () => {
         ) : (!activeSession || activeSession.messages.length === 0) && !isThisSessionStreaming ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 py-6">
             <div className="mb-2.5 flex items-center justify-center rounded-3xl p-2 bg-[var(--sa-surface)]/80 border border-[var(--sa-border)] shadow-[0_0_32px_-8px_var(--sa-glow)]">
-              <OmniMechMascot state={pendingQuestion ? 'asking' : 'idle'} size={76} animate />
+              <MascotMark state={pendingQuestion ? 'asking' : 'idle'} size={76} animate />
             </div>
             {editingName ? (
               <input
@@ -2539,7 +2539,7 @@ export const ChatPanel: React.FC = () => {
                       : 'bg-emerald-500/15 border-emerald-500/55 shadow-[0_0_18px_rgba(16,185,129,0.38)]'
                   }`}
                 >
-                  <OmniMechMascot
+                  <MascotMark
                     state={isThinkingPhase ? 'thinking' : 'working'}
                     size={36}
                     animate
@@ -2757,7 +2757,7 @@ export const ChatPanel: React.FC = () => {
         )}
 
         {/* Clean 2-Row Flush-Left Composer (No input overlay effects + OmniMech right beside cursor!) */}
-        <div className="group relative isolate rounded-2xl bg-[var(--sa-surface)] border border-[var(--sa-border-strong)] focus-within:border-[var(--sa-accent)]/60 transition flex flex-col">
+        <div data-otto-composer="true" className="group relative isolate rounded-2xl bg-[var(--sa-surface)] border border-[var(--sa-border-strong)] focus-within:border-[var(--sa-accent)]/60 transition flex flex-col">
           <ComposerCircuitry
             state={composerState}
             meter={

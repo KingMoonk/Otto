@@ -13,6 +13,7 @@ import type {
 } from '../shared/types';
 import { allPreviewsOn } from '../shared/featureStage';
 import { BUILTIN_TOOLS, LEGACY_TOOL_NAMES, createDefaultConfig, getLayoutPreset } from '../shared/defaults';
+import { animalOf } from '../shared/mascots';
 
 export interface NoteRecord {
   id: string;
@@ -244,6 +245,7 @@ export class AppStore {
         saved.animationsEnabled !== undefined ? saved.animationsEnabled : defaults.animationsEnabled,
       spiderEnabled:
         saved.spiderEnabled !== undefined ? saved.spiderEnabled : defaults.spiderEnabled,
+      mascot: animalOf(saved.mascot)?.id ?? 'otto',
       spiderHealSeconds:
         typeof saved.spiderHealSeconds === 'number' && saved.spiderHealSeconds >= 0.8 && saved.spiderHealSeconds <= 8
           ? saved.spiderHealSeconds

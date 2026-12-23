@@ -103,7 +103,7 @@ import { findSlash, slashSuggestions as getSlashSuggestions } from '../../shared
 import { runSlash, type SlashHost } from '../lib/slashRunner';
 import type { AgentStrideMode } from '../../shared/types';
 import type { AgentTask } from '../../shared/agentChain';
-import { OmniMechMascot } from '../components/OmniMechMascot';
+import { MascotMark } from '../components/MascotMark';
 import { ComposerCritter } from '../components/ComposerCritter';
 import {
   MentionPicker,
@@ -3073,7 +3073,7 @@ export const CodeIdeView: React.FC = () => {
               {/* Bubble Header with Live 8-Legged OmniMech */}
               <div onPointerDown={beginDockDrag('otto')} title="Drag to an edge to dock Otto, or to the middle to float it" className="px-3 py-1.5 border-b border-[var(--sa-border)] bg-[var(--sa-surface)] flex items-center justify-between gap-2 shrink-0 cursor-grab">
                 <div className="flex items-center gap-2 min-w-0">
-                  <OmniMechMascot
+                  <MascotMark
                     state={
                       pendingQuestion
                         ? 'asking'
@@ -3368,7 +3368,7 @@ export const CodeIdeView: React.FC = () => {
                         }`}
                       >
                         <div className="flex items-center gap-2 text-[11px]">
-                          <OmniMechMascot
+                          <MascotMark
                             state={
                               collabState.streamThinking && !collabState.streamContent
                                 ? 'thinking'
@@ -3546,7 +3546,7 @@ export const CodeIdeView: React.FC = () => {
                         }`}
                       >
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-                          <OmniMechMascot
+                          <MascotMark
                             state={bubbleStreamThinking && !bubbleStreamText ? 'thinking' : 'working'}
                             size={24}
                             animate
@@ -3707,7 +3707,7 @@ export const CodeIdeView: React.FC = () => {
                   </div>
                 )}
                 {/* Clean 2-Row Bubble Composer (No input overlay effects + OmniMech left of cursor!) */}
-                <div className="relative rounded-xl bg-[var(--sa-surface)] border border-[var(--sa-border-strong)] focus-within:border-[var(--sa-accent)]/60 transition flex flex-col overflow-hidden">
+                <div data-otto-composer="true" className="relative rounded-xl bg-[var(--sa-surface)] border border-[var(--sa-border-strong)] focus-within:border-[var(--sa-accent)]/60 transition flex flex-col overflow-hidden">
                   <div className="flex items-start gap-1.5 pl-2 pr-3 pt-2 pb-1">
                     <div className="pt-0.5 shrink-0 flex items-center">
                       <ComposerCritter
@@ -4756,7 +4756,7 @@ export const CodeIdeView: React.FC = () => {
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center relative z-20 sa-cyber-grid">
               <div className="mb-3 p-2.5 rounded-3xl bg-[var(--sa-surface)]/85 border border-[var(--sa-border)] shadow-[0_0_36px_-8px_var(--sa-glow)] flex items-center justify-center">
-                <OmniMechMascot
+                <MascotMark
                   state={
                     pendingQuestion
                       ? 'asking'
@@ -4814,7 +4814,7 @@ export const CodeIdeView: React.FC = () => {
               }`}
               title={`Click or press Shift+Space to talk to ${assistantFullLabel} • Double-click name to rename`}
             >
-              <OmniMechMascot
+              <MascotMark
                 state={
                   pendingQuestion
                     ? 'asking'

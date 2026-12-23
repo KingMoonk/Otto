@@ -4,7 +4,8 @@ export type CodeCopilotMode = 'guide' | 'pair' | 'agent';
 
 export type AgentStrideMode = 'instinct' | 'plan' | 'ask' | 'sprint';
 
-export type AppThemeId = 'cyberpunk' | 'obsidian' | 'magma' | 'matrix' | 'nordic' | 'synthwave';
+/** 'companion' takes its colours from the animal picked as companion (Settings > Appearance). */
+export type AppThemeId = 'cyberpunk' | 'obsidian' | 'magma' | 'matrix' | 'nordic' | 'synthwave' | 'companion';
 
 export interface UserQuestionOption {
   label: string;
@@ -1413,6 +1414,8 @@ export interface AgentConfig {
   uiFontSize?: number; // Base UI/text size in px (12 - 18, default 14)
   animationsEnabled?: boolean;
   spiderEnabled?: boolean;
+  /** Who keeps you company: 'otto' (the robot spider, default) or an animal id from shared/mascots.ts. */
+  mascot?: string;
   /** Early features the user switched on (Settings > Preview features). Missing means off. */
   previewFeatures?: Partial<Record<'training' | 'boards' | 'modelComparison' | 'collaboration', boolean>>;
   /** @deprecated The multi-spider swarm was removed; old saved configs may still carry it. */

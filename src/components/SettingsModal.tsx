@@ -29,6 +29,7 @@ import type { AgentStrideMode, AppThemeId, MCPServerConfig, UpdateState } from '
 import { SAFETY_PRESET_INFO, SAFETY_PRESET_ORDER, describeAllowEntry, summarizeSafety } from '../../shared/safetyPresets';
 import { MCP_TEMPLATES } from '../../shared/defaults';
 import { PREVIEW_FEATURES, STAGED_FEATURES, STAGE_INFO, isPreviewOn } from '../../shared/featureStage';
+import { CompanionPicker } from './CompanionPicker';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { playWakeChime } from '../lib/voiceClient';
@@ -208,6 +209,9 @@ export function resolveSettingsSection(raw: string | undefined | null): Settings
     model: 'stride',
     models: 'stride',
     spider: 'stride',
+    companion: 'appearance',
+    mascot: 'appearance',
+    animals: 'appearance',
     mcp: 'marketplace',
     mcps: 'marketplace',
     plugins: 'marketplace',
@@ -945,6 +949,7 @@ export const SettingsModal: React.FC = () => {
 
             {section === 'appearance' && (
               <>
+                <CompanionPicker />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {THEMES.map((t) => {
                     const active = (config.theme || 'cyberpunk') === t.id;
