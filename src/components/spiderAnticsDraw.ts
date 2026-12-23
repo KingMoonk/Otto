@@ -189,10 +189,18 @@ export function drawFakeCursor(ctx: CanvasRenderingContext2D, x: number, y: numb
   ctx.translate(x, y);
   ctx.rotate(rot);
   ctx.globalAlpha = alpha;
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 2;
-  ctx.shadowOffsetX = 1;
-  ctx.shadowOffsetY = 1;
+  // Crisp offset shadow under pointer (avoids Canvas shadowBlur Gaussian pass)
+  ctx.beginPath();
+  ctx.moveTo(1, 1);
+  ctx.lineTo(1, 17);
+  ctx.lineTo(5, 13.4);
+  ctx.lineTo(7.6, 19);
+  ctx.lineTo(9.8, 18);
+  ctx.lineTo(7.3, 12.6);
+  ctx.lineTo(12.2, 12.4);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(0,0,0,0.36)';
+  ctx.fill();
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(0, 16);
@@ -204,7 +212,6 @@ export function drawFakeCursor(ctx: CanvasRenderingContext2D, x: number, y: numb
   ctx.closePath();
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
-  ctx.shadowColor = 'transparent';
   ctx.strokeStyle = '#000';
   ctx.lineWidth = 1;
   ctx.stroke();

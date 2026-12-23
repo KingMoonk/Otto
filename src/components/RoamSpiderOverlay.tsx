@@ -1,4 +1,4 @@
-import { createCalmGate } from '../lib/calm';
+import { createCalmGate, getCalmLevel } from '../lib/calm';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { SpiderActionStep, SpiderEmotion } from '../../shared/types';
@@ -9,6 +9,7 @@ import {
   type OmniMechState,
   type SpiderBraceState,
   type SpiderFootTarget,
+  type SpiderKinematics,
 } from './OmniMechMascot';
 import {
   VolumetricFireCanvas,
@@ -336,7 +337,7 @@ const getUniqueDividers = (walls: VerticalWall[]): SolidDividerSpan[] => extract
  * - Tier 2 (`sampleTextAndUiPlatforms`): pixel-exact text lines & buttons, paused while scrolling
  *   (`SCROLL_QUIET_MS`) and heavily throttled during streaming (`WORLD_SAMPLE_STREAMING_GAP_MS`).
  */
-const WORLD_SAMPLE_FALLBACK_MS = 4000;
+const WORLD_SAMPLE_FALLBACK_MS = 15000;
 const WORLD_SAMPLE_MIN_GAP_MS = 320;
 const WORLD_SAMPLE_STREAMING_GAP_MS = 750;
 const WORLD_SAMPLE_WALLS_GAP_MS = 48;
@@ -1495,7 +1496,7 @@ export const RoamSpiderOverlay: React.FC = () => {
   });
 
   const [mechState, setMechState] = useState<OmniMechState>('idle');
-  const [kinematics, setKinematics] = useState({
+  const kinematicsRef = useRef<SpiderKinematics>({
     speed: 0,
     lookX: 0,
     lookY: 0,
@@ -3358,6 +3359,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       const { next, removed } = shiftPlatformsOnScroll(w.textPlatforms, target, deltaY);
       w.textPlatforms = next;
       w.platforms = [...w.structuralPlatforms, ...next];
+      worldGeoVersion++;
 
       const pCur = physRef.current;
       if (
@@ -3421,8 +3423,16 @@ export const RoamSpiderOverlay: React.FC = () => {
               const rec = records[i];
               const t = rec.target;
               const el = t.nodeType === 1 ? (t as Element) : t.parentElement;
-              // Otto's own per-frame DOM writes must not count as "the app changed".
-              if (el && overlayRoot && overlayRoot.contains(el)) continue;
+              // Otto's own per-frame DOM writes & decorative mascots/aura variables must not trigger text remeshing.
+              if (
+                el &&
+                (el === document.documentElement ||
+                  el === document.body ||
+                  (overlayRoot && overlayRoot.contains(el)) ||
+                  el.closest('[data-spider-ui="true"], [data-otto-decor="true"]'))
+              ) {
+                continue;
+              }
               platformsDirty = true;
               if (!wallsDirty && rec.type !== 'characterData') {
                 if (isStructuralEl(el)) {
@@ -3459,13 +3469,22 @@ export const RoamSpiderOverlay: React.FC = () => {
     });
 
     let cachedDividerWalls: VerticalWall[] | null = null;
+    let worldGeoVersion = 0;
+    let lastFootPoseKey = '';
+    let cachedDesiredWorldPoints: { x: number; y: number }[] = [];
+    let cachedLocalTargets: SpiderFootTarget[] | null = null;
     let cachedDividers: SolidDividerSpan[] = [];
 
     /** Render live Verlet silk (with stress vibration & glow), snapped recoiling whips, particles, detached desk (green dotted dither!) & flying laptop */
     let silkCtx: CanvasRenderingContext2D | null = null;
     let silkCtxCanvas: HTMLCanvasElement | null = null;
-    let silkCanvasDirty = true;
+    let silkCanvasDirty = false;
+    let silkCanvasVisible = false;
     let silkDpr = 0;
+    let lastSpiderTransform = '';
+    let lastSpiderOpacity = '';
+    let lastCaptionTransform = '';
+    let lastNotifTransform = '';
     const renderSilkAndProps = (now: number) => {
       const canvas = silkCanvasRef.current;
       if (!canvas) return;
@@ -3473,23 +3492,12 @@ export const RoamSpiderOverlay: React.FC = () => {
         silkCtxCanvas = canvas;
         silkCtx = canvas.getContext('2d');
         silkDpr = 0;
+        silkCanvasDirty = false;
+        silkCanvasVisible = false;
+        canvas.style.display = 'none';
       }
       const ctx = silkCtx;
       if (!ctx) return;
-
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr) || dpr !== silkDpr) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-        canvas.style.width = `${w}px`;
-        canvas.style.height = `${h}px`;
-        silkDpr = dpr;
-        silkCanvasDirty = false; // resizing the backing store cleared it
-      }
-      // Re-assert every frame: the transform is lost on any backing-store resize.
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const st = silkStateRef.current;
       const scanVis = scanVisualRef.current;
@@ -3507,13 +3515,35 @@ export const RoamSpiderOverlay: React.FC = () => {
         !dronesBusy() &&
         !anticsBusy(ants)
       ) {
-        // Nothing to draw: wipe the previous frame once, then leave the full-screen canvas alone.
+        // Nothing to draw: wipe once and hide the full-screen canvas so Chromium stops compositing empty pixels.
         if (silkCanvasDirty) {
-          ctx.clearRect(0, 0, w, h);
+          ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
           silkCanvasDirty = false;
+        }
+        if (silkCanvasVisible) {
+          canvas.style.display = 'none';
+          silkCanvasVisible = false;
         }
         return;
       }
+
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr) || dpr !== silkDpr) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+        silkDpr = dpr;
+        silkCanvasDirty = false; // resizing the backing store cleared it
+      }
+      if (!silkCanvasVisible) {
+        canvas.style.display = 'block';
+        silkCanvasVisible = true;
+      }
+      // Re-assert every frame while active: the transform is lost on any backing-store resize.
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       silkCanvasDirty = true;
 
@@ -3775,10 +3805,43 @@ export const RoamSpiderOverlay: React.FC = () => {
     };
 
     const calmGate = createCalmGate();
+    let stepSleepTimer: ReturnType<typeof setTimeout> | null = null;
+    let stepDisposed = false;
+    const cancelStepPending = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (stepSleepTimer !== null) {
+        clearTimeout(stepSleepTimer);
+        stepSleepTimer = null;
+      }
+    };
+    const scheduleStepNext = (delayMs: number) => {
+      if (stepDisposed || document.hidden) return;
+      if (delayMs <= 0) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        stepSleepTimer = setTimeout(() => {
+          stepSleepTimer = null;
+          if (!stepDisposed && !document.hidden && !rafId) {
+            rafId = requestAnimationFrame(step);
+          }
+        }, delayMs);
+      }
+    };
+
     const step = (now: number) => {
-      // Re-arm first so one bad frame can never silently kill the loop.
-      rafId = requestAnimationFrame(step);
-      if (calmGate(now)) return;
+      rafId = 0;
+      if (stepDisposed || document.hidden) return;
+      const calmLevel = getCalmLevel();
+      if (calmGate(now)) {
+        scheduleStepNext(calmLevel === 2 ? 110 : 28);
+        return;
+      }
+      // Arm a fallback timer-free recovery guard via try/finally so an exception never stalls the loop.
+      let nextStepDelay = calmLevel === 2 ? 120 : calmLevel === 1 ? 32 : 0;
+      try {
       // rAF timestamps can precede the effect's performance.now() on the first frame: never step backwards.
       const dt = Math.max(0, Math.min(0.034, (now - lastTs) / 1000));
       lastTs = now;
@@ -3807,6 +3870,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         };
         cachedDividerWalls = s.walls;
         cachedDividers = getUniqueDividers(s.walls);
+        worldGeoVersion++;
         // Immediately drop any old breach holes whose divider moved or disappeared on UI change
         if (breachesRef.current.length > 0) {
           breachesRef.current = pruneOrphanedBreaches(
@@ -3847,6 +3911,7 @@ export const RoamSpiderOverlay: React.FC = () => {
           };
           cachedDividerWalls = s.walls;
           cachedDividers = getUniqueDividers(s.walls);
+          worldGeoVersion++;
           if (breachesRef.current.length > 0) {
             breachesRef.current = pruneOrphanedBreaches(
               breachesRef.current,
@@ -3865,6 +3930,7 @@ export const RoamSpiderOverlay: React.FC = () => {
             updatedAt: now,
             streamBoxUpdatedAt: now,
           };
+          worldGeoVersion++;
         }
       } else if (
         streamingRef.current.active &&
@@ -7059,23 +7125,56 @@ export const RoamSpiderOverlay: React.FC = () => {
       // Predictive velocity lookahead so stepping feet anticipate movement (Rain World / GDC method!)
       const leadLocal = grounded ? Math.max(-10, Math.min(10, tangentVel * 0.095)) : 0;
 
-      const desiredWorldPoints: { x: number; y: number }[] = [];
-      for (let i = 0; i < SPIDER_LEG_SPECS.length; i++) {
-        const spec = SPIDER_LEG_SPECS[i];
-        const restLx = (spec.restFootX - 50) * PX_PER_SVG + leadLocal;
-        const restLy = (spec.restFootY - 56) * PX_PER_SVG;
-        const desiredWx = p.x + restLx * ux + restLy * vxB;
-        const desiredWy = p.y + restLx * uy + restLy * vyB;
-        if (grounded && !p.grabbed) {
-          desiredWorldPoints.push(
-            raycastTerrainForFoot(desiredWx, desiredWy, p.surface, platforms, p.currentWall)
-          );
+      const footPoseKey =
+        grounded && !p.grabbed
+          ? `${worldGeoVersion}|${p.surface}|${p.x.toFixed(2)}|${p.y.toFixed(2)}|${p.angle.toFixed(2)}|${leadLocal.toFixed(2)}`
+          : '';
+      const reuseFootRaycast =
+        footPoseKey !== '' &&
+        footPoseKey === lastFootPoseKey &&
+        cachedDesiredWorldPoints.length === SPIDER_LEG_SPECS.length;
+
+      let desiredWorldPoints: { x: number; y: number }[];
+      if (reuseFootRaycast) {
+        desiredWorldPoints = cachedDesiredWorldPoints;
+      } else {
+        desiredWorldPoints = [];
+        for (let i = 0; i < SPIDER_LEG_SPECS.length; i++) {
+          const spec = SPIDER_LEG_SPECS[i];
+          const restLx = (spec.restFootX - 50) * PX_PER_SVG + leadLocal;
+          const restLy = (spec.restFootY - 56) * PX_PER_SVG;
+          const desiredWx = p.x + restLx * ux + restLy * vxB;
+          const desiredWy = p.y + restLx * uy + restLy * vyB;
+          if (grounded && !p.grabbed) {
+            desiredWorldPoints.push(
+              raycastTerrainForFoot(desiredWx, desiredWy, p.surface, platforms, p.currentWall)
+            );
+          } else {
+            desiredWorldPoints.push({ x: desiredWx, y: desiredWy });
+          }
+        }
+        if (footPoseKey !== '') {
+          lastFootPoseKey = footPoseKey;
+          cachedDesiredWorldPoints = desiredWorldPoints;
         } else {
-          desiredWorldPoints.push({ x: desiredWx, y: desiredWy });
+          lastFootPoseKey = '';
+        }
+        cachedLocalTargets = null;
+      }
+
+      let allFeetSettled = reuseFootRaycast && cachedLocalTargets !== null && p.moveSpeed < 0.5;
+      if (allFeetSettled) {
+        for (let i = 0; i < SPIDER_LEG_SPECS.length; i++) {
+          const pf = planted[i];
+          const dw = desiredWorldPoints[i];
+          if (!pf || !dw || pf.stepProgress < 1 || Math.abs(pf.wx - dw.x) > 0.25 || Math.abs(pf.wy - dw.y) > 0.25) {
+            allFeetSettled = false;
+            break;
+          }
         }
       }
 
-      if (grounded && !p.grabbed) {
+      if (grounded && !p.grabbed && !allFeetSettled) {
         const gaitRes = stepAdaptiveSpiderGait({
           specs: SPIDER_LEG_SPECS,
           planted,
@@ -7115,7 +7214,7 @@ export const RoamSpiderOverlay: React.FC = () => {
             }
           }
         }
-      } else {
+      } else if (!grounded || p.grabbed) {
         for (let i = 0; i < SPIDER_LEG_SPECS.length; i++) {
           const pf = planted[i];
           const dw = desiredWorldPoints[i];
@@ -7126,25 +7225,38 @@ export const RoamSpiderOverlay: React.FC = () => {
         }
       }
 
-      for (let i = 0; i < SPIDER_LEG_SPECS.length; i++) {
-        const pf = planted[i];
-        if (!pf) continue;
-        const relX = pf.wx - p.x;
-        const relY = pf.wy - p.y;
-        const localX = 50 + (relX * ux + relY * uy) / PX_PER_SVG;
-        const localY = 56 + (relX * vxB + relY * vyB) / PX_PER_SVG;
-        localTargets.push({
-          x: Math.max(-22, Math.min(122, localX)),
-          y: Math.max(18, Math.min(106, localY)),
-        });
+      if (allFeetSettled && cachedLocalTargets) {
+        footTargetsRef.current = cachedLocalTargets;
+      } else {
+        for (let i = 0; i < SPIDER_LEG_SPECS.length; i++) {
+          const pf = planted[i];
+          if (!pf) continue;
+          const relX = pf.wx - p.x;
+          const relY = pf.wy - p.y;
+          const localX = 50 + (relX * ux + relY * uy) / PX_PER_SVG;
+          const localY = 56 + (relX * vxB + relY * vyB) / PX_PER_SVG;
+          localTargets.push({
+            x: Math.max(-22, Math.min(122, localX)),
+            y: Math.max(18, Math.min(106, localY)),
+          });
+        }
+        footTargetsRef.current = grounded ? localTargets : null;
+        if (grounded && !p.grabbed && footPoseKey !== '') {
+          let settledNow = p.moveSpeed < 0.5;
+          for (let i = 0; settledNow && i < SPIDER_LEG_SPECS.length; i++) {
+            const pf = planted[i];
+            if (!pf || pf.stepProgress < 1) settledNow = false;
+          }
+          cachedLocalTargets = settledNow ? localTargets : null;
+        }
       }
-      footTargetsRef.current = grounded ? localTargets : null;
 
       // Feed organic feet-driven pelvis bob, slope tilt & weight shift into OmniMechMascot!
       if (grounded && !p.grabbed) {
+        const activeTargets = footTargetsRef.current || localTargets;
         const bodyDyn = computeFeetDrivenBodyDynamics({
           specs: SPIDER_LEG_SPECS,
-          localTargets,
+          localTargets: activeTargets,
           planted,
           now,
         });
@@ -7178,8 +7290,26 @@ export const RoamSpiderOverlay: React.FC = () => {
         fireEmitterRef.current.y = p.y + p.fireDirY * 5.5 + (p.surface === 'floor' ? 2.2 : 0);
         fireEmitterRef.current.dirX = p.fireDirX;
         fireEmitterRef.current.dirY = p.fireDirY;
+        fireEmitterRef.current.wake?.();
       } else if (fireEmitterRef.current.active) {
         fireEmitterRef.current.active = false;
+      }
+
+      // Wake the sleeping VolumetricFireCanvas with 0ms latency whenever any queued VFX work exists
+      {
+        const fe = fireEmitterRef.current;
+        if (
+          (fe.pendingImpulses && fe.pendingImpulses.length > 0) ||
+          (fe.pendingDebris && fe.pendingDebris.length > 0) ||
+          (fe.pendingBlasts && fe.pendingBlasts.length > 0) ||
+          (fe.pendingFires && fe.pendingFires.length > 0) ||
+          (fe.pendingDouses && fe.pendingDouses.length > 0) ||
+          (fe.breaches && fe.breaches.length > 0) ||
+          (fe.tunnels && fe.tunnels.length > 0) ||
+          (fe.rips && fe.rips.length > 0)
+        ) {
+          fe.wake?.();
+        }
       }
 
       if (spiderElRef.current) {
@@ -7204,15 +7334,27 @@ export const RoamSpiderOverlay: React.FC = () => {
                   ? 0.16 + Math.min(1, (now - activeT.phaseStartedAt) / 280) * 0.84
                   : 1
             : 1;
-        spiderElRef.current.style.transform = `translate3d(${(p.x - HALF).toFixed(1)}px, ${(
+        const nextTransform = `translate3d(${(p.x - HALF).toFixed(1)}px, ${(
           p.y - PIVOT_OFFSET_Y
         ).toFixed(1)}px, 0) scale(${scaleVal.toFixed(3)})`;
-        spiderElRef.current.style.opacity = opacityVal.toFixed(3);
+        const nextOpacity = opacityVal.toFixed(3);
+        if (nextTransform !== lastSpiderTransform) {
+          lastSpiderTransform = nextTransform;
+          spiderElRef.current.style.transform = nextTransform;
+        }
+        if (nextOpacity !== lastSpiderOpacity) {
+          lastSpiderOpacity = nextOpacity;
+          spiderElRef.current.style.opacity = nextOpacity;
+        }
       }
       if (captionAnchorRef.current) {
         const cx = Math.max(90, Math.min(window.innerWidth - 90, p.x));
         const cy = Math.max(CEILING_Y + 12, p.y - HALF - 10);
-        captionAnchorRef.current.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        const nextCap = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        if (nextCap !== lastCaptionTransform) {
+          lastCaptionTransform = nextCap;
+          captionAnchorRef.current.style.transform = nextCap;
+        }
       }
 
       if (notifAnchorRef.current) {
@@ -7220,12 +7362,24 @@ export const RoamSpiderOverlay: React.FC = () => {
         const clampedLeft = Math.max(12, Math.min(window.innerWidth - bubbleW - 12, p.x - bubbleW / 2));
         const showBelow = p.y < 140;
         const topPos = showBelow ? p.y + HALF + 8 : p.y - HALF - 8;
-        notifAnchorRef.current.style.transform = `translate3d(${clampedLeft.toFixed(1)}px, ${topPos.toFixed(
+        const nextNotif = `translate3d(${clampedLeft.toFixed(1)}px, ${topPos.toFixed(
           1
         )}px, 0) ${showBelow ? '' : 'translateY(-100%)'}`;
+        if (nextNotif !== lastNotifTransform) {
+          lastNotifTransform = nextNotif;
+          notifAnchorRef.current.style.transform = nextNotif;
+        }
       }
 
-      if (now - lastUiSync > 65) {
+      // Update 60fps kinematics ref directly (zero React re-renders while roaming!)
+      const kin = kinematicsRef.current;
+      kin.speed = p.moveSpeed;
+      kin.lookX = p.lookX;
+      kin.lookY = p.lookY;
+      kin.impact = p.bounceImpact;
+      kin.angle = p.angle;
+
+      if (now - lastUiSync > 90) {
         lastUiSync = now;
         let nextState: OmniMechState = 'idle';
         if (p.grabbed) nextState = 'grabbed';
@@ -7245,30 +7399,51 @@ export const RoamSpiderOverlay: React.FC = () => {
         }
 
         setMechState((prev) => (prev === nextState ? prev : nextState));
-        const nextKin = {
-          speed: Math.round(p.moveSpeed),
-          lookX: Number(p.lookX.toFixed(2)),
-          lookY: Number(p.lookY.toFixed(2)),
-          impact: Number(p.bounceImpact.toFixed(2)),
-          angle: Math.round(p.angle),
-        };
-        // Only re-render the overlay + mascot when something visible actually changed (an idle or
-        // sleeping Otto used to re-render the whole overlay ~15x/second for nothing).
-        setKinematics((prev) =>
-          prev.speed === nextKin.speed &&
-          prev.lookX === nextKin.lookX &&
-          prev.lookY === nextKin.lookY &&
-          prev.impact === nextKin.impact &&
-          prev.angle === nextKin.angle
-            ? prev
-            : nextKin
-        );
+      }
+
+      if (
+        nextStepDelay === 0 &&
+        allFeetSettled &&
+        p.surface === 'floor' &&
+        !p.grabbed &&
+        Math.abs(p.vx) < 0.05 &&
+        Math.abs(p.vy) < 0.05 &&
+        p.moveSpeed < 0.5 &&
+        !silkCanvasVisible &&
+        !isBreathingFire &&
+        !breachTaskRef.current &&
+        !ripTaskRef.current &&
+        !st.active &&
+        st.rescueStrands.length === 0 &&
+        st.snapped.length === 0 &&
+        st.particles.length === 0 &&
+        !dronesBusy() &&
+        !anticsBusy(ants)
+      ) {
+        // Motionless on a floor with no active silk/VFX: pace via 34ms timer (~28fps) instead of empty 60Hz VSync.
+        nextStepDelay = 34;
+      }
+      } finally {
+        scheduleStepNext(nextStepDelay);
       }
     };
 
-    rafId = requestAnimationFrame(step);
+    const onVisChange = () => {
+      if (document.hidden) {
+        cancelStepPending();
+      } else if (!rafId && stepSleepTimer === null) {
+        lastTs = performance.now();
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    if (!document.hidden) {
+      rafId = requestAnimationFrame(step);
+    }
     return () => {
-      cancelAnimationFrame(rafId);
+      stepDisposed = true;
+      cancelStepPending();
+      document.removeEventListener('visibilitychange', onVisChange);
       detachPointerTracker();
       disposeAntics(ants);
       anticsHostRef.current = null;
@@ -7675,8 +7850,9 @@ export const RoamSpiderOverlay: React.FC = () => {
           width: `${SPIDER_SIZE}px`,
           height: `${SPIDER_SIZE}px`,
           willChange: 'transform',
+          contain: 'layout style',
         }}
-        className="fixed top-0 left-0 pointer-events-none z-[112] cursor-grab active:cursor-grabbing select-none drop-shadow-[0_5px_12px_rgba(0,0,0,0.55)]"
+        className="fixed top-0 left-0 pointer-events-none z-[112] cursor-grab active:cursor-grabbing select-none"
         title={`Grab ${assistantNick} for web tug-of-war · Fling for ragdoll physics · Use /btw in chat for Side Chat`}
       >
         <OmniMechMascot
@@ -7686,11 +7862,7 @@ export const RoamSpiderOverlay: React.FC = () => {
           tightHitbox
           footTargetsRef={footTargetsRef}
           braceRef={braceRef}
-          moveSpeed={kinematics.speed}
-          lookX={kinematics.lookX}
-          lookY={kinematics.lookY}
-          bounceImpact={kinematics.impact}
-          bodyAngleDeg={kinematics.angle}
+          kinematicsRef={kinematicsRef}
         />
       </div>
 
