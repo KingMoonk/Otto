@@ -1,19 +1,22 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { alwaysAllowEntry, describeAllowEntry } from '../../shared/safetyPresets';
 import { useFocusTrap } from './dialogHelpers';
 
 export const ApprovalModal: React.FC = () => {
-  const { pendingApproval, pendingApprovalCount, resolveApproval, updateConfig } = useApp();
+  const { pendingApproval, pendingApprovalCount, resolveApproval } = useApp();
   const dialogRef = useRef<HTMLDivElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
   const requestId = pendingApproval?.id;
+  const isSubmitting = Boolean(requestId && submittingId === requestId);
 
   useFocusTrap(dialogRef, Boolean(pendingApproval));
 
   // Focus the safe choice (Deny) when a request appears so a stray Enter/Space never approves it.
   useEffect(() => {
+    setSubmittingId(null);
     if (requestId) denyRef.current?.focus();
   }, [requestId]);
 
@@ -23,6 +26,7 @@ export const ApprovalModal: React.FC = () => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        setSubmittingId(requestId);
         void resolveApproval(false, false);
       }
     };
@@ -106,8 +110,13 @@ export const ApprovalModal: React.FC = () => {
           <button
             ref={denyRef}
             type="button"
-            onClick={() => void resolveApproval(false, false)}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-200 hover:text-rose-200 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition"
+            disabled={isSubmitting}
+            onClick={() => {
+              if (!requestId || isSubmitting) return;
+              setSubmittingId(requestId);
+              void resolveApproval(false, false);
+            }}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-200 hover:text-rose-200 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50"
           >
             <X className="w-3.5 h-3.5" />
             Deny
@@ -117,17 +126,13 @@ export const ApprovalModal: React.FC = () => {
             return (
               <button
                 type="button"
-                onClick={async () => {
-                  await updateConfig((c) => ({
-                    ...c,
-                    safety: {
-                      ...c.safety,
-                      alwaysAllowed: Array.from(new Set([...(c.safety.alwaysAllowed ?? []), entry])),
-                    },
-                  })).catch(() => null);
-                  void resolveApproval(true, false);
+                disabled={isSubmitting}
+                onClick={() => {
+                  if (!requestId || isSubmitting) return;
+                  setSubmittingId(requestId);
+                  void resolveApproval(true, false, entry);
                 }}
-                className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1.5 transition"
+                className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50"
                 title={`${describeAllowEntry(entry)}: never ask again (undo in Settings > Permissions)`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -137,16 +142,26 @@ export const ApprovalModal: React.FC = () => {
           })()}
           <button
             type="button"
-            onClick={() => void resolveApproval(true, true)}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition"
+            disabled={isSubmitting}
+            onClick={() => {
+              if (!requestId || isSubmitting) return;
+              setSubmittingId(requestId);
+              void resolveApproval(true, true);
+            }}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium flex items-center gap-1.5 transition disabled:opacity-50"
             title={`Allow ${pendingApproval.toolName} without asking again until Otto restarts`}
           >
             Allow for now
           </button>
           <button
             type="button"
-            onClick={() => void resolveApproval(true, false)}
-            className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-indigo-500/25 transition"
+            disabled={isSubmitting}
+            onClick={() => {
+              if (!requestId || isSubmitting) return;
+              setSubmittingId(requestId);
+              void resolveApproval(true, false);
+            }}
+            className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg shadow-indigo-500/25 transition disabled:opacity-50"
           >
             <Check className="w-3.5 h-3.5" />
             Allow once

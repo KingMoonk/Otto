@@ -61,6 +61,7 @@ export const CommandPalette: React.FC = () => {
     cycleThread,
     config,
     pickWorkspaceForActiveSession,
+    pendingApproval,
   } = useApp();
   const api = getApi();
   const [query, setQuery] = useState('');
@@ -69,7 +70,7 @@ export const CommandPalette: React.FC = () => {
   const listRef = useRef<HTMLDivElement>(null);
   const leadName = config?.assistantNickname || config?.assistantName || 'Otto';
 
-  useFocusTrap(dialogRef, commandPaletteOpen);
+  useFocusTrap(dialogRef, commandPaletteOpen && !pendingApproval);
 
   useEffect(() => {
     if (!commandPaletteOpen) {
@@ -81,11 +82,15 @@ export const CommandPalette: React.FC = () => {
   useEffect(() => {
     if (!commandPaletteOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCommandPaletteOpen(false);
+      if (e.defaultPrevented || pendingApproval) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commandPaletteOpen, setCommandPaletteOpen]);
+  }, [commandPaletteOpen, pendingApproval, setCommandPaletteOpen]);
 
   const actions = useMemo<PaletteAction[]>(() => {
     const activeSess = sessions.find((s) => s.id === activeSessionId) || sessions[0];
@@ -368,7 +373,7 @@ export const CommandPalette: React.FC = () => {
         <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-2.5">
           <Search className="w-4 h-4 text-indigo-400 shrink-0" />
           <input
-            autoFocus
+            autoFocus={!pendingApproval}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

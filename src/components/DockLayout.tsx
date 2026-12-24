@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Columns2,
   ExternalLink,
@@ -16,7 +17,7 @@ import type {
 } from '../../shared/types';
 import { PANEL_CATALOG } from '../../shared/types';
 import { stageOfPanel, switchedOffPreview } from '../../shared/featureStage';
-import { pickSplitCandidate } from '../lib/windowSession';
+import { computePaneMenuPosition, pickSplitCandidate, type PaneMenuPosition } from '../lib/windowSession';
 import { StageBadge } from './StageBadge';
 import { useApp } from '../context/AppContext';
 import { PanelIcon } from './PanelIcon';
@@ -67,7 +68,7 @@ function countPanes(node: LayoutNode): number {
   return node.children.reduce((acc, c) => acc + countPanes(c), 0);
 }
 
-export const DockLayout: React.FC<DockLayoutProps> = ({ renderPanel }) => {
+export const DockLayout: React.FC<DockLayoutProps> = React.memo(({ renderPanel }) => {
   const { layout, setLayout, detachPanel, detachedPanels, applyLayoutPreset, config } = useApp();
   const [draggingTab, setDraggingTab] = useState<{ panelId: PanelId; fromPaneId: string } | null>(
     null
@@ -183,7 +184,7 @@ export const DockLayout: React.FC<DockLayoutProps> = ({ renderPanel }) => {
       />
     </div>
   );
-};
+});
 
 interface LayoutBranchProps {
   node: LayoutNode;
@@ -374,24 +375,49 @@ const DockPane: React.FC<DockPaneProps> = ({
 }) => {
   const { config } = useApp();
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [menuPos, setMenuPos] = useState<PaneMenuPosition | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const menuPortalRef = useRef<HTMLDivElement>(null);
 
-  // Close the pane menu with Escape or a click elsewhere (it previously only closed on mouse-leave,
-  // which keyboard users can't trigger).
+  const toggleAddMenu = () => {
+    setShowAddMenu((wasOpen) => {
+      if (wasOpen) return false;
+      const rect = menuBtnRef.current?.getBoundingClientRect();
+      if (rect) {
+        setMenuPos(computePaneMenuPosition(rect, window.innerWidth, window.innerHeight));
+      }
+      return true;
+    });
+  };
+
+  // Close the portaled pane menu with Escape, outside click, or window resize.
   useEffect(() => {
     if (!showAddMenu) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowAddMenu(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowAddMenu(false);
+      }
     };
     const onDown = (e: MouseEvent) => {
-      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) setShowAddMenu(false);
+      const target = e.target as Node;
+      if (
+        !menuWrapRef.current?.contains(target) &&
+        !menuPortalRef.current?.contains(target)
+      ) {
+        setShowAddMenu(false);
+      }
     };
+    const onResize = () => setShowAddMenu(false);
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onDown);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', onResize);
     };
   }, [showAddMenu]);
 
@@ -500,8 +526,9 @@ const DockPane: React.FC<DockPaneProps> = ({
           }`}
         >
           <button
+            ref={menuBtnRef}
             type="button"
-            onClick={() => setShowAddMenu((v) => !v)}
+            onClick={toggleAddMenu}
             className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition"
             title="Add tab, split pane, pop out window, or switch layout"
             aria-label="Pane menu: add tab, split, pop out, or switch layout"
@@ -511,12 +538,21 @@ const DockPane: React.FC<DockPaneProps> = ({
             <Plus className="w-3.5 h-3.5" />
           </button>
 
-          {showAddMenu && (
-            <div
-              role="menu"
-              className="absolute right-0 top-8 z-50 w-52 max-h-[calc(100vh-6rem)] overflow-y-auto py-1 rounded-xl bg-[#111520] border border-zinc-700/90 shadow-2xl"
-              onMouseLeave={() => setShowAddMenu(false)}
-            >
+          {showAddMenu &&
+            menuPos &&
+            createPortal(
+              <div
+                ref={menuPortalRef}
+                role="menu"
+                style={{
+                  position: 'fixed',
+                  left: menuPos.left,
+                  ...(menuPos.top !== undefined ? { top: menuPos.top } : {}),
+                  ...(menuPos.bottom !== undefined ? { bottom: menuPos.bottom } : {}),
+                  maxHeight: menuPos.maxHeight,
+                }}
+                className="z-[110] w-52 overflow-y-auto py-1 rounded-xl bg-[#111520] border border-zinc-700/90 shadow-2xl"
+              >
               <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-500">
                 Open Panel
               </div>
@@ -598,8 +634,9 @@ const DockPane: React.FC<DockPaneProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+              </div>,
+              document.body
+            )}
 
           {totalPanes > 1 && (
             <button

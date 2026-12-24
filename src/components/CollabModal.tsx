@@ -33,7 +33,7 @@ export function collabPortError(raw: string): string | null {
 }
 
 export const CollabModal: React.FC = () => {
-  const { collabModalOpen, setCollabModalOpen, collabState, setViewMode } = useApp();
+  const { collabModalOpen, setCollabModalOpen, collabState, setViewMode, pendingApproval } = useApp();
   const api = getApi();
 
   const [tab, setTab] = useState<'host' | 'join'>('host');
@@ -60,7 +60,7 @@ export const CollabModal: React.FC = () => {
   const { pending: confirmPending, confirm, cancel: cancelConfirm } = useConfirmClick();
 
   const close = () => setCollabModalOpen(false);
-  useDialogA11y(collabModalOpen, dialogRef, close);
+  useDialogA11y(collabModalOpen && !pendingApproval, dialogRef, close);
 
   useEffect(() => {
     mountedRef.current = true;

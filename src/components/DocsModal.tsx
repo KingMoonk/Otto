@@ -77,13 +77,13 @@ const DOC_SECTIONS: {
 ];
 
 export const DocsModal: React.FC = () => {
-  const { docsOpen, closeDocs, openSettings, setViewMode, tools, config } = useApp();
+  const { docsOpen, closeDocs, openSettings, setViewMode, tools, config, pendingApproval } = useApp();
   const [section, setSection] = useState<DocSectionId>('overview');
   const [search, setSearch] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  useDialogA11y(docsOpen, dialogRef, closeDocs);
+  useDialogA11y(docsOpen && !pendingApproval, dialogRef, closeDocs);
 
   // Each topic starts at the top instead of inheriting the previous topic's scroll offset.
   useEffect(() => {

@@ -1770,10 +1770,12 @@ function registerIpcHandlers(): void {
     'agent:resolveApproval',
     (_ev, id: string, decision: { approved: boolean; allowForSession?: boolean }) => {
       toolEngine.resolveApproval(id, decision);
+      broadcast('agent:approvalResolved', { id });
     }
   );
   ipcMain.handle('agent:resolveQuestion', (_ev, questionId: string, response: UserQuestionResponse) => {
     toolEngine.resolveQuestion(questionId, response);
+    broadcast('agent:questionResolved', { id: questionId });
   });
   ipcMain.handle('timers:list', () => toolEngine.listTimers());
 

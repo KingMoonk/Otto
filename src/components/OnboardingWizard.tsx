@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
-import { useFocusTrap } from './dialogHelpers';
+import { useDialogA11y } from './dialogHelpers';
 import { STARTER_MODELS, SAMPLE_TASK_PROMPT, isChatModel, recommendStarterModel } from '../../shared/starterModels';
 
 export const OnboardingWizard: React.FC = () => {
@@ -30,6 +30,7 @@ export const OnboardingWizard: React.FC = () => {
     setViewMode,
     sendChatMessage,
     pickWorkspaceForActiveSession,
+    pendingApproval,
   } = useApp();
   const api = getApi();
 
@@ -57,7 +58,8 @@ export const OnboardingWizard: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  useFocusTrap(dialogRef, isOpen);
+  const finishRef = useRef<() => void>(() => {});
+  useDialogA11y(isOpen && !pendingApproval, dialogRef, () => finishRef.current());
 
   if (!onboardingOpen || !config) return null;
 
@@ -80,6 +82,9 @@ export const OnboardingWizard: React.FC = () => {
     setViewMode(mode);
     setOnboardingOpen(false);
     if (sample) void sendChatMessage(SAMPLE_TASK_PROMPT, { strideMode: 'sprint' }).catch(() => null);
+  };
+  finishRef.current = () => {
+    void finish('chat');
   };
 
   const useModel = (tag: string) => void updateConfig((c) => ({ ...c, activeModel: tag })).catch(() => null);
@@ -114,12 +119,6 @@ export const OnboardingWizard: React.FC = () => {
   return (
     <div
       className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          void finish('chat');
-        }
-      }}
     >
       <div
         ref={dialogRef}

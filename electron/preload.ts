@@ -606,8 +606,12 @@ const api = {
   onLiveFileEdit: (cb: (ev: LiveFileEditEvent) => void) => subscribe('fs:liveEdit', cb),
   onApprovalRequest: (cb: (req: PendingApproval) => void) =>
     subscribe('agent:approvalRequest', cb),
+  onApprovalResolved: (cb: (ev: { id: string }) => void) =>
+    subscribe('agent:approvalResolved', cb),
   onQuestionRequest: (cb: (q: PendingUserQuestion) => void) =>
     subscribe('agent:questionRequest', cb),
+  onQuestionResolved: (cb: (ev: { id: string }) => void) =>
+    subscribe('agent:questionResolved', cb),
   onUiAction: (cb: (ev: AgentUiActionEvent) => void) => subscribe('agent:uiAction', cb),
   onTimersUpdated: (cb: (timers: AgentTimerRecord[]) => void) => subscribe('sync:timers', cb),
   updaterState: (): Promise<UpdateState> => ipcRenderer.invoke('updater:state'),

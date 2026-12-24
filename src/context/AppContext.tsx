@@ -55,7 +55,8 @@ import { dropUnknownPanels, getLayoutPreset, withoutPanels, withSessionsPane } f
 import { PREVIEW_FEATURES, isPreviewOn, switchedOffPreview } from '../../shared/featureStage';
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
-import { parseWindowRole, reconcileFailedWorkspaceSwitch } from '../lib/windowSession';
+import { addPanelToPrimaryPane, parseWindowRole, reconcileFailedWorkspaceSwitch } from '../lib/windowSession';
+import { setWakeWordLevel } from '../lib/wakeWordMeter';
 import { getApi } from '../lib/ipc';
 import {
   confirmDiscardUnsavedChanges,
@@ -117,6 +118,7 @@ interface AppContextValue {
   settingsFocusNonce: number;
   openSettings: (section?: string) => void;
   closeSettings: () => void;
+  setSettingsLocked: (locked: boolean) => void;
   appNotice: string | null;
   dismissAppNotice: () => void;
   docsOpen: boolean;
@@ -276,7 +278,7 @@ interface AppContextValue {
   pendingApproval: PendingApproval | null;
   /** Number of approval requests waiting (including the one shown). */
   pendingApprovalCount: number;
-  resolveApproval: (approved: boolean, allowForSession?: boolean) => Promise<void>;
+  resolveApproval: (approved: boolean, allowForSession?: boolean, alwaysAllowRule?: string) => Promise<void>;
   auditLogs: SafetyAuditEntry[];
   refreshAuditLogs: () => Promise<void>;
 
@@ -362,23 +364,16 @@ function layoutHasActivePanel(node: LayoutNode, panelId: PanelId): boolean {
   return node.children.some((c) => layoutHasActivePanel(c, panelId));
 }
 
-function addPanelToFirstPane(node: LayoutNode, panelId: PanelId): LayoutNode {
-  if (node.type === 'pane') {
-    const tabs = node.tabs.includes(panelId) ? node.tabs : [...node.tabs, panelId];
-    return { ...node, tabs, activeTab: panelId };
-  }
-  return {
-    ...node,
-    children: node.children.map((c, idx) => (idx === 0 ? addPanelToFirstPane(c, panelId) : c)),
-  };
-}
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const api = getApi();
   const windowRole = useMemo(() => parseWindowRole(window.location.search), []);
   const [viewMode, setViewMode] = useState<AppViewMode>('chat');
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpenState] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsLockedRef = useRef(false);
+  const setSettingsLocked = useCallback((locked: boolean) => {
+    settingsLockedRef.current = locked;
+  }, []);
   const [settingsSection, setSettingsSection] = useState('general');
   const [settingsFocusNonce, setSettingsFocusNonce] = useState(0);
   const [appNotice, setAppNotice] = useState<string | null>(null);
@@ -410,9 +405,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [proposedEdits, setProposedEdits] = useState<ProposedEdit[]>([]);
   const [checkpoints, setCheckpoints] = useState<CheckpointRecord[]>([]);
   const [diagnostics, setDiagnostics] = useState<CodeDiagnostic[]>([]);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpenState] = useState(false);
   const [spiderCommand, setSpiderCommand] = useState<SpiderCommandPayload | null>(null);
-  const [collabModalOpen, setCollabModalOpen] = useState(false);
+  const [collabModalOpen, setCollabModalOpenState] = useState(false);
   const [collabState, setCollabState] = useState<CollabRoomState>({
     mode: 'off',
     roomId: '',
@@ -505,9 +500,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // pending request with a newer one would leave the first tool call waiting forever.
   const [approvalQueue, setApprovalQueue] = useState<PendingApproval[]>([]);
   const pendingApproval = approvalQueue[0] ?? null;
+  const pendingApprovalRef = useRef<PendingApproval | null>(null);
+  pendingApprovalRef.current = pendingApproval;
   const [questionQueue, setQuestionQueue] = useState<PendingUserQuestion[]>([]);
   const pendingQuestion = questionQueue[0] ?? null;
   const resolvedRequestIdsRef = useRef<Set<string>>(new Set());
+  const logQueueRef = useRef<DiagnosticLogEntry[]>([]);
+  const logFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<SafetyAuditEntry[]>([]);
   const [voiceCaps, setVoiceCaps] = useState<VoiceCapabilities | null>(null);
@@ -760,13 +759,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (appNoticeTimerRef.current) clearTimeout(appNoticeTimerRef.current);
   }, []);
 
+  const setCommandPaletteOpen = useCallback((open: boolean) => {
+    if (open) {
+      if (settingsLockedRef.current || pendingApprovalRef.current) return;
+      setSettingsOpen(false);
+      setDocsOpen(false);
+      setCollabModalOpenState(false);
+      setOnboardingOpenState(false);
+    }
+    setCommandPaletteOpenState(open);
+  }, []);
+
+  const setCollabModalOpen = useCallback((open: boolean) => {
+    if (open) {
+      if (settingsLockedRef.current || pendingApprovalRef.current) return;
+      setCommandPaletteOpenState(false);
+      setSettingsOpen(false);
+      setDocsOpen(false);
+      setOnboardingOpenState(false);
+    }
+    setCollabModalOpenState(open);
+  }, []);
+
+  const setOnboardingOpen = useCallback((open: boolean) => {
+    if (open) {
+      if (settingsLockedRef.current) return;
+      setCommandPaletteOpenState(false);
+      setSettingsOpen(false);
+      setDocsOpen(false);
+      setCollabModalOpenState(false);
+    }
+    setOnboardingOpenState(open);
+  }, []);
+
   const openSettings = useCallback((section = 'general') => {
+    if (pendingApprovalRef.current) return;
+    setCommandPaletteOpenState(false);
+    setDocsOpen(false);
+    setCollabModalOpenState(false);
+    setOnboardingOpenState(false);
     setSettingsSection(section);
     setSettingsFocusNonce((n) => n + 1);
     setSettingsOpen(true);
   }, []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const openDocs = useCallback(() => setDocsOpen(true), []);
+  const closeSettings = useCallback(() => {
+    if (settingsLockedRef.current) return;
+    setSettingsOpen(false);
+  }, []);
+  const openDocs = useCallback(() => {
+    if (settingsLockedRef.current || pendingApprovalRef.current) return;
+    setCommandPaletteOpenState(false);
+    setSettingsOpen(false);
+    setCollabModalOpenState(false);
+    setOnboardingOpenState(false);
+    setDocsOpen(true);
+  }, []);
   const closeDocs = useCallback(() => setDocsOpen(false), []);
 
   const resolveQuestion = useCallback(
@@ -866,20 +913,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     config?.uiFontSize,
   ]);
 
-  // Global Ctrl+, (Settings) and F1 (Field Manual & Docs) shortcuts
+  // Global Ctrl+, (Settings) and F1 (Field Manual & Docs) shortcuts — main window only, never over ApprovalModal or active factory reset.
   useEffect(() => {
+    if (!windowRole.isMain) return;
     const onKey = (e: KeyboardEvent) => {
+      if (pendingApprovalRef.current || settingsLockedRef.current) return;
       if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault();
-        setSettingsOpen((v) => !v);
+        setSettingsOpen((wasOpen) => {
+          if (wasOpen) return false;
+          setCommandPaletteOpenState(false);
+          setDocsOpen(false);
+          setCollabModalOpenState(false);
+          setOnboardingOpenState(false);
+          return true;
+        });
       } else if (e.key === 'F1') {
         e.preventDefault();
-        setDocsOpen((v) => !v);
+        setDocsOpen((wasOpen) => {
+          if (wasOpen) return false;
+          setCommandPaletteOpenState(false);
+          setSettingsOpen(false);
+          setCollabModalOpenState(false);
+          setOnboardingOpenState(false);
+          return true;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [windowRole.isMain]);
 
   const selectThread = useCallback(
     (threadId: 'lead' | string, switchToChat = true) => {
@@ -892,7 +955,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLayoutState((prev) => {
           const next = findPanelInLayout(prev, 'chat')
             ? activatePanelInLayout(prev, 'chat')
-            : addPanelToFirstPane(prev, 'chat');
+            : addPanelToPrimaryPane(prev, 'chat');
           void api.saveLayout(next);
           return next;
         });
@@ -1254,7 +1317,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }),
       api.onLogEntry((entry) => {
-        setLogs((prev) => [entry, ...prev].slice(0, 300));
+        logQueueRef.current.push(entry);
+        if (!logFlushTimerRef.current) {
+          logFlushTimerRef.current = setTimeout(() => {
+            logFlushTimerRef.current = null;
+            const batch = logQueueRef.current.splice(0);
+            if (batch.length === 0) return;
+            batch.reverse();
+            setLogs((prev) => [...batch, ...prev].slice(0, 300));
+          }, 100);
+        }
       }),
       api.onCheckpointsUpdated((list) => setCheckpoints(list)),
       api.onDiagnosticsUpdated((list) => setDiagnostics(list)),
@@ -1342,12 +1414,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void api.ollamaStatus().then(setOllamaStatus).catch(() => {});
         }
       }),
-      api.onApprovalRequest((req) =>
-        setApprovalQueue((prev) => (prev.some((a) => a.id === req.id) ? prev : [...prev, req]))
-      ),
-      api.onQuestionRequest((q) =>
-        setQuestionQueue((prev) => (prev.some((x) => x.id === q.id) ? prev : [...prev, q]))
-      ),
+      api.onApprovalRequest((req) => {
+        if (resolvedRequestIdsRef.current.has(req.id)) return;
+        setApprovalQueue((prev) => (prev.some((a) => a.id === req.id) ? prev : [...prev, req]));
+      }),
+      api.onApprovalResolved
+        ? api.onApprovalResolved(({ id }) => {
+            resolvedRequestIdsRef.current.add(id);
+            setApprovalQueue((prev) => (prev.some((a) => a.id === id) ? prev.filter((a) => a.id !== id) : prev));
+          })
+        : () => {},
+      api.onQuestionRequest((q) => {
+        if (resolvedRequestIdsRef.current.has(q.id)) return;
+        setQuestionQueue((prev) => (prev.some((x) => x.id === q.id) ? prev : [...prev, q]));
+      }),
+      api.onQuestionResolved
+        ? api.onQuestionResolved(({ id }) => {
+            resolvedRequestIdsRef.current.add(id);
+            setQuestionQueue((prev) => (prev.some((x) => x.id === id) ? prev.filter((x) => x.id !== id) : prev));
+          })
+        : () => {},
       api.onTimersUpdated((list) => setActiveTimers(list)),
       api.onUiAction((ev) => {
         if (ev.type === 'switch_view' && ev.viewMode) {
@@ -1375,7 +1461,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setLayoutState((prev) => {
             const next = findPanelInLayout(prev, ev.panelId!)
               ? activatePanelInLayout(prev, ev.panelId!)
-              : addPanelToFirstPane(prev, ev.panelId!);
+              : addPanelToPrimaryPane(prev, ev.panelId!);
             void api.saveLayout(next);
             return next;
           });
@@ -1448,9 +1534,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ];
 
     const onGlobalKey = (e: KeyboardEvent) => {
+      if (!windowRole.isMain || pendingApprovalRef.current || settingsLockedRef.current) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCommandPaletteOpen((v) => !v);
+        setCommandPaletteOpenState((wasOpen) => {
+          if (wasOpen) return false;
+          setSettingsOpen(false);
+          setDocsOpen(false);
+          setCollabModalOpenState(false);
+          setOnboardingOpenState(false);
+          return true;
+        });
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         setViewMode((m) => (m === 'chat' ? 'code' : 'chat'));
@@ -1468,6 +1562,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearTimeout(streamFlushTimerRef.current);
         streamFlushTimerRef.current = null;
       }
+      if (logFlushTimerRef.current) {
+        clearTimeout(logFlushTimerRef.current);
+        logFlushTimerRef.current = null;
+      }
+      logQueueRef.current = [];
       if (wakeTimerRef.current) {
         clearTimeout(wakeTimerRef.current);
         wakeTimerRef.current = null;
@@ -1544,7 +1643,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLayoutState((prev) => {
         const next = findPanelInLayout(prev, panelId)
           ? activatePanelInLayout(prev, panelId)
-          : addPanelToFirstPane(prev, panelId);
+          : addPanelToPrimaryPane(prev, panelId);
         void api.saveLayout(next);
         return next;
       });
@@ -2640,6 +2739,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } finally {
         wakeCooldownUntilRef.current = Date.now() + 650;
         wakeBusyRef.current = false;
+        setWakeWordLevel(0);
         if (!cancelled) {
           setWakeWordState((prev) => ({ ...prev, status: 'listening', level: 0 }));
         }
@@ -2651,18 +2751,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       getSilenceMs: () => Math.min(1150, configRef.current?.voice.vadSilenceMs ?? 1000),
       isPaused: () => wakeBusyRef.current || Date.now() < wakeCooldownUntilRef.current,
       onLevel: (lvl) => {
-        // The mic meter only feeds a small Settings bar, but every state change re-renders the whole
-        // shell, so cap it at ~8 updates/s.
+        // Publish live mic level to the dedicated wakeWordMeter store so ~8 Hz audio sampling
+        // never re-renders AppContext or the rest of the shell.
         const now = performance.now();
         if (cancelled || now - lastLevelAt < 120) return;
         lastLevelAt = now;
-        setWakeWordState((prev) =>
-          Math.abs(prev.level - lvl) > 0.03 ? { ...prev, level: lvl } : prev
-        );
+        setWakeWordLevel(lvl);
       },
       onUtterance: (wavBase64) => {
         if (cancelled || wakeBusyRef.current) return;
         wakeBusyRef.current = true;
+        setWakeWordLevel(0);
         setWakeWordState((prev) => ({ ...prev, status: 'transcribing', level: 0 }));
 
         void (async () => {
@@ -2744,17 +2843,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       wakeBusyRef.current = false;
       wakeArmedUntilRef.current = 0;
+      setWakeWordLevel(0);
       listener.stop();
     };
   }, [api, config?.voice.wakeWordEnabled, dispatchSpiderCommand, sendChatMessage]);
 
   const resolveApproval = useCallback(
-    async (approved: boolean, allowForSession = false) => {
+    async (approved: boolean, allowForSession = false, alwaysAllowRule?: string) => {
       if (!pendingApproval) return;
       const id = pendingApproval.id;
-      if (resolvedRequestIdsRef.current.has(id)) return; // double-click guard
+      if (resolvedRequestIdsRef.current.has(id)) return; // double-click & cross-window guard
       resolvedRequestIdsRef.current.add(id);
       setApprovalQueue((prev) => prev.filter((a) => a.id !== id));
+      if (approved && alwaysAllowRule) {
+        await updateConfig((c) => ({
+          ...c,
+          safety: {
+            ...c.safety,
+            alwaysAllowed: Array.from(new Set([...(c.safety.alwaysAllowed ?? []), alwaysAllowRule])),
+          },
+        })).catch(() => null);
+      }
       try {
         await api.resolveApproval(id, { approved, allowForSession });
       } catch (err) {
@@ -2762,7 +2871,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       void refreshAuditLogs().catch(() => {});
     },
-    [api, pendingApproval, refreshAuditLogs]
+    [api, pendingApproval, refreshAuditLogs, updateConfig]
   );
 
   const contextValue = useMemo<AppContextValue>(
@@ -2776,6 +2885,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       settingsFocusNonce,
       openSettings,
       closeSettings,
+      setSettingsLocked,
       appNotice,
       dismissAppNotice,
       docsOpen,
@@ -2896,11 +3006,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [
       viewMode,
       commandPaletteOpen,
+      setCommandPaletteOpen,
       settingsOpen,
       settingsSection,
       settingsFocusNonce,
       openSettings,
       closeSettings,
+      setSettingsLocked,
       appNotice,
       dismissAppNotice,
       docsOpen,
@@ -2916,6 +3028,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       dispatchSpiderCommand,
       clearSpiderCommand,
       collabModalOpen,
+      setCollabModalOpen,
       collabState,
       config,
       updateConfig,

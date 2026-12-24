@@ -33,12 +33,25 @@ import { CompanionPicker } from './CompanionPicker';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { playWakeChime } from '../lib/voiceClient';
+import { useWakeWordLevel } from '../lib/wakeWordMeter';
 import {
   DraftField,
   formatVoiceHotkey,
   httpUrlError,
   useDialogA11y,
 } from './dialogHelpers';
+
+const WakeWordLevelBar: React.FC = () => {
+  const level = useWakeWordLevel();
+  return (
+    <div className="flex-1 h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+      <div
+        className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-75"
+        style={{ width: `${Math.round(level * 100)}%` }}
+      />
+    </div>
+  );
+};
 
 /**
  * Local numeric draft state for range sliders so dragging stays instant while
@@ -249,6 +262,8 @@ export const SettingsModal: React.FC = () => {
     settingsSection,
     settingsFocusNonce,
     closeSettings,
+    setSettingsLocked,
+    pendingApproval,
     config,
     updateConfig,
     tools,
@@ -347,7 +362,12 @@ export const SettingsModal: React.FC = () => {
     }
   }, [settingsOpen, refreshOllama]);
 
-  useDialogA11y(settingsOpen && Boolean(config), dialogRef, () => {
+  useEffect(() => {
+    setSettingsLocked(resettingApp);
+    return () => setSettingsLocked(false);
+  }, [resettingApp, setSettingsLocked]);
+
+  useDialogA11y(settingsOpen && Boolean(config) && !pendingApproval, dialogRef, () => {
     if (!resettingApp) closeSettings();
   });
 
@@ -1627,12 +1647,7 @@ export const SettingsModal: React.FC = () => {
                               : 'bg-zinc-600'
                       }`}
                     />
-                    <div className="flex-1 h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-75"
-                        style={{ width: `${Math.round(wakeWordState.level * 100)}%` }}
-                      />
-                    </div>
+                    <WakeWordLevelBar />
                     <span className="text-[10px] font-mono text-zinc-400 uppercase shrink-0">
                       {wakeWordState.status}
                     </span>
