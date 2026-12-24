@@ -1,5 +1,5 @@
 import { psSingleQuoteEscape } from './psQuote';
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,8 @@ export class VoiceEngine {
   private lastWhisperUsedAt = 0;
 
   private ttsProc: ChildProcessWithoutNullStreams | null = null;
+  private ttsSynthProc: ChildProcess | null = null;
+  private ttsSeq = 0;
   private tempDir: string;
 
   constructor(dataDir: string) {
@@ -454,10 +456,44 @@ try {
     }
   }
 
-  private playWavFile(wavPath: string): Promise<void> {
-    if (os.platform() !== 'win32' || !fs.existsSync(wavPath)) return Promise.resolve();
+  private safeUnlink(filePath: string): void {
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+  }
+
+  private killProc(proc: ChildProcess | null): void {
+    if (!proc) return;
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+  }
+
+  private playWavFile(wavPath: string, expectedSeq?: number): Promise<void> {
+    if (expectedSeq !== undefined && expectedSeq !== this.ttsSeq) {
+      this.safeUnlink(wavPath);
+      return Promise.resolve();
+    }
+    if (os.platform() !== 'win32' || !fs.existsSync(wavPath)) {
+      this.safeUnlink(wavPath);
+      return Promise.resolve();
+    }
+    this.killProc(this.ttsProc);
+    this.ttsProc = null;
     const escaped = psSingleQuoteEscape(wavPath);
     return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.ttsProc === proc) this.ttsProc = null;
+        this.safeUnlink(wavPath);
+        resolve();
+      };
       const proc = spawn(
         'powershell.exe',
         [
@@ -468,19 +504,8 @@ try {
         { windowsHide: true }
       );
       this.ttsProc = proc;
-      proc.on('close', () => {
-        if (this.ttsProc === proc) this.ttsProc = null;
-        try {
-          fs.unlinkSync(wavPath);
-        } catch {
-          // ignore
-        }
-        resolve();
-      });
-      proc.on('error', () => {
-        if (this.ttsProc === proc) this.ttsProc = null;
-        resolve();
-      });
+      proc.on('close', done);
+      proc.on('error', done);
     });
   }
 
@@ -495,12 +520,13 @@ try {
     const clean = text.trim().slice(0, 1400);
     if (!clean) return;
     this.stopSpeaking();
+    const seq = this.ttsSeq;
 
     const engine = voiceCfg.ttsEngine || 'auto';
 
     // Try Kokoro local neural TTS
     if (engine === 'kokoro') {
-      const wavPath = path.join(this.tempDir, `tts-kokoro-${Date.now()}.wav`);
+      const wavPath = path.join(this.tempDir, `tts-kokoro-${Date.now()}-${seq}.wav`);
       const ok = await new Promise<boolean>((resolve) => {
         const py = `import sys, soundfile as sf
 from kokoro import KPipeline
@@ -510,78 +536,127 @@ import numpy as np
 if chunks:
   sf.write(sys.argv[2], np.concatenate(chunks), 24000)
 `;
-        execFile(
+        const child = execFile(
           'python',
           ['-c', py, clean, wavPath, voiceCfg.ttsVoice || 'af_heart', String(voiceCfg.ttsRate || 1.0)],
           { timeout: 20000, windowsHide: true },
-          (err) => resolve(!err && fs.existsSync(wavPath))
+          (err) => {
+            if (this.ttsSynthProc === child) this.ttsSynthProc = null;
+            resolve(!err && fs.existsSync(wavPath));
+          }
         );
+        this.ttsSynthProc = child;
       });
-      if (ok) {
-        await this.playWavFile(wavPath);
+      if (seq !== this.ttsSeq) {
+        this.safeUnlink(wavPath);
         return;
       }
+      if (ok) {
+        await this.playWavFile(wavPath, seq);
+        return;
+      }
+      this.safeUnlink(wavPath);
     }
 
     // Try Edge Neural TTS (Microsoft high-quality neural voices via edge-tts Python CLI)
     if (engine === 'edge-tts') {
-      const mp3Path = path.join(this.tempDir, `tts-edge-${Date.now()}.mp3`);
+      const mp3Path = path.join(this.tempDir, `tts-edge-${Date.now()}-${seq}.mp3`);
       const ok = await new Promise<boolean>((resolve) => {
         const voice = voiceCfg.ttsVoice && voiceCfg.ttsVoice.includes('-') ? voiceCfg.ttsVoice : 'en-US-AriaNeural';
-        execFile(
+        const child = execFile(
           'python',
           ['-m', 'edge_tts', '--voice', voice, '--text', clean, '--write-media', mp3Path],
           { timeout: 12000, windowsHide: true },
-          (err) => resolve(!err && fs.existsSync(mp3Path))
+          (err) => {
+            if (this.ttsSynthProc === child) this.ttsSynthProc = null;
+            resolve(!err && fs.existsSync(mp3Path));
+          }
         );
+        this.ttsSynthProc = child;
       });
+      if (seq !== this.ttsSeq) {
+        this.safeUnlink(mp3Path);
+        return;
+      }
       if (ok && os.platform() === 'win32') {
+        this.killProc(this.ttsProc);
+        this.ttsProc = null;
         const escaped = psSingleQuoteEscape(mp3Path);
         await new Promise<void>((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            if (this.ttsProc === proc) this.ttsProc = null;
+            this.safeUnlink(mp3Path);
+            resolve();
+          };
           const ps = `Add-Type -AssemblyName presentationCore; $m = New-Object System.Windows.Media.MediaPlayer; $m.Open([uri]'${escaped}'); $m.Play(); Start-Sleep -Milliseconds 350; while($m.NaturalDuration.HasTimeSpan -and $m.Position -lt $m.NaturalDuration.TimeSpan){ Start-Sleep -Milliseconds 120 }; $m.Close()`;
           const proc = spawn('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true });
           this.ttsProc = proc;
-          proc.on('close', () => {
-            if (this.ttsProc === proc) this.ttsProc = null;
-            try { fs.unlinkSync(mp3Path); } catch { /* ignore */ }
-            resolve();
-          });
-          proc.on('error', () => resolve());
+          proc.on('close', done);
+          proc.on('error', done);
         });
         return;
       }
+      this.safeUnlink(mp3Path);
     }
 
     // Try Piper local ONNX TTS if installed
     if (engine === 'piper') {
-      const wavPath = path.join(this.tempDir, `tts-piper-${Date.now()}.wav`);
+      const wavPath = path.join(this.tempDir, `tts-piper-${Date.now()}-${seq}.wav`);
       const ok = await new Promise<boolean>((resolve) => {
+        let settled = false;
         const args = voiceCfg.ttsVoice ? ['--model', voiceCfg.ttsVoice, '--output_file', wavPath] : ['--output_file', wavPath];
         const proc = spawn('piper', args, { windowsHide: true });
+        this.ttsSynthProc = proc;
+        const finish = (success: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (this.ttsSynthProc === proc) this.ttsSynthProc = null;
+          resolve(success);
+        };
+        const timer = setTimeout(() => {
+          this.killProc(proc);
+          finish(false);
+        }, 20000);
         proc.stdin.on('error', () => {
           // piper missing / exited early: handled by 'error'/'close'
         });
         proc.stdin.write(clean);
         proc.stdin.end();
-        proc.on('close', (code) => resolve(code === 0 && fs.existsSync(wavPath)));
-        proc.on('error', () => resolve(false));
+        proc.on('close', (code) => finish(code === 0 && fs.existsSync(wavPath)));
+        proc.on('error', () => finish(false));
       });
-      if (ok) {
-        await this.playWavFile(wavPath);
+      if (seq !== this.ttsSeq) {
+        this.safeUnlink(wavPath);
         return;
       }
+      if (ok) {
+        await this.playWavFile(wavPath, seq);
+        return;
+      }
+      this.safeUnlink(wavPath);
     }
 
+    if (seq !== this.ttsSeq) return;
     // Default / fallback: instant zero-setup Windows SAPI
-    await this.speakWindowsSapi(clean, voiceCfg.ttsVoice || undefined, voiceCfg.ttsRate || 1.0);
+    await this.speakWindowsSapi(clean, voiceCfg.ttsVoice || undefined, voiceCfg.ttsRate || 1.0, seq);
   }
 
   /**
    * Speaks a sentence immediately using native Windows SAPI TTS (low latency, supports instant stop/barge-in).
    */
-  speakWindowsSapi(text: string, voiceName?: string, rate = 1.0): Promise<void> {
+  speakWindowsSapi(text: string, voiceName?: string, rate = 1.0, expectedSeq?: number): Promise<void> {
     if (os.platform() !== 'win32' || !text.trim()) return Promise.resolve();
-    this.stopSpeaking();
+    if (expectedSeq !== undefined) {
+      if (expectedSeq !== this.ttsSeq) return Promise.resolve();
+      this.killProc(this.ttsProc);
+      this.ttsProc = null;
+    } else {
+      this.stopSpeaking();
+    }
 
     // SAPI rate is -10..10 (map 0.5..2.0 roughly to -4..6)
     const sapiRate = Math.max(-6, Math.min(8, Math.round((rate - 1.0) * 6)));
@@ -600,30 +675,28 @@ $s.Dispose()
 `;
 
     return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (this.ttsProc === proc) this.ttsProc = null;
+        resolve();
+      };
       const proc = spawn('powershell.exe', ['-NoProfile', '-Command', script], {
         windowsHide: true,
       });
       this.ttsProc = proc;
-      proc.on('close', () => {
-        if (this.ttsProc === proc) this.ttsProc = null;
-        resolve();
-      });
-      proc.on('error', () => {
-        if (this.ttsProc === proc) this.ttsProc = null;
-        resolve();
-      });
+      proc.on('close', done);
+      proc.on('error', done);
     });
   }
 
   stopSpeaking(): void {
-    if (this.ttsProc) {
-      try {
-        this.ttsProc.kill();
-      } catch {
-        // ignore
-      }
-      this.ttsProc = null;
-    }
+    this.ttsSeq += 1;
+    this.killProc(this.ttsSynthProc);
+    this.ttsSynthProc = null;
+    this.killProc(this.ttsProc);
+    this.ttsProc = null;
   }
 
   stopWhisperWorker(): void {

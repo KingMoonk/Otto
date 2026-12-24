@@ -95,6 +95,16 @@ import { RsiJournal } from './rsiJournal';
 import { HarnessRsiEngine } from './harnessRsi';
 import type { CollabEngine } from './collabEngine';
 
+/** Windows taskbar identity: the same id as electron-builder's appId, so packaged and source runs group as Otto. */
+const APP_USER_MODEL_ID = 'com.otto.desktop';
+// One instance only: check the lock BEFORE initializing ~/.simpleagent stores/engines so a second
+// launch focuses the first window immediately instead of reading/rewriting rabbits.json or racing files.
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.exit(0);
+}
+
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
 
@@ -275,7 +285,7 @@ const toolEngine = new ToolEngine(
     broadcast('sync:config', updatedCfg);
   },
   () => {
-    broadcast('sync:checkpoints', checkpointEngine.list());
+    broadcast('sync:checkpoints', checkpointEngine.listForRenderer());
   },
   (liveEditEv) => {
     broadcast('fs:liveEdit', liveEditEv);
@@ -689,9 +699,6 @@ async function confirmUnsavedBeforeQuit(): Promise<boolean> {
   }
 }
 
-/** Windows taskbar identity: the same id as electron-builder's appId, so packaged and source runs group as Otto. */
-const APP_USER_MODEL_ID = 'com.otto.desktop';
-
 /**
  * Run from source, the process is the stock electron.exe, so Windows shows "Electron" with its icon and a pinned
  * button starts bare Electron. These window properties give the taskbar Otto's name and icon and a relaunch command
@@ -1035,6 +1042,7 @@ function registerIpcHandlers(): void {
       toolEngine.clearSessionAllowances();
     }
     if (prev.workspacePath !== saved.workspacePath && saved.workspacePath && fs.existsSync(saved.workspacePath)) {
+      broadcast('sync:diagnostics', diagnosticsEngine.getLatest(saved.workspacePath));
       void openWorkspaceIndexes(saved.workspacePath);
     }
     broadcast('sync:config', saved);
@@ -1077,6 +1085,8 @@ function registerIpcHandlers(): void {
         } catch {
           // ignore
         }
+        checkpointEngine.clear();
+        diagnosticsEngine.clear();
         toolEngine.clearSessionAllowances();
         for (const w of detachedWindows.values()) {
           if (!w.isDestroyed()) w.close();
@@ -1102,6 +1112,8 @@ function registerIpcHandlers(): void {
         registerVoiceHotkey(freshConfig.voice.hotkey);
         broadcast('sync:config', freshConfig);
         broadcast('sync:rabbits', []);
+        broadcast('sync:checkpoints', []);
+        broadcast('sync:diagnostics', []);
 
         // Defer workspace file-watcher rebuild until after the IPC response & reload start
         setImmediate(() => void openWorkspaceIndexes(freshConfig.workspacePath));
@@ -1846,6 +1858,7 @@ function registerIpcHandlers(): void {
     store.saveConfig(next);
     broadcast('sync:config', next);
     broadcast('sync:memory', memoryEngine.getState(resolved));
+    broadcast('sync:diagnostics', diagnosticsEngine.getLatest(resolved));
     void openWorkspaceIndexes(resolved);
     return next;
   };
@@ -2426,7 +2439,7 @@ function registerIpcHandlers(): void {
     return withRendererMemory(res);
   });
   // ---- Checkpoints & Time-Travel Undo ----
-  ipcMain.handle('checkpoints:list', () => checkpointEngine.list());
+  ipcMain.handle('checkpoints:list', () => checkpointEngine.listForRenderer());
   ipcMain.handle(
     'checkpoints:capture',
     (_ev, targetPaths: string[], label: string, source: 'propose_edit' | 'manual') => {
@@ -2436,7 +2449,7 @@ function registerIpcHandlers(): void {
         label,
         source
       );
-      broadcast('sync:checkpoints', checkpointEngine.list());
+      broadcast('sync:checkpoints', checkpointEngine.listForRenderer());
       return rec;
     }
   );
@@ -2452,18 +2465,18 @@ function registerIpcHandlers(): void {
         );
       }
     }
-    broadcast('sync:checkpoints', checkpointEngine.list());
+    broadcast('sync:checkpoints', checkpointEngine.listForRenderer());
     return res;
   });
   ipcMain.handle('checkpoints:restoreSince', (_ev, since: number) => {
-    const res = checkpointEngine.restoreSince(Number(since) || 0);
     const cfg = store.getConfig();
+    const res = checkpointEngine.restoreSince(Number(since) || 0, cfg.workspacePath);
     if (res.ok && res.count > 0 && cfg.intelligence.rsiJournalEnabled !== false) {
       for (const turnId of res.turnIds) {
         rsiJournal.applyLateLabel(cfg.workspacePath, { turnId, restoredFilePaths: res.restoredPaths }, 'checkpoint_restored');
       }
     }
-    broadcast('sync:checkpoints', checkpointEngine.list());
+    broadcast('sync:checkpoints', checkpointEngine.listForRenderer());
     return res;
   });
   ipcMain.handle('checkpoints:clear', () => {
@@ -2472,7 +2485,7 @@ function registerIpcHandlers(): void {
   });
 
   // ---- Local LSP / Compiler Diagnostics ("Problems") ----
-  ipcMain.handle('diagnostics:get', () => diagnosticsEngine.getLatest());
+  ipcMain.handle('diagnostics:get', () => diagnosticsEngine.getLatest(store.getConfig().workspacePath));
   ipcMain.handle('diagnostics:run', async (_ev, activeFilePath?: string) => {
     const list = await diagnosticsEngine.runWorkspaceCheck(
       store.getConfig().workspacePath,
@@ -2719,13 +2732,7 @@ app.on('web-contents-created', (_ev, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault());
 });
 
-// One instance only: two copies would race on ~/.simpleagent JSON files, fight over the global
-// Ctrl+Space hotkey and both try to host collab on port 4747. A second launch focuses the first.
-if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  app.quit();
-} else {
+if (gotSingleInstanceLock) {
   app.on('second-instance', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -2855,6 +2862,7 @@ process.on('uncaughtException', (err) => {
 });
 
 app.on('will-quit', () => {
+  if (!gotSingleInstanceLock) return;
   globalShortcut.unregisterAll();
   modelMemory.stop();
   if (fineTunerStartTimer) {

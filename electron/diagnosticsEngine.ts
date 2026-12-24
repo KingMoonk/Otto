@@ -10,25 +10,30 @@ import { launchFor, prepareCommands, type CommandPolicy } from './commandLock';
  * `file:line:col` errors & warnings for CodeMirror inline squiggles, the bottom Problems tab,
  * and automatic injection into Jack Rabbit's context.
  */
+const DIAGNOSTIC_TTL_MS = 30 * 60_000;
+
 export class DiagnosticsEngine {
-  private latest: CodeDiagnostic[] = [];
+  private byWorkspace = new Map<string, { at: number; items: CodeDiagnostic[] }>();
+  private lastWorkspaceKey = '';
   private inFlight: Promise<CodeDiagnostic[]> | null = null;
 
-  /** Workspace and time of the last check, so old or other-project errors aren't reported as live. */
-  private latestWorkspace = '';
-  private latestAt = 0;
-
-  /** Errors from the last check, only if it was for this workspace and recent (30 min). */
-  getLatest(workspacePath?: string): CodeDiagnostic[] {
-    if (workspacePath !== undefined) {
-      const same = path.resolve(workspacePath).toLowerCase() === this.latestWorkspace;
-      if (!same || Date.now() - this.latestAt > 30 * 60_000) return [];
-    }
-    return this.latest;
+  private wsKey(workspacePath: string): string {
+    return path.resolve(workspacePath).toLowerCase();
   }
 
-  /** For the check in progress; checks never overlap. */
-  private policy: CommandPolicy = {};
+  /** Errors from the last check for this workspace, only if recent (30 min). */
+  getLatest(workspacePath?: string): CodeDiagnostic[] {
+    const key = workspacePath !== undefined ? this.wsKey(workspacePath) : this.lastWorkspaceKey;
+    if (!key) return [];
+    const entry = this.byWorkspace.get(key);
+    if (!entry || Date.now() - entry.at > DIAGNOSTIC_TTL_MS) return [];
+    return entry.items;
+  }
+
+  clear(): void {
+    this.byWorkspace.clear();
+    this.lastWorkspaceKey = '';
+  }
 
   async runWorkspaceCheck(
     workspacePath: string,
@@ -36,14 +41,14 @@ export class DiagnosticsEngine {
     policy: CommandPolicy = {}
   ): Promise<CodeDiagnostic[]> {
     if (!workspacePath || !fs.existsSync(workspacePath)) {
-      return this.latest;
+      return [];
     }
-    if (this.inFlight) {
+    // Loop until truly idle: multiple queued callers must serialize one at a time.
+    while (this.inFlight) {
       await this.inFlight.catch(() => {});
     }
 
-    this.policy = policy;
-    const run = this.executeWorkspaceCheck(workspacePath, activeFilePath);
+    const run = this.executeWorkspaceCheck(workspacePath, activeFilePath, policy);
     this.inFlight = run;
     try {
       return await run;
@@ -54,7 +59,8 @@ export class DiagnosticsEngine {
 
   private async executeWorkspaceCheck(
     workspacePath: string,
-    activeFilePath?: string
+    activeFilePath: string | undefined,
+    policy: CommandPolicy
   ): Promise<CodeDiagnostic[]> {
     const diagnostics: CodeDiagnostic[] = [];
     // Tool calls pass workspace-relative paths; resolve them so the per-file checks below run.
@@ -65,14 +71,25 @@ export class DiagnosticsEngine {
 
     // 0. Plain JavaScript syntax (`node --check`) and JSON parse for the edited file.
     if (activeExists && ['.js', '.mjs', '.cjs'].includes(activeExt)) {
-      const nodeOut = await this.execQuiet(process.execPath, ['--check', activeFilePath!], workspacePath, 8000, {
-        ELECTRON_RUN_AS_NODE: '1',
-      });
+      const nodeOut = await this.execQuiet(
+        process.execPath,
+        ['--check', activeFilePath!],
+        workspacePath,
+        8000,
+        policy,
+        { ELECTRON_RUN_AS_NODE: '1' }
+      );
       diagnostics.push(...this.parseNodeCheckOutput(nodeOut, workspacePath, activeFilePath!));
     }
-    if (activeExists && activeExt === '.json' && fs.statSync(activeFilePath!).size < 5_000_000) {
-      const jsonDiag = this.checkJson(activeFilePath!, workspacePath);
-      if (jsonDiag) diagnostics.push(jsonDiag);
+    if (activeExists && activeExt === '.json') {
+      try {
+        if (fs.statSync(activeFilePath!).size < 5_000_000) {
+          const jsonDiag = this.checkJson(activeFilePath!, workspacePath);
+          if (jsonDiag) diagnostics.push(jsonDiag);
+        }
+      } catch {
+        // file removed or unreadable mid-check
+      }
     }
 
     // 1. TypeScript project check (`tsc --noEmit --pretty false`) — only when relevant to the edited file.
@@ -81,17 +98,25 @@ export class DiagnosticsEngine {
       ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].includes(activeExt) ||
       activeBase === 'tsconfig.json' ||
       activeBase === 'package.json';
+    let ranTsc = false;
     if (wantsTsc && fs.existsSync(path.join(workspacePath, 'tsconfig.json'))) {
+      ranTsc = true;
       const localTsc = path.join(workspacePath, 'node_modules', 'typescript', 'bin', 'tsc');
       const tscOut = fs.existsSync(localTsc)
-        ? await this.execQuiet(process.execPath, [localTsc, '--noEmit', '--pretty', 'false'], workspacePath, 25000, {
-            ELECTRON_RUN_AS_NODE: '1',
-          })
+        ? await this.execQuiet(
+            process.execPath,
+            [localTsc, '--noEmit', '--pretty', 'false'],
+            workspacePath,
+            25000,
+            policy,
+            { ELECTRON_RUN_AS_NODE: '1' }
+          )
         : await this.execQuiet(
             process.platform === 'win32' ? 'npx.cmd' : 'npx',
             ['tsc', '--noEmit', '--pretty', 'false'],
             workspacePath,
-            25000
+            25000,
+            policy
           );
       diagnostics.push(...this.parseTypeScriptOutput(tscOut, workspacePath));
     }
@@ -113,27 +138,61 @@ export class DiagnosticsEngine {
           activeFilePath,
         ],
         workspacePath,
-        8000
+        8000,
+        policy
       );
       diagnostics.push(...this.parsePythonOutput(pyOut, workspacePath, activeFilePath));
     }
 
     // 3. Rust check if Cargo.toml exists and editing Rust (or whole-workspace check).
     const wantsCargo = !activeFilePath || activeExt === '.rs' || activeBase === 'cargo.toml';
+    let ranCargo = false;
     if (wantsCargo && fs.existsSync(path.join(workspacePath, 'Cargo.toml'))) {
+      ranCargo = true;
       const cargoOut = await this.execQuiet(
         'cargo',
         ['check', '--message-format=short'],
         workspacePath,
-        25000
+        25000,
+        policy
       );
       diagnostics.push(...this.parseColonLineOutput(cargoOut, workspacePath, 'cargo'));
     }
 
-    this.latest = diagnostics.slice(0, 120);
-    this.latestWorkspace = path.resolve(workspacePath).toLowerCase();
-    this.latestAt = Date.now();
-    return this.latest;
+    const wsKey = this.wsKey(workspacePath);
+    let merged: CodeDiagnostic[];
+    if (!activeFilePath) {
+      merged = diagnostics.slice(0, 120);
+    } else {
+      // Preserve live project-wide errors (tsc/cargo) and other-file syntax errors when editing
+      // an unrelated file (e.g., README.md or CSS), while refreshing everything that did run.
+      const activeNorm = path.resolve(activeFilePath).toLowerCase();
+      const prev = this.getLatest(workspacePath);
+      const kept = prev.filter((d) => {
+        if (d.source === 'tsc' && ranTsc) return false;
+        if (d.source === 'cargo' && ranCargo) return false;
+        if (d.source !== 'tsc' && d.source !== 'cargo' && path.resolve(d.filePath).toLowerCase() === activeNorm) {
+          return false;
+        }
+        return true;
+      });
+      const seen = new Set<string>();
+      merged = [];
+      for (const d of [...diagnostics, ...kept]) {
+        if (seen.has(d.id)) continue;
+        seen.add(d.id);
+        merged.push(d);
+        if (merged.length >= 120) break;
+      }
+    }
+
+    this.byWorkspace.set(wsKey, { at: Date.now(), items: merged });
+    if (this.byWorkspace.size > 16) {
+      const oldest = this.byWorkspace.keys().next().value;
+      if (oldest && oldest !== wsKey) this.byWorkspace.delete(oldest);
+    }
+    this.lastWorkspaceKey = wsKey;
+    return merged;
   }
 
   parseTypeScriptOutput(output: string, workspacePath: string): CodeDiagnostic[] {
@@ -185,7 +244,12 @@ export class DiagnosticsEngine {
   checkJson(filePath: string, workspacePath: string): CodeDiagnostic | null {
     // tsconfig/jsconfig and VS Code settings allow comments: skip those.
     if (/(^|[\\/])(ts|js)config[^\\/]*\.json$|[\\/]\.vscode[\\/]/i.test(filePath)) return null;
-    const text = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    let text: string;
+    try {
+      text = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    } catch {
+      return null;
+    }
     try {
       JSON.parse(text);
       return null;
@@ -260,8 +324,14 @@ export class DiagnosticsEngine {
     return lines.join('\n');
   }
 
-  private async execQuiet(cmd: string, args: string[], cwd: string, timeoutMs: number, env?: Record<string, string>): Promise<string> {
-    const policy = this.policy;
+  private async execQuiet(
+    cmd: string,
+    args: string[],
+    cwd: string,
+    timeoutMs: number,
+    policy: CommandPolicy,
+    env?: Record<string, string>
+  ): Promise<string> {
     try {
       await prepareCommands(policy);
     } catch {

@@ -459,6 +459,7 @@ export class RabbitManager {
   }
 
   stopAll(): void {
+    let changed = false;
     for (const [id, ctrl] of this.abortControllers.entries()) {
       try {
         ctrl.abort();
@@ -466,10 +467,13 @@ export class RabbitManager {
         // ignore
       }
       const r = this.get(id);
-      if (r && r.status === 'working') r.status = 'stopped';
+      if (r && r.status === 'working') {
+        r.status = 'stopped';
+        changed = true;
+      }
     }
     this.abortControllers.clear();
-    this.save();
+    if (changed) this.save();
   }
 
   /** Aborts all running Ottobots and clears in-memory state without writing to disk (used by Factory Reset). */
@@ -875,22 +879,43 @@ export class RabbitManager {
             !controller.signal.aborted &&
             (lowerMsg.includes('does not support think') || lowerMsg.includes('does not support tools'))
           ) {
-            // Remember for the rest of this turn so every later step doesn't fail-then-retry
+            // Remember for the rest of this turn so every later step doesn't fail-then-retry.
+            // Keep tools when only think is unsupported (and keep think when only tools are unsupported),
+            // retrying once more if a model rejects both in separate responses.
             if (lowerMsg.includes('does not support think')) thinkUnsupported = true;
             if (lowerMsg.includes('does not support tools')) nativeToolsUnsupported = true;
-            res = await this.ollama.streamChat({
-              baseUrl: config.ollamaBaseUrl,
-              model,
-              messages: stepMessages,
-              options: {
-                ...resolveSampling(config, model, false),
-                num_ctx: Math.min(totalCtx, 8192),
-                num_gpu: config.numGpu,
-              },
-              signal: controller.signal,
-              onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
-              onThinking: (chunk) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'thinking', chunk }),
-            });
+            const callCompatRetry = () => {
+              const retryThink = !thinkUnsupported && Boolean(config.enableThinking);
+              return this.ollama.streamChat({
+                baseUrl: config.ollamaBaseUrl,
+                model,
+                messages: stepMessages,
+                tools: ollamaTools.length > 0 && !nativeToolsUnsupported ? ollamaTools : undefined,
+                think: thinkUnsupported ? undefined : Boolean(config.enableThinking),
+                options: {
+                  ...resolveSampling(config, model, retryThink),
+                  num_ctx: totalCtx,
+                  num_gpu: config.numGpu,
+                },
+                signal: controller.signal,
+                onToken: (token) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'token', token }),
+                onThinking: (chunk) => this.onStreamEvent({ rabbitId: rabbit.id, type: 'thinking', chunk }),
+              });
+            };
+            try {
+              res = await callCompatRetry();
+            } catch (retryErr) {
+              const rMsg = (retryErr instanceof Error ? retryErr.message : String(retryErr)).toLowerCase();
+              const newlyThink = !thinkUnsupported && rMsg.includes('does not support think');
+              const newlyTools = !nativeToolsUnsupported && rMsg.includes('does not support tools');
+              if (!controller.signal.aborted && (newlyThink || newlyTools)) {
+                if (newlyThink) thinkUnsupported = true;
+                if (newlyTools) nativeToolsUnsupported = true;
+                res = await callCompatRetry();
+              } else {
+                throw retryErr;
+              }
+            }
           } else if (!controller.signal.aborted && lowerMsg.includes('stopped responding')) {
             // Wedged Ollama runner (seen on 8GB cards when the lead and an Ottobot take turns on one
             // model): unload it so the retry gets a fresh runner, then try this step once more at a

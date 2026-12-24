@@ -38,6 +38,7 @@ export function summarizeTurnChanges(checkpoints: CheckpointRecord[], from: numb
       if (!byPath.has(key)) {
         const canPreview =
           !f.skipped &&
+          !f.previewOmitted &&
           f.encoding !== 'base64' &&
           (!f.existed || (typeof f.beforeContent === 'string' && f.beforeContent.length <= MAX_INLINE_DIFF_BYTES));
         byPath.set(key, {

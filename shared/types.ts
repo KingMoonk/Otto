@@ -1034,6 +1034,8 @@ export interface CheckpointFileSnapshot {
   encoding?: 'utf8' | 'base64';
   /** File was too large to snapshot; restore leaves it untouched instead of truncating it. */
   skipped?: boolean;
+  /** True on lightweight IPC copies when a large or binary snapshot was omitted from renderer payloads. */
+  previewOmitted?: boolean;
 }
 
 export interface CheckpointRecord {
@@ -1044,6 +1046,8 @@ export interface CheckpointRecord {
   files: CheckpointFileSnapshot[];
   restored?: boolean;
   turnId?: string;
+  /** Normalized workspace root where this checkpoint was captured. */
+  workspacePath?: string;
 }
 
 export interface CodeDiagnostic {
