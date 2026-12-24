@@ -66,6 +66,7 @@ import { parseSpiderSlashCommand } from '../lib/spiderSlash';
 import { getApi } from '../lib/ipc';
 import { renderSafeMarkdown } from '../lib/markdown';
 import { useDismiss } from '../lib/useDismiss';
+import { useLatestMessages } from '../lib/useLatestMessages';
 import { errorText } from '../../shared/errorHelp';
 import { OllamaOfflineBar } from '../components/OllamaOfflineBar';
 import { AskUserQuestionCard } from '../components/AskUserQuestionCard';
@@ -91,6 +92,7 @@ function renderStreamingMarkdown(md: string): string {
 }
 
 const NO_RABBITS: RabbitRecord[] = [];
+const NO_MESSAGES: ChatMessage[] = [];
 const RABBIT_TOOLS = new Set(['spawn_ottobot', 'message_ottobot']);
 
 /** Distance (px) from the bottom within which the feed counts as "following" new output. */
@@ -338,7 +340,7 @@ const MessageBubble = React.memo(function MessageBubble({
   /** Shown on the latest reply when it stopped at the step limit mid-work. */
   onContinue?: () => void;
   /** User messages: go back to before this message (files, chat, both) or fork a new chat from here. */
-  onRewind?: (mode: RewindMode) => void;
+  onRewind?: (msg: ChatMessage, mode: RewindMode) => void;
   onSpeak?: (text: string) => void;
   onContinueInCode?: (summary: string) => void;
   onPreviewImage?: (src: string, alt?: string) => void;
@@ -377,7 +379,7 @@ const MessageBubble = React.memo(function MessageBubble({
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className =
-        'copy-code-btn absolute top-2 right-2 px-2 py-0.5 rounded bg-slate-800/90 hover:bg-indigo-600 text-[10px] font-sans text-slate-200 border border-slate-700 transition';
+        'copy-code-btn absolute top-2 right-2 px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[10px] font-sans border border-slate-700 transition';
       btn.textContent = 'Copy';
       btn.setAttribute('aria-label', 'Copy code');
       btn.onclick = () => {
@@ -628,7 +630,7 @@ const MessageBubble = React.memo(function MessageBubble({
                     title={tip}
                     onClick={() => {
                       setRewindOpen(false);
-                      onRewind(mode);
+                      onRewind(msg, mode);
                     }}
                     className="px-1.5 py-0.5 rounded border border-slate-700 hover:border-amber-400/60 text-slate-300 hover:text-amber-100"
                   >
@@ -935,13 +937,17 @@ export const ChatPanel: React.FC = () => {
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
+  const messages = activeSession?.messages ?? NO_MESSAGES;
+  const { from: firstShown, showEarlier, onScroll: onFeedScrolled } = useLatestMessages(scrollRef, activeSession?.id, messages.length);
+
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_TO_BOTTOM_PX;
     stickToBottomRef.current = atBottom;
     if (atBottom) setShowJumpToLatest(false);
-  }, []);
+    onFeedScrolled(atBottom);
+  }, [onFeedScrolled]);
 
   // Switching session/thread always starts at the latest message.
   useEffect(() => {
@@ -1116,6 +1122,10 @@ export const ChatPanel: React.FC = () => {
     }
     if (note) appendChatNote(mode === 'both' ? '/rewind' : '/rewind code', note);
   };
+  // Always the same function, or every message would be drawn again with each key typed below.
+  const rewindRef = useRef(rewindTo);
+  rewindRef.current = rewindTo;
+  const rewind = useCallback((msg: ChatMessage, mode: RewindMode) => void rewindRef.current(msg, mode), []);
 
   // Plan mode is read-only; approving runs the plan in Sprint with write tools.
   const approvePlan = useCallback(() => {
@@ -2435,27 +2445,38 @@ export const ChatPanel: React.FC = () => {
           </div>
         ) : (
           <>
-            {activeSession?.messages.map((msg, idx) => (
+            {firstShown > 0 && (
+              <div data-earlier className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={showEarlier}
+                  className="px-3 py-1 rounded-full border border-[var(--sa-border)] bg-[var(--sa-surface)] text-[11px] text-zinc-300 hover:text-white hover:border-[var(--sa-border-strong)] transition"
+                >
+                  Show earlier messages ({firstShown})
+                </button>
+              </div>
+            )}
+            {messages.slice(firstShown).map((msg, idx) => (
               <MessageBubble
                 key={msg.id}
                 msg={msg}
-                prevUserPrompt={prevUserPrompts[idx]}
+                prevUserPrompt={prevUserPrompts[firstShown + idx]}
                 onRegenerate={
-                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && !streaming.active && !externalTurnActive
+                  firstShown + idx === messages.length - 1 && msg.role === 'assistant' && !streaming.active && !externalTurnActive
                     ? handleRegenerateLast
                     : undefined
                 }
                 onApprovePlan={
-                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.stride === 'plan' && !streaming.active && !externalTurnActive
+                  firstShown + idx === messages.length - 1 && msg.role === 'assistant' && msg.stride === 'plan' && !streaming.active && !externalTurnActive
                     ? approvePlan
                     : undefined
                 }
                 onContinue={
-                  idx === activeSession.messages.length - 1 && msg.role === 'assistant' && msg.unfinished && !streaming.active && !externalTurnActive
+                  firstShown + idx === messages.length - 1 && msg.role === 'assistant' && msg.unfinished && !streaming.active && !externalTurnActive
                     ? continueTurn
                     : undefined
                 }
-                onRewind={msg.role === 'user' && !streaming.active && !externalTurnActive ? (mode) => void rewindTo(msg, mode) : undefined}
+                onRewind={msg.role === 'user' && !streaming.active && !externalTurnActive ? rewind : undefined}
                 onSpeak={speakText}
                 onContinueInCode={continueWithSummary}
                 onPreviewImage={previewImage}
@@ -2467,7 +2488,7 @@ export const ChatPanel: React.FC = () => {
                 onOpenFile={openFileFromChain}
               />
             )).flatMap((el, idx) => {
-              const msg = activeSession.messages[idx];
+              const msg = messages[firstShown + idx];
               const ch = turnChanges.get(msg.id);
               return ch
                 ? [

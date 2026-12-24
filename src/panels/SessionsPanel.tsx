@@ -241,7 +241,7 @@ export const SessionsPanel: React.FC = () => {
                     {s.workspacePath && (
                       <span
                         className={`ml-1.5 text-[9.5px] font-mono ${
-                          s.workspaceKind === 'git-worktree' ? 'text-violet-400' : 'text-zinc-500'
+                          s.workspaceKind === 'git-worktree' ? 'text-violet-400' : 'text-zinc-400'
                         }`}
                       >
                         {s.workspaceKind === 'git-worktree'
@@ -257,7 +257,7 @@ export const SessionsPanel: React.FC = () => {
                   <span className="text-[10px] text-emerald-300 shrink-0">reported</span>
                 ) : (
                   <span
-                    className={`text-[10px] text-zinc-600 shrink-0 ${
+                    className={`text-[10px] text-zinc-400 shrink-0 ${
                       confirmDelete === s.id ? 'hidden' : 'group-hover:hidden'
                     }`}
                   >
@@ -383,7 +383,7 @@ export const SessionsPanel: React.FC = () => {
         })}
         {rows.length === 0 && <div className="px-3 py-4 text-xs text-zinc-500">No chats match.</div>}
       </div>
-      <div className="px-2.5 py-1.5 border-t border-zinc-800/80 text-[10px] text-zinc-600 shrink-0">
+      <div className="px-2.5 py-1.5 border-t border-zinc-800/80 text-[10px] text-zinc-400 shrink-0">
         Hover a chat: <GitBranchPlus className="inline w-2.5 h-2.5" /> sub-session ·{' '}
         <CornerUpLeft className="inline w-2.5 h-2.5" /> report back · double-click to rename
       </div>

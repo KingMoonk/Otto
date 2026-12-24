@@ -673,7 +673,7 @@ export const TrainingPanel: React.FC = () => {
         )}
       </section>
 
-      <div className="text-[10px] text-zinc-600">
+      <div className="text-[10px] text-zinc-400">
         Secrets are removed before examples are saved. Training runs only on this computer.
       </div>
     </div>
