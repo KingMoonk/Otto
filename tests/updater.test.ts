@@ -9,7 +9,7 @@ vi.mock('electron', () => ({
   shell: { openExternal: vi.fn() },
 }));
 
-import { checkGithubBranch, findLegacyInstall, isOttoRepoDir, readBuildInfo } from '../electron/updater';
+import { checkGithubBranch, findLegacyInstall, isOttoRepoDir, readBuildInfo, setupUpdater } from '../electron/updater';
 
 describe('findLegacyInstall', () => {
   const pf = (process.env.ProgramFiles || 'C:\\Program Files') + '\\Otto';
@@ -143,6 +143,35 @@ describe('readBuildInfo and isOttoRepoDir', () => {
       expect(isOttoRepoDir(dir)).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('setupUpdater startup cost', () => {
+  it('registers IPC handlers synchronously without eagerly loading electron-updater', async () => {
+    const { app, ipcMain } = await import('electron');
+    const handleMock = vi.mocked(ipcMain.handle);
+    handleMock.mockClear();
+    const prevPackaged = app.isPackaged;
+    const origLoad = (await import('node:module')).default as unknown as { _load: (...a: unknown[]) => unknown };
+    const origLoader = origLoad._load;
+    let loadedElectronUpdater = false;
+    origLoad._load = function (request: unknown, ...rest: unknown[]) {
+      if (request === 'electron-updater') loadedElectronUpdater = true;
+      return origLoader.call(this, request, ...rest);
+    };
+    try {
+      Object.defineProperty(app, 'isPackaged', { value: true, configurable: true });
+      vi.useFakeTimers();
+      setupUpdater(() => {});
+      expect(loadedElectronUpdater).toBe(false);
+      expect(handleMock.mock.calls.map((c) => c[0])).toEqual(
+        expect.arrayContaining(['updater:state', 'updater:check', 'updater:apply', 'updater:install', 'updater:removeLegacy'])
+      );
+    } finally {
+      vi.useRealTimers();
+      origLoad._load = origLoader;
+      Object.defineProperty(app, 'isPackaged', { value: prevPackaged, configurable: true });
     }
   });
 });

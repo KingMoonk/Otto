@@ -111,6 +111,8 @@ export class AppStore {
   public readonly dataDir: string;
   /** Parsed+merged config keyed on the file's mtime/size; getConfig() runs on nearly every IPC call. */
   private configCache: { key: string; config: AgentConfig } | null = null;
+  /** Safety audit log keyed on file mtime/size so frequent tool calls avoid sync disk read+parse. */
+  private auditCache: { key: string; logs: SafetyAuditEntry[] } | null = null;
   private defaultWorkspace: string | null = null;
   private configPath: string;
   /** All chats, shared with the other Otto processes. */
@@ -140,6 +142,7 @@ export class AppStore {
   private writeJson(filePath: string, data: unknown, pretty = true): void {
     writeJsonAtomic(filePath, data, pretty);
     if (filePath === this.configPath) this.configCache = null;
+    if (filePath === this.auditPath) this.auditCache = null;
   }
 
   private getSafeDefaultWorkspace(): string {
@@ -156,13 +159,17 @@ export class AppStore {
     return os.homedir();
   }
 
-  private configFileKey(): string {
+  private fileStatKey(filePath: string): string {
     try {
-      const st = fs.statSync(this.configPath);
+      const st = fs.statSync(filePath);
       return `${st.mtimeMs}:${st.size}`;
     } catch {
       return 'missing';
     }
+  }
+
+  private configFileKey(): string {
+    return this.fileStatKey(this.configPath);
   }
 
   getConfig(): AgentConfig {
@@ -410,18 +417,26 @@ export class AppStore {
   }
 
   getAuditLogs(): SafetyAuditEntry[] {
-    return this.readJson<SafetyAuditEntry[]>(this.auditPath, []);
+    const key = this.fileStatKey(this.auditPath);
+    if (this.auditCache && this.auditCache.key === key) {
+      return this.auditCache.logs.map((entry) => ({ ...entry }));
+    }
+    const logs = this.readJson<SafetyAuditEntry[]>(this.auditPath, []);
+    this.auditCache = { key, logs };
+    return logs.map((entry) => ({ ...entry }));
   }
 
   appendAudit(entry: SafetyAuditEntry): SafetyAuditEntry[] {
     const logs = this.getAuditLogs();
     const next = [entry, ...logs].slice(0, 300);
-    this.writeJson(this.auditPath, next);
-    return next;
+    this.writeJson(this.auditPath, next, false);
+    this.auditCache = { key: this.fileStatKey(this.auditPath), logs: next };
+    return next.map((item) => ({ ...item }));
   }
 
   clearAuditLogs(): void {
-    this.writeJson(this.auditPath, []);
+    this.writeJson(this.auditPath, [], false);
+    this.auditCache = { key: this.fileStatKey(this.auditPath), logs: [] };
   }
 
   getLayout(): LayoutNode {
@@ -516,6 +531,7 @@ export class AppStore {
     }
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.configCache = null;
+    this.auditCache = null;
     const freshConfig = createDefaultConfig(this.getSafeDefaultWorkspace());
     const freshLayout = getLayoutPreset('companion');
     this.writeJson(this.configPath, freshConfig);
@@ -554,6 +570,7 @@ export class AppStore {
     }
     await fs.promises.mkdir(this.dataDir, { recursive: true });
     this.configCache = null;
+    this.auditCache = null;
     const freshConfig = createDefaultConfig(this.getSafeDefaultWorkspace());
     const freshLayout = getLayoutPreset('companion');
     this.writeJson(this.configPath, freshConfig);

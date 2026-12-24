@@ -299,6 +299,7 @@ export class AgentRunner {
   }
 
   private activeTurns = 0;
+  private idleWaiters: Array<() => void> = [];
   private turnStartListener: (() => void) | null = null;
 
   /** Called whenever a turn starts (the fine-tuner gives the GPU back). */
@@ -308,6 +309,28 @@ export class AgentRunner {
 
   isBusy(): boolean {
     return this.activeTurns > 0;
+  }
+
+  /**
+   * Resolves true once all currently active turns finish, or false immediately if `signal` aborts.
+   * Lets callers (such as live collab prompts) serialize behind a running host turn instead of
+   * calling `runTurn` and aborting it.
+   */
+  waitForIdle(signal?: AbortSignal): Promise<boolean> {
+    if (this.activeTurns === 0) return Promise.resolve(!signal?.aborted);
+    if (signal?.aborted) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        const idx = this.idleWaiters.indexOf(onIdle);
+        if (idx >= 0) this.idleWaiters.splice(idx, 1);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(ok);
+      };
+      const onIdle = () => done(true);
+      const onAbort = () => done(false);
+      this.idleWaiters.push(onIdle);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   async runTurn(params: Parameters<AgentRunner['runTurnInner']>[0]): Promise<ChatMessage> {
@@ -342,6 +365,10 @@ export class AgentRunner {
       return { ...msg, ...(chain.length > 0 ? { chain } : {}), ...(tasks.length > 0 ? { tasks } : {}) };
     } finally {
       this.activeTurns--;
+      if (this.activeTurns === 0 && this.idleWaiters.length > 0) {
+        const waiters = this.idleWaiters.splice(0, this.idleWaiters.length);
+        for (const w of waiters) w();
+      }
     }
   }
 

@@ -430,11 +430,23 @@ interface CollabCallbacks {
   onYSaved?: (fileRel: string, hash: string) => void;
   /** Optional abort hook called when host leaves/stops a room while an Otto prompt is running. */
   abortOttoPrompt?: () => void;
+  /** Optional WebSocket ping/pong keepalive interval in ms (defaults to 20s; 0 disables). */
+  pingIntervalMs?: number;
 }
 
 interface WireMessage {
   type: string;
   [key: string]: unknown;
+}
+
+function safeSend(ws: WebSocket | null | undefined, payload: string | WireMessage): boolean {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    ws.send(typeof payload === 'string' ? payload : JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function createOffState(): CollabRoomState {
@@ -492,8 +504,11 @@ function setBoundedDoc(
 export class CollabEngine {
   private state: CollabRoomState = createOffState();
   private wss: WebSocketServer | null = null;
-  private hostClients = new Map<string, { ws: WebSocket; peer: CollabPeer }>();
+  private hostClients = new Map<string, { ws: WebSocket; peer: CollabPeer; alive: boolean }>();
   private guestWs: WebSocket | null = null;
+  private guestAlive = true;
+  private stateEmitTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private openDocs = new Map<string, { content: string; revision: number }>();
   /** Guest mode: last known host content/revision of files this guest has open (delta base). */
   private guestDocs = new Map<string, { content: string; revision: number }>();
@@ -528,8 +543,105 @@ export class CollabEngine {
     };
   }
 
+  private clearScheduledEmit(): void {
+    if (this.stateEmitTimer) {
+      clearTimeout(this.stateEmitTimer);
+      this.stateEmitTimer = null;
+    }
+  }
+
   private emitState(): void {
+    this.clearScheduledEmit();
     this.cb.onStateChanged(this.getState());
+  }
+
+  private scheduleEmitState(delayMs = 40): void {
+    if (this.stateEmitTimer) return;
+    this.stateEmitTimer = setTimeout(() => {
+      this.stateEmitTimer = null;
+      this.cb.onStateChanged(this.getState());
+    }, delayMs);
+    this.stateEmitTimer.unref?.();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private startHostHeartbeat(): void {
+    this.stopHeartbeat();
+    const interval = this.cb.pingIntervalMs ?? 20_000;
+    if (interval <= 0) return;
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.wss || this.state.mode !== 'hosting') {
+        this.stopHeartbeat();
+        return;
+      }
+      for (const client of this.hostClients.values()) {
+        if (!client.alive) {
+          try {
+            client.ws.terminate();
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        client.alive = false;
+        try {
+          if (client.ws.readyState === WebSocket.OPEN) {
+            client.ws.ping();
+          } else {
+            client.ws.terminate();
+          }
+        } catch {
+          try {
+            client.ws.terminate();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }, interval);
+    this.heartbeatTimer.unref?.();
+  }
+
+  private startGuestHeartbeat(ws: WebSocket): void {
+    this.stopHeartbeat();
+    this.guestAlive = true;
+    const interval = this.cb.pingIntervalMs ?? 20_000;
+    if (interval <= 0) return;
+    this.heartbeatTimer = setInterval(() => {
+      if (this.guestWs !== ws || this.state.mode !== 'joined') {
+        this.stopHeartbeat();
+        return;
+      }
+      if (!this.guestAlive) {
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      this.guestAlive = false;
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.ping();
+        } else {
+          ws.terminate();
+        }
+      } catch {
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    }, interval);
+    this.heartbeatTimer.unref?.();
   }
 
   private safeResolveWorkspaceRel(relPath: string): { ok: boolean; absPath: string; rel: string; error?: string } {
@@ -567,13 +679,7 @@ export class CollabEngine {
     const raw = JSON.stringify(msg);
     for (const [peerId, client] of this.hostClients.entries()) {
       if (peerId === excludePeerId) continue;
-      if (client.ws.readyState === WebSocket.OPEN) {
-        try {
-          client.ws.send(raw);
-        } catch {
-          // ignore a socket that is closing
-        }
-      }
+      safeSend(client.ws, raw);
     }
   }
 
@@ -649,11 +755,7 @@ export class CollabEngine {
       const client = this.hostClients.get(sub);
       if (!client) continue;
       wire ??= JSON.stringify({ type: 'ydoc_update', fileRel: rel, update: toB64(update) });
-      try {
-        client.ws.send(wire);
-      } catch {
-        // closing socket
-      }
+      safeSend(client.ws, wire);
     }
   }
 
@@ -666,14 +768,7 @@ export class CollabEngine {
       if (sub === HOST_RENDERER) {
         this.cb.onYSaved?.(rel, hash);
       } else {
-        const ws = this.hostClients.get(sub)?.ws;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          try {
-            ws.send(wire);
-          } catch {
-            // closing socket
-          }
-        }
+        safeSend(this.hostClients.get(sub)?.ws, wire);
       }
     }
   }
@@ -745,7 +840,7 @@ export class CollabEngine {
 
     if (msg.type === 'ydoc_open') {
       const reqId = String(msg.reqId || '');
-      const fail = (error: string) => ws.send(JSON.stringify({ type: 'ydoc_state', reqId, ok: false, error }));
+      const fail = (error: string) => safeSend(ws, { type: 'ydoc_state', reqId, ok: false, error });
       if (!rel) return fail('Invalid path'), true;
       if (rel !== SHARED_PROMPT_DOC) {
         const resolved = this.safeResolveWorkspaceRel(rel);
@@ -755,9 +850,7 @@ export class CollabEngine {
       const got = this.hostGetYDoc(rel);
       if (!got.ok) return fail(got.error), true;
       got.entry.subscribers.add(peer.id);
-      ws.send(
-        JSON.stringify({ type: 'ydoc_state', reqId, ok: true, fileRel: rel, state: toB64(Y.encodeStateAsUpdate(got.entry.doc)) })
-      );
+      safeSend(ws, { type: 'ydoc_state', reqId, ok: true, fileRel: rel, state: toB64(Y.encodeStateAsUpdate(got.entry.doc)) });
       return true;
     }
 
@@ -773,8 +866,8 @@ export class CollabEngine {
       const may = this.guestMayEditYDoc(peer, rel);
       const resetGuest = (reason?: string) => {
         // CRDT updates can't be rejected piecemeal: put the guest's copy back to the host's state.
-        ws.send(JSON.stringify({ type: 'ydoc_reset', fileRel: rel, state: toB64(Y.encodeStateAsUpdate(entry.doc)) }));
-        if (reason) ws.send(JSON.stringify({ type: 'error', message: reason }));
+        safeSend(ws, { type: 'ydoc_reset', fileRel: rel, state: toB64(Y.encodeStateAsUpdate(entry.doc)) });
+        if (reason) safeSend(ws, { type: 'error', message: reason });
       };
       if (msg.type === 'ydoc_update') {
         const update = fromB64(msg.update);
@@ -813,11 +906,11 @@ export class CollabEngine {
         return true;
       }
       if (!may.ok || rel === SHARED_PROMPT_DOC) {
-        ws.send(JSON.stringify({ type: 'error', message: may.reason || 'Cannot save this document' }));
+        safeSend(ws, { type: 'error', message: may.reason || 'Cannot save this document' });
         return true;
       }
       const saved = this.hostSaveYDoc(rel);
-      if (!saved.ok) ws.send(JSON.stringify({ type: 'error', message: saved.error || 'Save failed on host' }));
+      if (!saved.ok) safeSend(ws, { type: 'error', message: saved.error || 'Save failed on host' });
       else {
         const ev: CollabFileSyncEvent = {
           fileRel: rel,
@@ -1012,7 +1105,11 @@ export class CollabEngine {
         clearTimeout(timer);
         resolve(result);
       });
-      this.guestWs!.send(JSON.stringify({ type: 'agent_tool', reqId, tool, args }));
+      if (!safeSend(this.guestWs, { type: 'agent_tool', reqId, tool, args })) {
+        clearTimeout(timer);
+        this.pendingRemoteTools.delete(reqId);
+        resolve('Not connected to the collab host.');
+      }
     });
   }
 
@@ -1043,7 +1140,11 @@ export class CollabEngine {
         clearTimeout(timer);
         resolve({ ...res, fileRel: rel });
       });
-      this.guestWs!.send(JSON.stringify({ type: 'ydoc_open', reqId, fileRel: rel }));
+      if (!safeSend(this.guestWs, { type: 'ydoc_open', reqId, fileRel: rel })) {
+        clearTimeout(timer);
+        this.pendingYOpens.delete(reqId);
+        resolve({ ok: false, error: 'Not connected to a collab room' });
+      }
     });
   }
 
@@ -1060,8 +1161,8 @@ export class CollabEngine {
       }
       return;
     }
-    if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(JSON.stringify({ type: 'ydoc_update', fileRel, update: toB64(update) }));
+    if (this.state.mode === 'joined') {
+      safeSend(this.guestWs, { type: 'ydoc_update', fileRel, update: toB64(update) });
     }
   }
 
@@ -1071,16 +1172,15 @@ export class CollabEngine {
       this.evictIdleYDocs();
       return;
     }
-    if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(JSON.stringify({ type: 'ydoc_close', fileRel }));
+    if (this.state.mode === 'joined') {
+      safeSend(this.guestWs, { type: 'ydoc_close', fileRel });
     }
   }
 
   /** Save a shared doc to the host's disk (host directly, guest via the host). */
   ySave(fileRel: string): { ok: boolean; error?: string } {
     if (this.state.mode === 'hosting') return this.hostSaveYDoc(fileRel);
-    if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(JSON.stringify({ type: 'ydoc_save', fileRel }));
+    if (this.state.mode === 'joined' && safeSend(this.guestWs, { type: 'ydoc_save', fileRel })) {
       return { ok: true };
     }
     return { ok: false, error: 'Not connected to a collab room' };
@@ -1129,7 +1229,9 @@ export class CollabEngine {
     if (!this.guestWs || this.guestWs.readyState !== WebSocket.OPEN) return;
     this.pendingResyncs.set(fileRel, meta);
     const reqId = `rs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    this.guestWs.send(JSON.stringify({ type: 'file_open', reqId, fileRel }));
+    if (!safeSend(this.guestWs, { type: 'file_open', reqId, fileRel })) {
+      this.pendingResyncs.delete(fileRel);
+    }
   }
 
   private syncSnapshotToGuests(): void {
@@ -1242,6 +1344,7 @@ export class CollabEngine {
       );
 
       server.on('connection', (ws) => this.handleIncomingGuest(ws));
+      this.startHostHeartbeat();
       this.emitState();
       return { ok: true, state: this.getState() };
     } catch (err) {
@@ -1274,7 +1377,17 @@ export class CollabEngine {
     let windowStart = Date.now();
     let windowCount = 0;
 
+    ws.on('pong', () => {
+      if (!authedPeerId) return;
+      const client = this.hostClients.get(authedPeerId);
+      if (client) client.alive = true;
+    });
+
     ws.on('message', (rawBuf) => {
+      if (authedPeerId) {
+        const client = this.hostClients.get(authedPeerId);
+        if (client) client.alive = true;
+      }
       const now = Date.now();
       if (now - windowStart > RATE_WINDOW_MS) {
         windowStart = now;
@@ -1331,7 +1444,7 @@ export class CollabEngine {
         }
         const providedToken = String(msg.token || '');
         if (!timingSafeTokenEquals(providedToken, this.state.token)) {
-          ws.send(JSON.stringify({ type: 'error', message: 'Invalid room invite token.' }));
+          safeSend(ws, { type: 'error', message: 'Invalid room invite token.' });
           ws.close(4001, 'Invalid token');
           return;
         }
@@ -1348,24 +1461,22 @@ export class CollabEngine {
           joinedAt: Date.now(),
         };
         onAuthed(peerId);
-        this.hostClients.set(peerId, { ws, peer });
+        this.hostClients.set(peerId, { ws, peer, alive: true });
         this.state.peers = [...this.state.peers, peer];
         this.appendSystemMessage(`${guestName} joined as ${peer.role}.`);
 
         // Send personalized welcome + full room snapshot
-        ws.send(
-          JSON.stringify({
-            type: 'welcome',
-            selfPeerId: peerId,
-            selfRole: peer.role,
-            state: {
-              ...this.getState(),
-              token: '',
-              inviteCode: '',
-              dnsInviteCode: '',
-            },
-          })
-        );
+        safeSend(ws, {
+          type: 'welcome',
+          selfPeerId: peerId,
+          selfRole: peer.role,
+          state: {
+            ...this.getState(),
+            token: '',
+            inviteCode: '',
+            dnsInviteCode: '',
+          },
+        });
         this.syncSnapshotToGuests();
         this.emitState();
         return;
@@ -1386,7 +1497,7 @@ export class CollabEngine {
       const tool = String(msg.tool || '');
       const args = msg.args && typeof msg.args === 'object' && !Array.isArray(msg.args) ? (msg.args as Record<string, unknown>) : {};
       const result = await this.hostRunGuestTool(peer, tool, args);
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'agent_tool_result', reqId, result }));
+      safeSend(ws, { type: 'agent_tool_result', reqId, result });
       return;
     }
     if (msg.type === 'file_open') {
@@ -1394,78 +1505,68 @@ export class CollabEngine {
       const fileRel = String(msg.fileRel || '');
       const resolved = this.safeResolveWorkspaceRel(fileRel);
       if (!resolved.ok) {
-        ws.send(JSON.stringify({ type: 'file_open_res', reqId, ok: false, error: resolved.error }));
+        safeSend(ws, { type: 'file_open_res', reqId, ok: false, error: resolved.error });
         return;
       }
       const allowed = this.isPathAllowedForGuest('read_file', resolved.absPath);
       if (!allowed.ok) {
-        ws.send(JSON.stringify({ type: 'file_open_res', reqId, ok: false, error: allowed.reason }));
+        safeSend(ws, { type: 'file_open_res', reqId, ok: false, error: allowed.reason });
         return;
       }
       const cached = this.openDocs.get(resolved.rel);
       if (cached) {
         this.setOpenDoc(resolved.rel, cached);
-        ws.send(
-          JSON.stringify({
-            type: 'file_open_res',
-            reqId,
-            ok: true,
-            fileRel: resolved.rel,
-            content: cached.content,
-            revision: cached.revision,
-          })
-        );
+        safeSend(ws, {
+          type: 'file_open_res',
+          reqId,
+          ok: true,
+          fileRel: resolved.rel,
+          content: cached.content,
+          revision: cached.revision,
+        });
         return;
       }
       try {
         if (!fs.existsSync(resolved.absPath)) {
-          ws.send(JSON.stringify({ type: 'file_open_res', reqId, ok: false, error: 'File not found' }));
+          safeSend(ws, { type: 'file_open_res', reqId, ok: false, error: 'File not found' });
           return;
         }
         const st = fs.statSync(resolved.absPath);
         if (!st.isFile()) {
-          ws.send(JSON.stringify({ type: 'file_open_res', reqId, ok: false, error: 'Not a file' }));
+          safeSend(ws, { type: 'file_open_res', reqId, ok: false, error: 'Not a file' });
           return;
         }
         if (st.size > MAX_COLLAB_FILE_BYTES) {
           const mb = (st.size / (1024 * 1024)).toFixed(1);
-          ws.send(
-            JSON.stringify({
-              type: 'file_open_res',
-              reqId,
-              ok: false,
-              error: `File is too large to share live (${mb} MB, limit ${MAX_COLLAB_FILE_BYTES / (1024 * 1024)} MB)`,
-            })
-          );
+          safeSend(ws, {
+            type: 'file_open_res',
+            reqId,
+            ok: false,
+            error: `File is too large to share live (${mb} MB, limit ${MAX_COLLAB_FILE_BYTES / (1024 * 1024)} MB)`,
+          });
           return;
         }
         const content = fs.readFileSync(resolved.absPath, 'utf8');
         if (content.includes('\u0000')) {
-          ws.send(
-            JSON.stringify({ type: 'file_open_res', reqId, ok: false, error: 'Binary files cannot be opened in collab' })
-          );
+          safeSend(ws, { type: 'file_open_res', reqId, ok: false, error: 'Binary files cannot be opened in collab' });
           return;
         }
         this.setOpenDoc(resolved.rel, { content, revision: 1 });
-        ws.send(
-          JSON.stringify({
-            type: 'file_open_res',
-            reqId,
-            ok: true,
-            fileRel: resolved.rel,
-            content,
-            revision: 1,
-          })
-        );
+        safeSend(ws, {
+          type: 'file_open_res',
+          reqId,
+          ok: true,
+          fileRel: resolved.rel,
+          content,
+          revision: 1,
+        });
       } catch (err) {
-        ws.send(
-          JSON.stringify({
-            type: 'file_open_res',
-            reqId,
-            ok: false,
-            error: err instanceof Error ? err.message : 'Read error',
-          })
-        );
+        safeSend(ws, {
+          type: 'file_open_res',
+          reqId,
+          ok: false,
+          error: err instanceof Error ? err.message : 'Read error',
+        });
       }
       return;
     }
@@ -1482,22 +1583,30 @@ export class CollabEngine {
         updated.selectionStartCol = finiteOr(msg.selStartCol, undefined);
         updated.selectionEndLine = finiteOr(msg.selEndLine, undefined);
         updated.selectionEndCol = finiteOr(msg.selEndCol, undefined);
-        this.syncSnapshotToGuests();
-        this.emitState();
+        this.broadcastToGuests({
+          type: 'peer_cursor',
+          peerId: peer.id,
+          fileRel: updated.activeFileRel ?? null,
+          line: updated.cursorLine,
+          col: updated.cursorCol,
+          selStartLine: updated.selectionStartLine,
+          selStartCol: updated.selectionStartCol,
+          selEndLine: updated.selectionEndLine,
+          selEndCol: updated.selectionEndCol,
+        });
+        this.scheduleEmitState(50);
       }
       return;
     }
 
     if (msg.type === 'file_edit' || msg.type === 'file_save') {
       if (peer.role === 'viewer' || this.state.editsPaused) {
-        ws.send(
-          JSON.stringify({
-            type: 'error',
-            message: this.state.editsPaused
-              ? 'Host has paused collaborative edits.'
-              : 'You are in Viewer (read-only) mode.',
-          })
-        );
+        safeSend(ws, {
+          type: 'error',
+          message: this.state.editsPaused
+            ? 'Host has paused collaborative edits.'
+            : 'You are in Viewer (read-only) mode.',
+        });
         return;
       }
       const fileRel = String(msg.fileRel || '');
@@ -1506,7 +1615,7 @@ export class CollabEngine {
       if (!resolved.ok) return;
       const allowed = this.isPathAllowedForGuest('write_file', resolved.absPath);
       if (!allowed.ok) {
-        ws.send(JSON.stringify({ type: 'error', message: allowed.reason || 'Blocked by host safety rules' }));
+        safeSend(ws, { type: 'error', message: allowed.reason || 'Blocked by host safety rules' });
         return;
       }
 
@@ -1519,13 +1628,13 @@ export class CollabEngine {
         const applied =
           prev && msg.baseRevision === prev.revision ? applyTextDelta(prev.content, msg.delta) : null;
         if (applied === null || (typeof msg.length === 'number' && applied.length !== msg.length)) {
-          ws.send(JSON.stringify({ type: 'edit_rejected', fileRel: resolved.rel }));
+          safeSend(ws, { type: 'edit_rejected', fileRel: resolved.rel });
           return;
         }
         content = applied;
       }
       if (content.length > MAX_COLLAB_FILE_BYTES) {
-        ws.send(JSON.stringify({ type: 'error', message: 'File is too large to share live.' }));
+        safeSend(ws, { type: 'error', message: 'File is too large to share live.' });
         return;
       }
       const nextRev = (prev?.revision || 0) + 1;
@@ -1537,12 +1646,10 @@ export class CollabEngine {
           fs.mkdirSync(path.dirname(resolved.absPath), { recursive: true });
           fs.writeFileSync(resolved.absPath, content, 'utf8');
         } catch (err) {
-          ws.send(
-            JSON.stringify({
-              type: 'error',
-              message: err instanceof Error ? err.message : 'Save failed on host',
-            })
-          );
+          safeSend(ws, {
+            type: 'error',
+            message: err instanceof Error ? err.message : 'Save failed on host',
+          });
           return;
         }
       }
@@ -1556,7 +1663,7 @@ export class CollabEngine {
         authorColor: peer.color,
         saved: shouldSave,
       };
-      ws.send(JSON.stringify({ type: 'edit_ack', fileRel: resolved.rel, revision: nextRev }));
+      safeSend(ws, { type: 'edit_ack', fileRel: resolved.rel, revision: nextRev });
       this.broadcastToGuests(this.buildFileSyncWire(ev, prev), peer.id);
       this.cb.onFileSync(ev);
       return;
@@ -1583,16 +1690,14 @@ export class CollabEngine {
     if (msg.type === 'prompt_otto') {
       // Prompting runs tools on the host machine: only host-trusted Co-Drivers may do it.
       if (peer.role !== 'codriver') {
-        ws.send(
-          JSON.stringify({ type: 'error', message: 'Only Co-Drivers can prompt the host\'s Otto. Ask the host to promote you.' })
-        );
+        safeSend(ws, { type: 'error', message: 'Only Co-Drivers can prompt the host\'s Otto. Ask the host to promote you.' });
         return;
       }
       const prompt = String(msg.prompt || '').trim().slice(0, 4000);
       if (!prompt) return;
       const mine = this.state.promptQueue.filter((q) => q.authorId === peer.id).length;
       if (this.state.promptQueue.length >= MAX_QUEUED_PROMPTS || mine >= MAX_QUEUED_PROMPTS_PER_AUTHOR) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Otto prompt queue is full — try again shortly.' }));
+        safeSend(ws, { type: 'error', message: 'Otto prompt queue is full — try again shortly.' });
         return;
       }
       // activeFileRel is read from the host disk into the agent's context and its reply is streamed
@@ -1680,15 +1785,15 @@ export class CollabEngine {
             activeFileRel: next.activeFileRel,
             onToken: (tok) => {
               if (gen !== this.roomGeneration) return;
-              this.state.streamContent += tok;
+              this.state.streamContent = (this.state.streamContent + tok).slice(-200_000);
               this.broadcastToGuests({ type: 'stream_token', token: tok });
-              this.emitState();
+              this.scheduleEmitState(40);
             },
             onThinking: (chunk) => {
               if (gen !== this.roomGeneration) return;
-              this.state.streamThinking += chunk;
+              this.state.streamThinking = (this.state.streamThinking + chunk).slice(-200_000);
               this.broadcastToGuests({ type: 'stream_thinking', chunk });
-              this.emitState();
+              this.scheduleEmitState(40);
             },
             onStatus: (st) => {
               if (gen !== this.roomGeneration) return;
@@ -1751,9 +1856,7 @@ export class CollabEngine {
       peer.role = role;
       if (client) {
         client.peer.role = role;
-        if (client.ws.readyState === WebSocket.OPEN) {
-          client.ws.send(JSON.stringify({ type: 'role_changed', role }));
-        }
+        safeSend(client.ws, { type: 'role_changed', role });
       }
       this.appendSystemMessage(`${peer.name}'s role changed to ${role}.`);
       this.syncSnapshotToGuests();
@@ -1768,7 +1871,7 @@ export class CollabEngine {
     if (client) {
       try {
         if (client.ws.readyState === WebSocket.OPEN) {
-          client.ws.send(JSON.stringify({ type: 'kicked', message: 'You were removed by the host.' }));
+          safeSend(client.ws, { type: 'kicked', message: 'You were removed by the host.' });
           client.ws.close(4003, 'Kicked by host');
         } else {
           client.ws.terminate();
@@ -1864,10 +1967,15 @@ export class CollabEngine {
       };
 
       ws.once('open', () => {
-        ws.send(JSON.stringify({ type: 'hello', token, name: guestName }));
+        safeSend(ws, { type: 'hello', token, name: guestName });
+      });
+
+      ws.on('pong', () => {
+        if (this.guestWs === ws) this.guestAlive = true;
       });
 
       ws.on('message', (rawBuf) => {
+        if (this.guestWs === ws) this.guestAlive = true;
         const msg = parseWireMessage(rawBuf);
         if (!msg) return;
         try {
@@ -1891,6 +1999,7 @@ export class CollabEngine {
             selfRole: (msg.selfRole as CollabRole) || 'editor',
             error: undefined,
           };
+          this.startGuestHeartbeat(ws);
           this.emitState();
           finish(true);
           return;
@@ -1910,6 +2019,26 @@ export class CollabEngine {
             selfRole: selfPeer?.role || this.state.selfRole,
           };
           this.emitState();
+          return;
+        }
+
+        if (msg.type === 'peer_cursor' && typeof msg.peerId === 'string') {
+          const target = this.state.peers.find((p) => p.id === msg.peerId);
+          if (target) {
+            target.activeFileRel =
+              msg.fileRel === undefined
+                ? target.activeFileRel
+                : msg.fileRel === null || msg.fileRel === ''
+                  ? undefined
+                  : sanitizeRelForDisplay(msg.fileRel);
+            target.cursorLine = finiteOr(msg.line, target.cursorLine);
+            target.cursorCol = finiteOr(msg.col, target.cursorCol);
+            target.selectionStartLine = finiteOr(msg.selStartLine, undefined);
+            target.selectionStartCol = finiteOr(msg.selStartCol, undefined);
+            target.selectionEndLine = finiteOr(msg.selEndLine, undefined);
+            target.selectionEndCol = finiteOr(msg.selEndCol, undefined);
+            this.scheduleEmitState(50);
+          }
           return;
         }
 
@@ -1969,7 +2098,7 @@ export class CollabEngine {
           const doc = this.guestDocs.get(msg.fileRel);
           if (doc && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
             this.guestDocs.delete(msg.fileRel);
-            this.guestWs.send(JSON.stringify({ type: 'file_edit', fileRel: msg.fileRel, content: doc.content }));
+            safeSend(this.guestWs, { type: 'file_edit', fileRel: msg.fileRel, content: doc.content });
           }
           return;
         }
@@ -2035,12 +2164,12 @@ export class CollabEngine {
 
         if (msg.type === 'stream_token') {
           this.state.streamContent = (this.state.streamContent + String(msg.token || '')).slice(-200_000);
-          this.emitState();
+          this.scheduleEmitState(40);
           return;
         }
         if (msg.type === 'stream_thinking') {
           this.state.streamThinking = (this.state.streamThinking + String(msg.chunk || '')).slice(-200_000);
-          this.emitState();
+          this.scheduleEmitState(40);
           return;
         }
         if (msg.type === 'stream_status') {
@@ -2081,6 +2210,7 @@ export class CollabEngine {
       });
 
       ws.once('close', (code, reasonBuf) => {
+        if (this.guestWs === ws) this.stopHeartbeat();
         const reason = reasonBuf?.toString('utf8') || '';
         const errText = reason || 'Disconnected from host';
         this.clearGuestPending(errText);
@@ -2138,7 +2268,11 @@ export class CollabEngine {
           resolve(res);
         },
       });
-      this.guestWs!.send(JSON.stringify({ type: 'file_open', reqId, fileRel }));
+      if (!safeSend(this.guestWs, { type: 'file_open', reqId, fileRel })) {
+        clearTimeout(timer);
+        this.pendingFileOpens.delete(reqId);
+        resolve({ ok: false, content: '', revision: 0, error: 'Not connected to a collab room' });
+      }
     });
   }
 
@@ -2177,7 +2311,7 @@ export class CollabEngine {
         : { type, fileRel: cleanRel, content };
       // Optimistic: the host's edit_ack confirms (or corrects) this revision.
       setBoundedDoc(this.guestDocs, cleanRel, { content, revision: (base?.revision ?? 0) + 1 });
-      this.guestWs.send(JSON.stringify(payload));
+      safeSend(this.guestWs, payload);
     }
   }
 
@@ -2200,13 +2334,23 @@ export class CollabEngine {
         selfPeer.selectionStartCol = payload.selStartCol;
         selfPeer.selectionEndLine = payload.selEndLine;
         selfPeer.selectionEndCol = payload.selEndCol;
-        this.syncSnapshotToGuests();
-        this.emitState();
+        this.broadcastToGuests({
+          type: 'peer_cursor',
+          peerId: this.state.selfPeerId,
+          fileRel: selfPeer.activeFileRel ?? null,
+          line: selfPeer.cursorLine,
+          col: selfPeer.cursorCol,
+          selStartLine: selfPeer.selectionStartLine,
+          selStartCol: selfPeer.selectionStartCol,
+          selEndLine: selfPeer.selectionEndLine,
+          selEndCol: selfPeer.selectionEndCol,
+        });
+        this.scheduleEmitState(50);
       }
       return;
     }
-    if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(JSON.stringify({ type: 'cursor_update', ...payload }));
+    if (this.state.mode === 'joined') {
+      safeSend(this.guestWs, { type: 'cursor_update', ...payload });
     }
   }
 
@@ -2228,8 +2372,8 @@ export class CollabEngine {
       this.emitState();
       return;
     }
-    if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(JSON.stringify({ type: 'chat_send', content: clean }));
+    if (this.state.mode === 'joined') {
+      safeSend(this.guestWs, { type: 'chat_send', content: clean });
     }
   }
 
@@ -2247,23 +2391,21 @@ export class CollabEngine {
       });
       return;
     }
-    if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(
-        JSON.stringify({
-          type: 'prompt_otto',
-          prompt: clean,
-          copilotMode: params.copilotMode,
-          activeFileRel: params.activeFileRel,
-        })
-      );
+    if (this.state.mode === 'joined') {
+      safeSend(this.guestWs, {
+        type: 'prompt_otto',
+        prompt: clean,
+        copilotMode: params.copilotMode,
+        activeFileRel: params.activeFileRel,
+      });
     }
   }
 
   broadcastSpiderCommand(command: SpiderCommandPayload): void {
     if (this.state.mode === 'hosting') {
       this.broadcastToGuests({ type: 'spider_command', command });
-    } else if (this.state.mode === 'joined' && this.guestWs && this.guestWs.readyState === WebSocket.OPEN) {
-      this.guestWs.send(JSON.stringify({ type: 'spider_command', command }));
+    } else if (this.state.mode === 'joined') {
+      safeSend(this.guestWs, { type: 'spider_command', command });
     }
   }
 
@@ -2282,6 +2424,8 @@ export class CollabEngine {
 
   async leaveOrStop(): Promise<CollabRoomState> {
     this.roomGeneration += 1;
+    this.stopHeartbeat();
+    this.clearScheduledEmit();
     if (this.state.mode === 'hosting' && this.state.activePrompt) {
       try {
         this.cb.abortOttoPrompt?.();
