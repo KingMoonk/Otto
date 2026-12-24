@@ -34,7 +34,7 @@ export const SessionsPanel: React.FC = () => {
     reportToParent,
     sendChatMessage,
     focusPanel,
-    streaming,
+    turn,
     externalTurnActive,
     config,
   } = useApp();
@@ -121,7 +121,7 @@ export const SessionsPanel: React.FC = () => {
     const parentId = addingUnder;
     if (!parentId) return;
     const brief = briefDraft.trim();
-    if (brief && (streaming.active || externalTurnActive)) {
+    if (brief && (turn.active || externalTurnActive)) {
       setSubBusyError('Otto is busy with an active turn — wait for it to finish, stop it, or submit blank for an empty sub-session.');
       return;
     }
@@ -171,7 +171,7 @@ export const SessionsPanel: React.FC = () => {
         {rows.map((n) => {
           const s = n.session;
           const active = s.id === activeSessionId;
-          const busy = streaming.active && streaming.sessionId === s.id;
+          const busy = turn.active && turn.sessionId === s.id;
           const hasKids = n.children.length > 0;
           const isCollapsed = collapsed.has(s.id);
           return (

@@ -108,6 +108,21 @@ export interface RabbitStreamState {
   toolCalls: ToolCallRecord[];
 }
 
+/**
+ * What is being written right now. It changes some 25 times a second while a reply comes in and is
+ * therefore kept out of useApp(): everything that uses it is drawn again each time.
+ */
+interface LiveText {
+  streaming: StreamingTurnState;
+  rabbitStreams: Record<string, RabbitStreamState>;
+}
+
+/** The running chat turn without its text: only changes when something happens, not with every word. */
+export interface RunningTurn extends Pick<StreamingTurnState, 'active' | 'sessionId' | 'toolCalls'> {
+  /** Thinking has come in, but nothing of the answer yet. */
+  onlyThinking: boolean;
+}
+
 interface AppContextValue {
   viewMode: AppViewMode;
   setViewMode: (mode: AppViewMode) => void;
@@ -218,7 +233,8 @@ interface AppContextValue {
   truncateChatAt: (messageId: string) => void;
   /** Starts a new chat with the messages before this one. */
   forkChatAt: (messageId: string) => Promise<void>;
-  streaming: StreamingTurnState;
+  /** The running chat turn. Its text is in useLiveText(). */
+  turn: RunningTurn;
   /** True while another surface (e.g. Code mode's assistant bubble) owns the shared agent turn. */
   externalTurnActive: boolean;
   setExternalTurnActive: (active: boolean) => void;
@@ -291,7 +307,6 @@ interface AppContextValue {
 
   // Rabbit Subagents (Orchestrated Under Lead Jack Rabbit)
   rabbits: RabbitRecord[];
-  rabbitStreams: Record<string, RabbitStreamState>;
   rabbitReports: RabbitLeadReport[];
   activeThreadId: 'lead' | string;
   selectThread: (threadId: 'lead' | string, switchToChat?: boolean) => void;
@@ -320,6 +335,7 @@ interface AppContextValue {
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+const LiveTextContext = createContext<LiveText | null>(null);
 
 function findPanelInLayout(node: LayoutNode, panelId: PanelId): boolean {
   if (node.type === 'pane') return node.tabs.includes(panelId);
@@ -2874,6 +2890,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [api, pendingApproval, refreshAuditLogs, updateConfig]
   );
 
+  const onlyThinking = Boolean(streaming.thinking) && !streaming.content;
+  const turn = useMemo<RunningTurn>(
+    () => ({ active: streaming.active, sessionId: streaming.sessionId, toolCalls: streaming.toolCalls, onlyThinking }),
+    [streaming.active, streaming.sessionId, streaming.toolCalls, onlyThinking]
+  );
+  const liveText = useMemo<LiveText>(() => ({ streaming, rabbitStreams }), [streaming, rabbitStreams]);
+
   const contextValue = useMemo<AppContextValue>(
     () => ({
       viewMode,
@@ -2945,7 +2968,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       truncateChatAt,
       forkChatAt,
       deleteSession,
-      streaming,
+      turn,
       externalTurnActive,
       setExternalTurnActive,
       lastBudget,
@@ -2991,7 +3014,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       appendShellLine,
       clearShellLines,
       rabbits: sessionRabbits,
-      rabbitStreams,
       rabbitReports,
       activeThreadId,
       selectThread,
@@ -3072,7 +3094,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       truncateChatAt,
       forkChatAt,
       deleteSession,
-      streaming,
+      turn,
       externalTurnActive,
       setExternalTurnActive,
       lastBudget,
@@ -3117,7 +3139,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       appendShellLine,
       clearShellLines,
       sessionRabbits,
-      rabbitStreams,
       rabbitReports,
       activeThreadId,
       selectThread,
@@ -3133,7 +3154,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   return (
     <AppContext.Provider value={contextValue}>
-      {children}
+      <LiveTextContext.Provider value={liveText}>{children}</LiveTextContext.Provider>
     </AppContext.Provider>
   );
 };
@@ -3142,4 +3163,11 @@ export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error('useApp must be used inside AppProvider');
   return ctx;
+}
+
+/** The text of the running turns, for the few places that show it. See LiveText. */
+export function useLiveText(): LiveText {
+  const live = useContext(LiveTextContext);
+  if (!live) throw new Error('useLiveText must be used inside AppProvider');
+  return live;
 }

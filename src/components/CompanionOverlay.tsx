@@ -11,14 +11,14 @@ import { findWorkAnchor } from '../lib/workAnchor';
  * is decided in lib/creature; this only tells it what goes on in the app.
  */
 export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> = ({ animal, onFail }) => {
-  const { config, streaming, awareness, pendingQuestion, pendingApproval, spiderCommand, clearSpiderCommand } = useApp();
+  const { config, turn, awareness, pendingQuestion, pendingApproval, spiderCommand, clearSpiderCommand } = useApp();
   const holder = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
   const first = useRef(animal);
   const fail = useRef(onFail);
   fail.current = onFail;
-  const now = useRef({ streaming, awareness, waiting: false });
-  now.current = { streaming, awareness, waiting: !!pendingQuestion || !!pendingApproval };
+  const now = useRef({ turn, awareness, waiting: false });
+  now.current = { turn, awareness, waiting: !!pendingQuestion || !!pendingApproval };
 
   useEffect(() => {
     // Made here rather than in the markup: a canvas that lost its graphics context is of no more use.
@@ -29,11 +29,11 @@ export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> 
       return c;
     });
     const mine = new Stage(gl, fx, first.current, {
-      agent: () => (now.current.waiting ? 'waiting' : now.current.streaming.active || now.current.awareness?.active ? 'busy' : 'idle'),
+      agent: () => (now.current.waiting ? 'waiting' : now.current.turn.active || now.current.awareness?.active ? 'busy' : 'idle'),
       task: () => {
         const s = now.current;
-        if (!s.streaming.active && !s.awareness?.active) return null;
-        const focus = describeWork(s.awareness, latestRunningTool(s.streaming.toolCalls));
+        if (!s.turn.active && !s.awareness?.active) return null;
+        const focus = describeWork(s.awareness, latestRunningTool(s.turn.toolCalls));
         if (!focus) return null;
         const top = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
         return { kind: focus.kind, ...findWorkAnchor(focus, top, 60) };
@@ -83,26 +83,26 @@ export const CompanionOverlay: React.FC<{ animal: string; onFail: () => void }> 
   }, [moves]);
 
   // A message sets off from the chat box; when the reply is finished, that calls for something.
-  const wasActive = useRef(streaming.active);
+  const wasActive = useRef(turn.active);
   useEffect(() => {
-    if (streaming.active === wasActive.current) return;
-    wasActive.current = streaming.active;
-    if (!streaming.active) return stage.current?.cue('done');
+    if (turn.active === wasActive.current) return;
+    wasActive.current = turn.active;
+    if (!turn.active) return stage.current?.cue('done');
     const r = document.querySelector('[data-otto-composer]')?.getBoundingClientRect();
     stage.current?.cue('sent', r && { x: r.right - 40, y: r.top + 10 });
-  }, [streaming.active]);
+  }, [turn.active]);
 
   // Every finished tool call is news once.
   const seen = useRef(new Set<string>());
   useEffect(() => {
-    if (!streaming.active) return seen.current.clear();
-    for (const call of streaming.toolCalls) {
+    if (!turn.active) return seen.current.clear();
+    for (const call of turn.toolCalls) {
       if (call.status === 'running' || seen.current.has(call.id)) continue;
       seen.current.add(call.id);
       const r = reactToToolResult(call);
       if (r) stage.current?.cue(r.emotion === 'startled' ? 'fail' : r.emotion === 'happy' ? 'pass' : 'saved');
     }
-  }, [streaming.active, streaming.toolCalls]);
+  }, [turn.active, turn.toolCalls]);
 
   useEffect(() => {
     if (!spiderCommand?.steps.length) return;

@@ -1172,7 +1172,7 @@ export const RoamSpiderOverlay: React.FC = () => {
   const {
     config,
     viewMode,
-    streaming,
+    turn,
     awareness,
     pendingQuestion,
     resolveQuestion,
@@ -1437,8 +1437,8 @@ export const RoamSpiderOverlay: React.FC = () => {
   });
   const [notifDismissedId, setNotifDismissedId] = useState<string>('');
 
-  const streamingRef = useRef(streaming);
-  streamingRef.current = streaming;
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
   const awarenessRef = useRef(awareness);
   awarenessRef.current = awareness;
   const pendingQRef = useRef(pendingQuestion);
@@ -2825,7 +2825,7 @@ export const RoamSpiderOverlay: React.FC = () => {
   // Sync Otto Spider calmly with Lead Otto's live work
   useEffect(() => {
     if (!enabled) return;
-    if (streaming.active || awareness?.active) {
+    if (turn.active || awareness?.active) {
       const p = physRef.current;
       p.sleeping = false;
       p.lastActivityAt = Date.now();
@@ -2844,7 +2844,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         p.deskUntil = performance.now() + 5600;
       }
     }
-  }, [enabled, streaming.active, awareness?.active, viewMode]);
+  }, [enabled, turn.active, awareness?.active, viewMode]);
 
   // Native Agent ↔ Spider Choreography: ingest multi-step sequences from Chat/Code agents or /spider commands!
   useEffect(() => {
@@ -2870,8 +2870,8 @@ export const RoamSpiderOverlay: React.FC = () => {
   useEffect(() => {
     if (!enabled) return;
     const wasActive = prevStreamingActiveRef.current;
-    prevStreamingActiveRef.current = streaming.active;
-    if (wasActive && !streaming.active) {
+    prevStreamingActiveRef.current = turn.active;
+    if (wasActive && !turn.active) {
       const p = physRef.current;
       if (!p.grabbed && !choreoQueueRef.current.current && choreoQueueRef.current.steps.length === 0) {
         setTemporaryEmotion('happy', 1900);
@@ -2883,7 +2883,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         }
       }
     }
-  }, [enabled, streaming.active, setTemporaryEmotion]);
+  }, [enabled, turn.active, setTemporaryEmotion]);
 
   useEffect(() => {
     if (!enabled || !awareness?.active) return;
@@ -2892,11 +2892,11 @@ export const RoamSpiderOverlay: React.FC = () => {
 
   // Work-aware spider: go to the exact line Otto is reading/editing (or that file's tab, or the
   // terminal), say what it is doing on the visor, and react to how each tool call turns out.
-  const toolCallsRef = useRef(streaming.toolCalls);
-  toolCallsRef.current = streaming.toolCalls;
+  const toolCallsRef = useRef(turn.toolCalls);
+  toolCallsRef.current = turn.toolCalls;
   const workKeyRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   useEffect(() => {
-    if (!enabled || !streaming.active) {
+    if (!enabled || !turn.active) {
       workKeyRef.current = { key: '', at: 0 };
       return;
     }
@@ -2936,18 +2936,18 @@ export const RoamSpiderOverlay: React.FC = () => {
     tick();
     const id = window.setInterval(tick, 650);
     return () => window.clearInterval(id);
-  }, [enabled, streaming.active, setTemporaryEmotion]);
+  }, [enabled, turn.active, setTemporaryEmotion]);
 
   // React to each tool call as it finishes (tests pass -> hop, failures -> startled, saves -> smug).
   const seenToolStatusRef = useRef(new Map<string, string>());
   useEffect(() => {
     if (!enabled) return;
     const seen = seenToolStatusRef.current;
-    if (!streaming.active && streaming.toolCalls.length === 0) {
+    if (!turn.active && turn.toolCalls.length === 0) {
       seen.clear();
       return;
     }
-    for (const rec of streaming.toolCalls) {
+    for (const rec of turn.toolCalls) {
       const prev = seen.get(rec.id);
       if (prev === rec.status) continue;
       seen.set(rec.id, rec.status);
@@ -2963,7 +2963,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         p.fallCatchAttempted = false;
       }
     }
-  }, [enabled, streaming.active, streaming.toolCalls, setTemporaryEmotion]);
+  }, [enabled, turn.active, turn.toolCalls, setTemporaryEmotion]);
 
   // Passive listeners for curious quiet gaze, typing interest, and fire/tazer keyword trigger
   useEffect(() => {
@@ -3796,7 +3796,7 @@ export const RoamSpiderOverlay: React.FC = () => {
       // stays at full native FPS, and heavily throttled during token streaming!
       const isActivelyScrolling = now < scrollQuietUntil;
       const sinceText = now - worldRef.current.updatedAt;
-      const textMinGap = streamingRef.current.active
+      const textMinGap = turnRef.current.active
         ? WORLD_SAMPLE_STREAMING_GAP_MS
         : WORLD_SAMPLE_MIN_GAP_MS;
       if (
@@ -3844,7 +3844,7 @@ export const RoamSpiderOverlay: React.FC = () => {
           worldGeoVersion++;
         }
       } else if (
-        streamingRef.current.active &&
+        turnRef.current.active &&
         !isActivelyScrolling &&
         now - worldRef.current.streamBoxUpdatedAt > WORLD_SAMPLE_STREAM_BOX_GAP_MS
       ) {
@@ -3867,7 +3867,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         !anticsOwnsSpider(ants) &&
         p.surface !== 'ragdoll' &&
         p.surface !== 'web' &&
-        now - lastStoryTickRef.current > (streamingRef.current.active ? 160 : 420)
+        now - lastStoryTickRef.current > (turnRef.current.active ? 160 : 420)
       ) {
         lastStoryTickRef.current = now;
         const prevStream = prevStreamBoxRef.current;
@@ -3882,7 +3882,7 @@ export const RoamSpiderOverlay: React.FC = () => {
         // Detect if live streaming text expanded into or within 28px of Otto!
         const streamThreatClose = Boolean(
           streamingBox &&
-            (streamGrew || streamingRef.current.active) &&
+            (streamGrew || turnRef.current.active) &&
             p.x >= streamingBox.left - 28 &&
             p.x <= streamingBox.right + 28 &&
             p.y >= streamingBox.top - 24 &&
@@ -3911,7 +3911,7 @@ export const RoamSpiderOverlay: React.FC = () => {
           now,
           spiderX: p.x,
           spiderY: p.y,
-          isStreaming: streamingRef.current.active,
+          isStreaming: turnRef.current.active,
           streamingBox,
           streamThreatClose,
           stableOldTextTarget: pickStable
@@ -4008,7 +4008,7 @@ export const RoamSpiderOverlay: React.FC = () => {
               juiceRef.current.groomUntil = now + 1900;
               break;
             case 'cozy_sleep':
-              if (p.surface === 'floor' && !streamingRef.current.active) {
+              if (p.surface === 'floor' && !turnRef.current.active) {
                 p.sleeping = true;
               }
               break;
@@ -5559,7 +5559,7 @@ export const RoamSpiderOverlay: React.FC = () => {
 
         // ---- CALM, CURIOUS, ACROBATIC EXPLORER + WALL/DIVIDER/CEILING CLIMBER ----
         const isLeadBusy =
-          streamingRef.current.active ||
+          turnRef.current.active ||
           Boolean(awarenessRef.current?.active) ||
           Boolean(pendingQRef.current) ||
           Boolean(pendingAppRef.current);
@@ -7317,9 +7317,9 @@ export const RoamSpiderOverlay: React.FC = () => {
         else if (p.sleeping) nextState = 'sleeping';
         else if (now < p.deskUntil && p.surface === 'floor') nextState = 'desk';
         else if (pendingQRef.current || pendingAppRef.current) nextState = 'asking';
-        else if (streamingRef.current.active && streamingRef.current.thinking && !streamingRef.current.content) {
+        else if (turnRef.current.active && turnRef.current.onlyThinking) {
           nextState = 'thinking';
-        } else if (streamingRef.current.active || awarenessRef.current?.active) {
+        } else if (turnRef.current.active || awarenessRef.current?.active) {
           nextState = 'working';
         } else if (p.moveSpeed > 135) {
           nextState = 'running';

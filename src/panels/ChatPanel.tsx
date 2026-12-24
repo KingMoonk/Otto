@@ -59,7 +59,7 @@ import type {
   RabbitRecord,
   ToolCallRecord,
 } from '../../shared/types';
-import { useApp } from '../context/AppContext';
+import { useApp, useLiveText } from '../context/AppContext';
 import { findSlash, slashSuggestions as getSlashSuggestions } from '../../shared/slashCommands';
 import { runSlash, type SlashHost } from '../lib/slashRunner';
 import { parseSpiderSlashCommand } from '../lib/spiderSlash';
@@ -690,7 +690,6 @@ export const ChatPanel: React.FC = () => {
     mergeActiveGitWorktree,
     discardActiveGitWorktree,
     promoteActiveScratchWorkspace,
-    streaming,
     externalTurnActive,
     lastBudget,
     sendChatMessage,
@@ -705,7 +704,6 @@ export const ChatPanel: React.FC = () => {
     openSideChatSplit,
     dispatchSpiderCommand,
     rabbits,
-    rabbitStreams,
     activeThreadId,
     selectThread,
     spawnRabbit,
@@ -725,6 +723,7 @@ export const ChatPanel: React.FC = () => {
     goal,
     goalCommand,
   } = useApp();
+  const { streaming, rabbitStreams } = useLiveText();
 
   const [input, setInput] = useState('');
   const [showLogs, setShowLogs] = useState(false);

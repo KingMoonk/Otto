@@ -199,7 +199,7 @@ export const CodeIdeView: React.FC = () => {
     config,
     updateConfig,
     ollamaStatus,
-    streaming,
+    turn,
     lastBudget,
     awareness,
     abortChat,
@@ -1965,8 +1965,8 @@ export const CodeIdeView: React.FC = () => {
    */
   // /goal in Code mode: the goal driver sends its next turn through this assistant.
   const sendBubblePromptRef = useRef<(p: string, autoContinue?: boolean) => void>(() => {});
-  const streamingActiveRef = useRef(streaming.active);
-  streamingActiveRef.current = streaming.active;
+  const streamingActiveRef = useRef(turn.active);
+  streamingActiveRef.current = turn.active;
   const externalTurnActiveRef = useRef(externalTurnActive);
   externalTurnActiveRef.current = externalTurnActive;
   const bubbleBusyRef = useRef(bubbleBusy);
@@ -1982,8 +1982,8 @@ export const CodeIdeView: React.FC = () => {
   const [bubbleBusyNotice, setBubbleBusyNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!streaming.active && !isCodeTurnBusy) setBubbleBusyNotice(null);
-  }, [streaming.active, isCodeTurnBusy]);
+    if (!turn.active && !isCodeTurnBusy) setBubbleBusyNotice(null);
+  }, [turn.active, isCodeTurnBusy]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -3500,7 +3500,7 @@ export const CodeIdeView: React.FC = () => {
                               lastBubblePromptRef.current = null;
                             }}
                             onRetry={(() => {
-                              if (mi !== bubbleMessages.length - 1 || isCodeTurnBusy || streaming.active) {
+                              if (mi !== bubbleMessages.length - 1 || isCodeTurnBusy || turn.active) {
                                 return undefined;
                               }
                               const fallbackUser = bubbleMessages
@@ -3533,7 +3533,7 @@ export const CodeIdeView: React.FC = () => {
                           m.unfinished &&
                           mi === bubbleMessages.length - 1 &&
                           !isCodeTurnBusy &&
-                          !streaming.active && (
+                          !turn.active && (
                           <button
                             type="button"
                             onClick={() => void sendBubblePrompt(CONTINUE_PROMPT)}
@@ -3849,7 +3849,7 @@ export const CodeIdeView: React.FC = () => {
                         </div>
                       )}
                     </div>
-                    {!collabRouting && (isCodeTurnBusy || streaming.active) ? (
+                    {!collabRouting && (isCodeTurnBusy || turn.active) ? (
                       <button
                         type="button"
                         onClick={() => void abortChat()}
