@@ -67,6 +67,7 @@ import { getApi } from '../lib/ipc';
 import { renderSafeMarkdown } from '../lib/markdown';
 import { useDismiss } from '../lib/useDismiss';
 import { useLatestMessages } from '../lib/useLatestMessages';
+import { useStayAtEnd } from '../lib/useStayAtEnd';
 import { errorText } from '../../shared/errorHelp';
 import { OllamaOfflineBar } from '../components/OllamaOfflineBar';
 import { AskUserQuestionCard } from '../components/AskUserQuestionCard';
@@ -94,9 +95,6 @@ function renderStreamingMarkdown(md: string): string {
 const NO_RABBITS: RabbitRecord[] = [];
 const NO_MESSAGES: ChatMessage[] = [];
 const RABBIT_TOOLS = new Set(['spawn_ottobot', 'message_ottobot']);
-
-/** Distance (px) from the bottom within which the feed counts as "following" new output. */
-const STICK_TO_BOTTOM_PX = 80;
 
 function normalizeTag(name: string): string {
   const t = (name || '').trim().toLowerCase();
@@ -765,7 +763,6 @@ export const ChatPanel: React.FC = () => {
     const saved = Number(localStorage.getItem('sa.chat.composerH'));
     return saved >= 40 && saved <= 240 ? saved : 48;
   });
-  const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const headerMenuRef = useRef<HTMLDivElement>(null);
@@ -775,7 +772,7 @@ export const ChatPanel: React.FC = () => {
   const lightboxCloseRef = useRef<HTMLButtonElement>(null);
   // Auto-scroll only while the user is following the bottom of the feed; scrolling up to read
   // earlier output must not be yanked back down on every streamed token.
-  const stickToBottomRef = useRef(true);
+  const { feed: scrollRef, attach: attachFeed, following, toEnd, moved } = useStayAtEnd();
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const strideMode: AgentStrideMode = config?.strideMode || 'instinct';
@@ -930,24 +927,18 @@ export const ChatPanel: React.FC = () => {
   );
 
   const scrollToBottom = useCallback((smooth = false) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    stickToBottomRef.current = true;
     setShowJumpToLatest(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-  }, []);
+    toEnd(smooth);
+  }, [toEnd]);
 
   const messages = activeSession?.messages ?? NO_MESSAGES;
   const { from: firstShown, showEarlier, onScroll: onFeedScrolled } = useLatestMessages(scrollRef, activeSession?.id, messages.length);
 
   const handleFeedScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_TO_BOTTOM_PX;
-    stickToBottomRef.current = atBottom;
+    const atBottom = moved();
     if (atBottom) setShowJumpToLatest(false);
     onFeedScrolled(atBottom);
-  }, [onFeedScrolled]);
+  }, [moved, onFeedScrolled]);
 
   // Switching session/thread always starts at the latest message.
   useEffect(() => {
@@ -964,9 +955,8 @@ export const ChatPanel: React.FC = () => {
     const userJustSent = messageCount > prevMessageCountRef.current && lastMessageRole === 'user';
     prevMessageCountRef.current = messageCount;
     if (!el) return;
-    if (stickToBottomRef.current || userJustSent) {
-      el.scrollTop = el.scrollHeight;
-      stickToBottomRef.current = true;
+    if (following.current || userJustSent) {
+      toEnd();
     } else {
       setShowJumpToLatest(true);
     }
@@ -2109,8 +2099,12 @@ export const ChatPanel: React.FC = () => {
       {/* Messages Feed (Either Lead Jack Rabbit Thread OR Selected Rabbit Subagent Thread!) */}
       <div className="flex-1 min-h-0 relative flex flex-col">
       <div
-        ref={scrollRef}
+        ref={attachFeed}
         onScroll={handleFeedScroll}
+        onLoadCapture={() => {
+          // A picture has no height until it is loaded, and then pushes the end out of view.
+          if (following.current) toEnd();
+        }}
         role="log"
         aria-label="Conversation"
         aria-busy={streaming.active}

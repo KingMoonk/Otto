@@ -4,6 +4,7 @@ import type { AgentBoard, AgentBoardPost, ChatImageAttachment } from '../../shar
 import { useApp } from '../context/AppContext';
 import { getApi, hasElectronBridge } from '../lib/ipc';
 import { useDismiss } from '../lib/useDismiss';
+import { useStayAtEnd } from '../lib/useStayAtEnd';
 
 const ACTIVE_KEY = 'otto.boards.active';
 
@@ -101,7 +102,6 @@ export const BoardsPanel: React.FC = () => {
   const addRef = useRef<HTMLSpanElement>(null);
   const closeAdding = useCallback(() => setAdding(false), []);
   useDismiss(adding, closeAdding, addRef);
-  const feedRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -124,30 +124,14 @@ export const BoardsPanel: React.FC = () => {
 
   // Keep the newest post in view, unless older ones are being read. A full board drops its oldest post
   // for every new one, so the number of posts says nothing.
-  const followRef = useRef(true);
-  const lastTopRef = useRef(0);
-  const toEnd = useCallback(() => {
-    const el = feedRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    lastTopRef.current = el.scrollTop;
-  }, []);
+  const { attach, following, toEnd, moved } = useStayAtEnd();
   const newest = active?.posts[active.posts.length - 1];
   useEffect(() => {
-    followRef.current = true;
-  }, [active?.id]);
+    following.current = true;
+  }, [active?.id, following]);
   useEffect(() => {
-    if (followRef.current || newest?.authorId === 'user') toEnd();
-  }, [newest?.id, newest?.authorId, active?.id, toEnd]);
-  // A narrower or lower panel has to stay at the end too.
-  const hasBoard = Boolean(active);
-  useEffect(() => {
-    const el = feedRef.current;
-    if (!el) return;
-    const seen = new ResizeObserver(() => followRef.current && toEnd());
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, [hasBoard, toEnd]);
+    if (following.current || newest?.authorId === 'user') toEnd();
+  }, [newest?.id, newest?.authorId, active?.id, following, toEnd]);
 
   const leadName = config?.assistantNickname || config?.assistantName || 'Otto';
   const directory = useMemo(
@@ -343,17 +327,11 @@ export const BoardsPanel: React.FC = () => {
           </div>
 
           <div
-            ref={feedRef}
-            onScroll={(e) => {
-              // Text that wraps anew also moves the end away, so only going up counts as leaving it.
-              const el = e.currentTarget;
-              if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) followRef.current = true;
-              else if (el.scrollTop < lastTopRef.current) followRef.current = false;
-              lastTopRef.current = el.scrollTop;
-            }}
+            ref={attach}
+            onScroll={moved}
             onLoadCapture={() => {
               // A picture has no height until it is loaded, and then pushes the end out of view.
-              if (followRef.current) toEnd();
+              if (following.current) toEnd();
             }}
             className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2.5"
             role="log"
