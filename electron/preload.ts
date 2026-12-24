@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ChatChanges } from '../shared/chatChanges';
 import type { ArenaPresetId, ArenaProgressEvent, ArenaRunRequest } from '../shared/modelArena';
 import type {
   ActiveFileContext,
@@ -144,8 +145,7 @@ const api = {
 
   // Chat & Agent Runner
   getSessions: (): Promise<ChatSession[]> => ipcRenderer.invoke('sessions:get'),
-  saveSessions: (sessions: ChatSession[]): Promise<ChatSession[]> =>
-    ipcRenderer.invoke('sessions:save', sessions),
+  saveChats: (changes: ChatChanges[]): Promise<void> => ipcRenderer.invoke('sessions:apply', changes),
   agentSend: (payload: {
     sessionId: string;
     history: ChatMessage[];
@@ -631,7 +631,7 @@ const api = {
   onVoiceInstallLog: (cb: (log: string) => void) => subscribe('voice:installLog', cb),
   onConfigUpdated: (cb: (cfg: AgentConfig) => void) => subscribe('sync:config', cb),
   onGraphUpdated: (cb: (graph: KnowledgeGraph) => void) => subscribe('sync:graph', cb),
-  onSessionsUpdated: (cb: (sessions: ChatSession[]) => void) => subscribe('sync:sessions', cb),
+  onChatsChanged: (cb: (changes: ChatChanges) => void) => subscribe('sync:chats', cb),
   onPanelDocked: (cb: (panelId: PanelId) => void) => subscribe('sync:panelDocked', cb),
   onRabbitsUpdated: (cb: (rabbits: RabbitRecord[]) => void) => subscribe('sync:rabbits', cb),
   onRabbitStream: (cb: (ev: RabbitStreamEvent) => void) => subscribe('rabbit:stream', cb),

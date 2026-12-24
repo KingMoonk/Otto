@@ -58,6 +58,7 @@ import {
   resolveOttoWorktreesRoot,
 } from './chatWorktrees';
 import { AppStore } from './store';
+import { isChatChanges, type ChatChanges } from '../shared/chatChanges';
 import { modelsMatch, OllamaClient } from './ollama';
 import { ModelMemoryManager } from './modelMemoryManager';
 import { ModelArenaRunner } from './modelArena';
@@ -227,11 +228,11 @@ function withRendererMemory<T>(res: T): T {
   return res;
 }
 
-function broadcast(channel: string, payload: unknown): void {
+function broadcast(channel: string, payload: unknown, except?: Electron.WebContents): void {
   const data = channel === 'sync:memory' ? toRendererMemory(payload as MemoryState) : payload;
   const all = [mainWindow, voiceHudWindow, ...Array.from(detachedWindows.values())];
   for (const win of all) {
-    if (win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed() && win.webContents !== except) {
       try {
         win.webContents.send(channel, data);
       } catch {
@@ -677,7 +678,14 @@ function createMainWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
 
-  mainWindow.on('focus', () => modelMemory.setWindowState({ focused: true, minimized: false }));
+  mainWindow.on('focus', () => {
+    modelMemory.setWindowState({ focused: true, minimized: false });
+    try {
+      store.chats.check();
+    } catch {
+      // the file is in use; the next save or focus looks again
+    }
+  });
   mainWindow.on('blur', () => modelMemory.setWindowState({ focused: false }));
   mainWindow.on('minimize', () => modelMemory.setWindowState({ focused: false, minimized: true }));
   mainWindow.on('restore', () => modelMemory.setWindowState({ focused: true, minimized: false }));
@@ -1177,16 +1185,41 @@ function registerIpcHandlers(): void {
 
   // ---- Sessions & Agent ----
   ipcMain.handle('sessions:get', () => store.getSessions());
-  ipcMain.handle('sessions:save', (_ev, sessions: ChatSession[]) => {
-    const saved = store.saveSessions(sessions);
-    broadcast('sync:sessions', saved);
-    return saved;
+  // Chats made or continued with `otto` in a terminal show up in the open windows too.
+  store.chats.onChangedElsewhere = (changes) => broadcast('sync:chats', changes);
+  ipcMain.handle('sessions:apply', (ev, batches: ChatChanges[]) => {
+    if (!Array.isArray(batches) || !batches.every(isChatChanges)) throw new Error('Invalid chat changes');
+    store.applyChats(batches);
+    // The sending window already shows them.
+    for (const changes of batches) broadcast('sync:chats', changes, ev.sender);
   });
+  /** Keeps a finished reply even when the window that asked was closed or reloaded meanwhile. */
+  const keepReply = (sessionId: string, reply: ChatMessage, asker: Electron.WebContents): void => {
+    const changes: ChatChanges = {
+      added: [],
+      patched: [{ id: sessionId, set: { updatedAt: Date.now() }, unset: [], put: [reply], removed: [] }],
+      deleted: [],
+    };
+    try {
+      store.applyChats([changes]);
+    } catch (err) {
+      logger.warn('chats', 'Could not save the reply yet; the window saves it too', err);
+    }
+    broadcast('sync:chats', changes, asker);
+    // The asking window adds the reply itself. Only one that was reloaded still needs it by then.
+    setTimeout(() => {
+      try {
+        if (!asker.isDestroyed()) asker.send('sync:chats', changes);
+      } catch {
+        // window closed
+      }
+    }, 1000);
+  };
 
   ipcMain.handle(
     'agent:send',
     async (
-      _ev,
+      ev,
       payload: {
         sessionId: string;
         history: ChatMessage[];
@@ -1261,6 +1294,7 @@ function registerIpcHandlers(): void {
       modelMemory.markActivity();
       broadcast('sync:graph', graphify.getGraph());
       broadcast('sync:memory', memoryEngine.getState(cfg.workspacePath));
+      keepReply(payload.sessionId, msg, ev.sender);
       return msg;
     }
   );

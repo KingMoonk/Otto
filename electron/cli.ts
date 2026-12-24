@@ -21,6 +21,7 @@ import type {
   PendingUserQuestion,
   ToolCallRecord,
 } from '../shared/types';
+import { diffChats } from '../shared/chatChanges';
 import { AppStore } from './store';
 import { DiagnosticLogger } from './logger';
 import { OllamaClient } from './ollama';
@@ -496,10 +497,21 @@ export async function main(argv: string[]): Promise<number> {
     if (found) session = found;
     else if (args.resume !== true) process.stderr.write(yellow(`No chat "${args.resume}"; starting a new one.\n`));
   }
+  /** The chat as it was last read or saved here, so a save sends only what this terminal changed. */
+  let savedSession: ChatSession | null = session.messages.length ? structuredClone(session) : null;
   const persist = () => {
     session.updatedAt = Date.now();
-    const all = store.getSessions().filter((s) => s.id !== session.id);
-    store.saveSessions([session, ...all]);
+    const before = savedSession?.id === session.id ? [savedSession] : [];
+    const changes = diffChats(before, [session]);
+    let all = changes ? store.applyChats([changes]) : store.getSessions();
+    if (!all.some((s) => s.id === session.id)) {
+      // Deleted in the app while it is still in use here: keep it.
+      all = store.applyChats([{ added: [session], patched: [], deleted: [] }]);
+    }
+    // Messages added to this chat in the app meanwhile belong to it here too.
+    const now = all.find((s) => s.id === session.id);
+    if (now) Object.assign(session, structuredClone(now));
+    savedSession = structuredClone(session);
   };
 
   let lastBudget: ContextBudgetBreakdown | null = null;
@@ -515,6 +527,12 @@ export async function main(argv: string[]): Promise<number> {
     cfg = runtimeConfig();
     const { attachments, images, missing } = parseMentions(text, ws);
     if (missing.length) process.stdout.write(dim(`(not found: ${missing.join(', ')})\n`));
+    // The app may have continued this chat since the last turn here.
+    const latest = store.getSessions().find((s) => s.id === session.id);
+    if (latest) {
+      Object.assign(session, latest);
+      savedSession = structuredClone(latest);
+    }
     const history = [...session.messages];
     const userMsg: ChatMessage = {
       id: `msg-u-${Date.now()}`,
@@ -805,6 +823,7 @@ export async function main(argv: string[]): Promise<number> {
         return true;
       }
       session = pick;
+      savedSession = structuredClone(pick);
       console.log(dim(`Resumed "${pick.title}" (${pick.messages.length} messages).`));
       return true;
     }

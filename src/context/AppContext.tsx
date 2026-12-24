@@ -4,6 +4,7 @@ import { markCalmProgress, markCalmWorking } from '../lib/calm';
 import { explainError } from '../../shared/errorHelp';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ChatSaver } from '../../shared/chatChanges';
 import { buildReportForParent, removeSessionKeepChildren } from '../../shared/sessionTree';
 import { shortRandomId } from '../../shared/randomId';
 import type {
@@ -553,6 +554,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const sessionsRef = useRef<ChatSession[]>(sessions);
   sessionsRef.current = sessions;
+  const chatSaverRef = useRef<ChatSaver | null>(null);
+  chatSaverRef.current ??= new ChatSaver((changes) => api.saveChats(changes));
+  /** Sends what changed in the chats since the last save; other windows and `otto` may have added more. */
+  const saveChats = useCallback((next: ChatSession[]) => chatSaverRef.current!.save(next), []);
   const activeSessionRef = useRef<string>(activeSessionId);
   activeSessionRef.current = activeSessionId;
   const configRef = useRef<AgentConfig | null>(config);
@@ -1008,6 +1013,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           setLayoutState(lay);
         }
+        chatSaverRef.current!.loaded(savedSessions);
+        sessionsRef.current = savedSessions;
         setSessions(savedSessions);
         const firstSession = savedSessions[0];
         activeSessionRef.current = firstSession?.id || '';
@@ -1235,7 +1242,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }),
       api.onGraphUpdated((g) => setGraph(g)),
-      api.onSessionsUpdated((s) => {
+      api.onChatsChanged((changes) => {
+        const s = chatSaverRef.current!.receive(changes, sessionsRef.current);
+        if (s === sessionsRef.current) return;
         sessionsRef.current = s;
         setSessions(s);
         if (s.length > 0 && !s.some((sess) => sess.id === activeSessionRef.current)) {
@@ -1526,7 +1535,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSessions(updated);
       setActiveSessionIdState(sideSession.id);
       setActiveThreadId('lead');
-      await api.saveSessions(updated);
+      await saveChats(updated);
     },
     [api]
   );
@@ -1624,7 +1633,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         sessionsRef.current = updated;
         setSessions(updated);
-        await api.saveSessions(updated);
+        await saveChats(updated);
       }
       void refreshRecentWorkAreas();
       return true;
@@ -1657,7 +1666,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
     }
     void refreshRecentWorkAreas();
   }, [api, refreshRecentWorkAreas]);
@@ -1686,7 +1695,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
     }
     void refreshRecentWorkAreas();
     return chosen;
@@ -1717,7 +1726,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         sessionsRef.current = updated;
         setSessions(updated);
-        await api.saveSessions(updated);
+        await saveChats(updated);
       }
       void refreshRecentWorkAreas();
       return { ok: true, branch: res.branch };
@@ -1754,7 +1763,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
       void refreshRecentWorkAreas();
     }
     return res;
@@ -1789,7 +1798,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
       void refreshRecentWorkAreas();
     }
     return res;
@@ -1817,7 +1826,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
       void refreshRecentWorkAreas();
     }
     return res;
@@ -1908,7 +1917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeSessionRef.current = next.id;
       setSessions(updated);
       setActiveSessionIdState(next.id);
-      await api.saveSessions(updated);
+      await saveChats(updated);
       void refreshRecentWorkAreas();
       return next.id;
     },
@@ -1922,7 +1931,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updated = sessionsRef.current.map((s) => (s.id === id ? { ...s, title: t } : s));
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
     },
     [api]
   );
@@ -1950,7 +1959,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       sessionsRef.current = updated;
       setSessions(updated);
-      await api.saveSessions(updated);
+      await saveChats(updated);
       return true;
     },
     [api]
@@ -1968,7 +1977,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const next = sessionsRef.current.map((s) => (s.id === curId ? { ...s, updatedAt: now, messages: [...s.messages, ...notes] } : s));
       sessionsRef.current = next;
       setSessions(next);
-      void api.saveSessions(next).catch(() => {});
+      void saveChats(next).catch(() => {});
     },
     [api]
   );
@@ -1979,7 +1988,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const next = sessionsRef.current.map((s) => (s.id === curId ? { ...s, updatedAt: Date.now(), messages: [] } : s));
     sessionsRef.current = next;
     setSessions(next);
-    void api.saveSessions(next).catch(() => {});
+    void saveChats(next).catch(() => {});
   }, [api]);
 
   const truncateChatAt = useCallback(
@@ -1992,7 +2001,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       sessionsRef.current = next;
       setSessions(next);
-      void api.saveSessions(next).catch(() => {});
+      void saveChats(next).catch(() => {});
     },
     [api]
   );
@@ -2024,7 +2033,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSessions(next);
       activeSessionRef.current = fork.id;
       setActiveSessionIdState(fork.id);
-      await api.saveSessions(next);
+      await saveChats(next);
     },
     [api]
   );
@@ -2074,7 +2083,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activeSessionRef.current = fresh.id;
         setSessions([fresh]);
         setActiveSessionIdState(fresh.id);
-        await api.saveSessions([fresh]);
+        await saveChats([fresh]);
         void refreshRecentWorkAreas();
         return;
       }
@@ -2093,7 +2102,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .catch(() => {});
         }
       }
-      await api.saveSessions(filtered);
+      await saveChats(filtered);
     },
     [api, refreshRecentWorkAreas]
   );
@@ -2134,7 +2143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const commitSessions = (next: ChatSession[]) => {
         sessionsRef.current = next;
         setSessions(next);
-        void api.saveSessions(next).catch((err) => console.error('[Otto] Failed to save sessions:', err));
+        void saveChats(next).catch((err) => console.error('[Otto] Failed to save sessions:', err));
       };
 
       // Main-process slash commands (model, safety...) typed anywhere that calls sendChatMessage.
@@ -2243,7 +2252,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const appendToSession = (msg: ChatMessage) =>
         commitSessions(
           sessionsRef.current.map((s) =>
-            s.id === sessionId ? { ...s, updatedAt: Date.now(), messages: [...s.messages, msg] } : s
+            s.id === sessionId
+              ? { ...s, updatedAt: Date.now(), messages: [...s.messages.filter((m) => m.id !== msg.id), msg] }
+              : s
           )
         );
 
@@ -2449,7 +2460,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const next = sessionsRef.current.map((s) => (s.id === sid ? { ...s, updatedAt: now, messages: [...s.messages, msg] } : s));
       sessionsRef.current = next;
       setSessions(next);
-      void api.saveSessions(next).catch(() => {});
+      void saveChats(next).catch(() => {});
       return true;
     },
     [api]

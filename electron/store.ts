@@ -14,6 +14,8 @@ import type {
 import { allPreviewsOn } from '../shared/featureStage';
 import { BUILTIN_TOOLS, LEGACY_TOOL_NAMES, createDefaultConfig, getLayoutPreset } from '../shared/defaults';
 import { animalOf } from '../shared/mascots';
+import type { ChatChanges } from '../shared/chatChanges';
+import { ChatFile } from './chatFile';
 
 export interface NoteRecord {
   id: string;
@@ -22,7 +24,7 @@ export interface NoteRecord {
   updatedAt: number;
 }
 
-const sleepSync = (ms: number): void => {
+export const sleepSync = (ms: number): void => {
   try {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   } catch {
@@ -72,13 +74,14 @@ let tmpSeq = 0;
  * Atomic JSON write: unique temp file + rename. On Windows the rename intermittently fails with
  * EPERM/EBUSY while antivirus or the indexer holds the target, which used to throw out of every save
  * IPC; retry briefly, then fall back to an in-place write so the user's change is not lost.
+ * `toDisk` waits until the data is really on the disk, so a power cut cannot leave an empty file.
  */
-export function writeJsonAtomic(filePath: string, data: unknown, pretty = true): void {
+export function writeJsonAtomic(filePath: string, data: unknown, pretty = true, toDisk = false): void {
   const body = pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   tmpSeq = (tmpSeq + 1) % 1_000_000;
   const tmp = `${filePath}.${process.pid}.${tmpSeq}.tmp`;
-  fs.writeFileSync(tmp, body, 'utf8');
+  fs.writeFileSync(tmp, body, { encoding: 'utf8', flush: toDisk });
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
@@ -110,7 +113,8 @@ export class AppStore {
   private configCache: { key: string; config: AgentConfig } | null = null;
   private defaultWorkspace: string | null = null;
   private configPath: string;
-  private sessionsPath: string;
+  /** All chats, shared with the other Otto processes. */
+  readonly chats: ChatFile;
   private toolsPath: string;
   private graphPath: string;
   private auditPath: string;
@@ -121,7 +125,7 @@ export class AppStore {
     this.dataDir = baseDir || path.join(os.homedir(), '.simpleagent');
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.configPath = path.join(this.dataDir, 'config.json');
-    this.sessionsPath = path.join(this.dataDir, 'sessions.json');
+    this.chats = new ChatFile(path.join(this.dataDir, 'sessions.json'));
     this.toolsPath = path.join(this.dataDir, 'custom-tools.json');
     this.graphPath = path.join(this.dataDir, 'graphify.json');
     this.auditPath = path.join(this.dataDir, 'safety-audit.json');
@@ -331,9 +335,7 @@ export class AppStore {
   }
 
   getSessions(): ChatSession[] {
-    const list = this.readJson<ChatSession[]>(this.sessionsPath, []).filter(
-      (x) => isPlainObject(x) && typeof (x as ChatSession).id === 'string'
-    );
+    const list = this.chats.read();
     if (list.length > 0) return list;
     const cfg = this.getConfig();
     const initial: ChatSession = {
@@ -344,14 +346,18 @@ export class AppStore {
       model: cfg.activeModel,
       messages: [],
     };
-    this.writeJson(this.sessionsPath, [initial]);
-    return [initial];
+    return structuredClone(this.applyChats([{ added: [initial], patched: [], deleted: [] }]));
   }
 
+  /** Puts changed chats into the file and leaves everything else in it alone. */
+  applyChats(batches: ChatChanges[]): ChatSession[] {
+    return this.chats.apply(batches);
+  }
+
+  /** Replaces every chat. To save changes, use `applyChats`: another window may have added chats since. */
   saveSessions(sessions: ChatSession[]): ChatSession[] {
     if (!Array.isArray(sessions)) throw new Error('Invalid sessions payload');
-    // Compact JSON: sessions carry base64 images and long transcripts; pretty-printing bloats every save.
-    this.writeJson(this.sessionsPath, sessions, false);
+    this.chats.replace(sessions);
     return sessions;
   }
 
@@ -514,7 +520,7 @@ export class AppStore {
     const freshLayout = getLayoutPreset('companion');
     this.writeJson(this.configPath, freshConfig);
     this.writeJson(this.layoutPath, freshLayout);
-    this.writeJson(this.sessionsPath, []);
+    this.chats.replace([]);
     return {
       clearedEntries,
       config: freshConfig,
@@ -552,7 +558,7 @@ export class AppStore {
     const freshLayout = getLayoutPreset('companion');
     this.writeJson(this.configPath, freshConfig);
     this.writeJson(this.layoutPath, freshLayout);
-    this.writeJson(this.sessionsPath, []);
+    this.chats.replace([]);
     return {
       clearedEntries,
       config: freshConfig,
