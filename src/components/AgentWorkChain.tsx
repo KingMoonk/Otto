@@ -22,6 +22,7 @@ import {
   Wrench,
   XCircle, Check } from 'lucide-react';
 import type { ToolCallRecord } from '../../shared/types';
+import { useStayAtEnd } from '../lib/useStayAtEnd';
 import {
   parseSearchResults,
   summarizeChain,
@@ -498,8 +499,8 @@ const ThinkingStep: React.FC<{
   open: boolean;
   onToggle: () => void;
 }> = ({ step, index, live, open, onToggle }) => {
-  const bodyRef = useRef<HTMLDivElement>(null);
   const active = live && step.endedAt === undefined;
+  const { attach, moved, follow } = useStayAtEnd(active);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!active) return;
@@ -507,10 +508,9 @@ const ThinkingStep: React.FC<{
     return () => clearInterval(t);
   }, [active]);
   useEffect(() => {
-    // Follow the stream while it is open and live.
-    const el = bodyRef.current;
-    if (el && active && open) el.scrollTop = el.scrollHeight;
-  }, [step.text, active, open]);
+    // Follow the stream while it is open and live, unless someone reads further up.
+    if (active && open) follow();
+  }, [step.text, active, open, follow]);
   const ms = step.startedAt ? (step.endedAt ?? (active ? now : undefined) ?? step.startedAt) - step.startedAt : undefined;
   const text = step.text.trim();
   const preview = active ? text.split('\n').filter(Boolean).pop() || '' : text.split(/(?<=[.!?])\s|\n/)[0] || '';
@@ -534,7 +534,8 @@ const ThinkingStep: React.FC<{
         </button>
         <Reveal open={open}>
           <div
-            ref={bodyRef}
+            ref={attach}
+            onScroll={moved}
             className="mx-2.5 mb-2.5 mt-0.5 px-3 py-2 rounded-lg bg-black/35 border border-orange-500/15 text-[11.5px] leading-relaxed text-orange-50/80 whitespace-pre-wrap max-h-72 overflow-y-auto"
           >
             {text}

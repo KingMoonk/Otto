@@ -772,7 +772,7 @@ export const ChatPanel: React.FC = () => {
   const lightboxCloseRef = useRef<HTMLButtonElement>(null);
   // Auto-scroll only while the user is following the bottom of the feed; scrolling up to read
   // earlier output must not be yanked back down on every streamed token.
-  const { feed: scrollRef, attach: attachFeed, following, toEnd, moved } = useStayAtEnd();
+  const { feed: scrollRef, attach: attachFeed, toEnd, moved, follow } = useStayAtEnd();
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const strideMode: AgentStrideMode = config?.strideMode || 'instinct';
@@ -951,15 +951,10 @@ export const ChatPanel: React.FC = () => {
   const lastMessageRole = activeSession?.messages[messageCount - 1]?.role;
   const prevMessageCountRef = useRef(messageCount);
   useEffect(() => {
-    const el = scrollRef.current;
     const userJustSent = messageCount > prevMessageCountRef.current && lastMessageRole === 'user';
     prevMessageCountRef.current = messageCount;
-    if (!el) return;
-    if (following.current || userJustSent) {
-      toEnd();
-    } else {
-      setShowJumpToLatest(true);
-    }
+    if (userJustSent) toEnd();
+    else if (!follow()) setShowJumpToLatest(true);
   }, [
     messageCount,
     lastMessageRole,
@@ -2101,10 +2096,8 @@ export const ChatPanel: React.FC = () => {
       <div
         ref={attachFeed}
         onScroll={handleFeedScroll}
-        onLoadCapture={() => {
-          // A picture has no height until it is loaded, and then pushes the end out of view.
-          if (following.current) toEnd();
-        }}
+        // A picture has no height until it is loaded, and then pushes the end out of view.
+        onLoadCapture={follow}
         role="log"
         aria-label="Conversation"
         aria-busy={streaming.active}

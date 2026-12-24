@@ -125,6 +125,7 @@ import {
 } from '../lib/collabDocs';
 import { hashText } from '../../shared/collabText';
 import { useDismiss } from '../lib/useDismiss';
+import { useStayAtEnd } from '../lib/useStayAtEnd';
 import { findFiles } from '../lib/panelHelpers';
 import { FileMatchNote } from '../components/FileMatchNote';
 import { useSharedPrompt } from '../lib/useSharedPrompt';
@@ -562,7 +563,7 @@ export const CodeIdeView: React.FC = () => {
   };
 
   const bubbleSessionId = 'code-bubble-session';
-  const bubbleFeedRef = useRef<HTMLDivElement>(null);
+  const { attach: attachBubbleFeed, toEnd: bubbleToEnd, moved: bubbleMoved, follow: followBubble } = useStayAtEnd();
   const bubbleInputRef = useRef<HTMLTextAreaElement>(null);
 
   /** A guest prompting their own Otto, which works on the host's files over the link. */
@@ -1194,11 +1195,16 @@ export const CodeIdeView: React.FC = () => {
     };
   }, [api, clearBubbleStreamBuffer]);
 
+  // Opening the chat and sending a message go to the newest; otherwise whoever reads further up stays there.
+  const newestBubble = bubbleMessages[bubbleMessages.length - 1];
+  const sentId = newestBubble?.role === 'user' ? newestBubble.id : null;
   useEffect(() => {
-    if (bubbleFeedRef.current) {
-      bubbleFeedRef.current.scrollTop = bubbleFeedRef.current.scrollHeight;
-    }
+    if (bubbleOpen || sentId) bubbleToEnd();
+  }, [bubbleOpen, sentId, bubbleToEnd]);
+  useEffect(() => {
+    followBubble();
   }, [
+    followBubble,
     bubbleMessages.length,
     bubbleStreamText,
     bubbleStreamThinking,
@@ -2130,6 +2136,7 @@ export const CodeIdeView: React.FC = () => {
     // (a guest's own Otto skips this and runs locally, working on the host's files)
     const ownOttoOnHost = isCollabGuest && collabInputMode === 'mine';
     if (isCollabActive && !ownOttoOnHost) {
+      bubbleToEnd();
       const chatSlash = trimmed.match(/^\/chat\s+([\s\S]+)$/i);
       if (chatSlash || collabInputMode === 'chat' || !canPromptCollabOtto) {
         const msg = chatSlash ? chatSlash[1].trim() : trimmed;
@@ -3273,7 +3280,8 @@ export const CodeIdeView: React.FC = () => {
 
               {/* Dedicated Persistent Bubble Transcript (Local OR Shared Multiplayer Room) */}
               <div
-                ref={bubbleFeedRef}
+                ref={attachBubbleFeed}
+                onScroll={bubbleMoved}
                 className={`flex-1 ${ottoDocked ? 'min-h-0' : 'min-h-[160px] max-h-[340px]'} overflow-y-auto p-3 space-y-2.5 select-text`}
               >
                 {collabRouting ? (

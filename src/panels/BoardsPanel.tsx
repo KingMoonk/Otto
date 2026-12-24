@@ -124,14 +124,15 @@ export const BoardsPanel: React.FC = () => {
 
   // Keep the newest post in view, unless older ones are being read. A full board drops its oldest post
   // for every new one, so the number of posts says nothing.
-  const { attach, following, toEnd, moved } = useStayAtEnd();
+  const { attach, toEnd, moved, follow } = useStayAtEnd();
   const newest = active?.posts[active.posts.length - 1];
   useEffect(() => {
-    following.current = true;
-  }, [active?.id, following]);
+    toEnd();
+  }, [active?.id, toEnd]);
   useEffect(() => {
-    if (following.current || newest?.authorId === 'user') toEnd();
-  }, [newest?.id, newest?.authorId, active?.id, following, toEnd]);
+    if (newest?.authorId === 'user') toEnd();
+    else follow();
+  }, [newest?.id, newest?.authorId, toEnd, follow]);
 
   const leadName = config?.assistantNickname || config?.assistantName || 'Otto';
   const directory = useMemo(
@@ -329,10 +330,8 @@ export const BoardsPanel: React.FC = () => {
           <div
             ref={attach}
             onScroll={moved}
-            onLoadCapture={() => {
-              // A picture has no height until it is loaded, and then pushes the end out of view.
-              if (following.current) toEnd();
-            }}
+            // A picture has no height until it is loaded, and then pushes the end out of view.
+            onLoadCapture={follow}
             className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2.5"
             role="log"
             aria-label={`#${active.name} posts`}
