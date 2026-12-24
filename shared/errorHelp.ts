@@ -24,8 +24,14 @@ export const FIX_LABELS: Record<ErrorFix, string> = {
   new_chat: 'Start a new chat',
 };
 
+/** The message of an error, without what Electron puts in front of it. */
+export function errorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error invoking remote method '[^']+':\s*/i, '').replace(/^Error:\s*/i, '').trim();
+}
+
 export function explainError(raw: string): ErrorHelp {
-  const msg = raw.replace(/^Error invoking remote method '[^']+':\s*/i, '').replace(/^Error:\s*/i, '').trim();
+  const msg = errorText(raw);
   const low = msg.toLowerCase();
   const model = /model ["'`]?([\w.:/-]+)["'`]? not found/i.exec(msg)?.[1];
 

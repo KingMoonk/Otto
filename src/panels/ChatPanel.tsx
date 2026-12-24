@@ -66,6 +66,8 @@ import { parseSpiderSlashCommand } from '../lib/spiderSlash';
 import { getApi } from '../lib/ipc';
 import { renderSafeMarkdown } from '../lib/markdown';
 import { useDismiss } from '../lib/useDismiss';
+import { errorText } from '../../shared/errorHelp';
+import { OllamaOfflineBar } from '../components/OllamaOfflineBar';
 import { AskUserQuestionCard } from '../components/AskUserQuestionCard';
 import { MascotMark } from '../components/MascotMark';
 import { ComposerCritter, type CritterState } from '../components/ComposerCritter';
@@ -665,7 +667,6 @@ export const ChatPanel: React.FC = () => {
     config,
     updateConfig,
     ollamaStatus,
-    refreshOllama,
     modelMemoryState,
     notifyUserTyping,
     pullProgress,
@@ -732,7 +733,22 @@ export const ChatPanel: React.FC = () => {
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
   const [chatHeaderMenuOpen, setChatHeaderMenuOpen] = useState(false);
   const [workAreaMenuOpen, setWorkAreaMenuOpen] = useState(false);
-  const [workAreaNotice, setWorkAreaNotice] = useState<string | null>(null);
+  const [workAreaNotice, setWorkAreaNotice] = useState<{ text: string; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!workAreaNotice) return;
+    const t = setTimeout(() => setWorkAreaNotice(null), workAreaNotice.failed ? 12_000 : 6_000);
+    return () => clearTimeout(t);
+  }, [workAreaNotice]);
+  /** Runs something that changes the work area, and says so if it could not: a recent folder may be gone. */
+  const inWorkArea = async (change: () => Promise<{ text: string; failed: boolean } | null | void>) => {
+    setWorkAreaMenuOpen(false);
+    setWorkAreaNotice(null);
+    try {
+      setWorkAreaNotice((await change()) || null);
+    } catch (err) {
+      setWorkAreaNotice({ text: errorText(err) || 'Could not change the work area.', failed: true });
+    }
+  };
   const [strideMenuOpen, setStrideMenuOpen] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const teamAutoOpenedRef = useRef(new Set<string>());
@@ -787,13 +803,8 @@ export const ChatPanel: React.FC = () => {
   }, [input]);
 
   const composerResizeCleanupRef = useRef<(() => void) | null>(null);
-  const [startingOllama, setStartingOllama] = useState(false);
-  const [ollamaStartError, setOllamaStartError] = useState<string | null>(null);
   const [busyNotice, setBusyNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (ollamaStatus.online) setOllamaStartError(null);
-  }, [ollamaStatus.online]);
 
   useEffect(() => {
     if (!streaming.active && !externalTurnActive) setBusyNotice(null);
@@ -1496,10 +1507,7 @@ export const ChatPanel: React.FC = () => {
                 <div className="py-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setWorkAreaMenuOpen(false);
-                      void startScratchWorkspaceForActiveSession();
-                    }}
+                    onClick={() => void inWorkArea(startScratchWorkspaceForActiveSession)}
                     className="w-full px-3 py-1.5 text-left text-xs text-emerald-200 hover:bg-white/10 flex items-center justify-between gap-2 transition"
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -1510,10 +1518,7 @@ export const ChatPanel: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setWorkAreaMenuOpen(false);
-                      void pickWorkspaceForActiveSession();
-                    }}
+                    onClick={() => void inWorkArea(async () => void (await pickWorkspaceForActiveSession()))}
                     className="w-full px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/10 flex items-center gap-2 transition"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -1522,17 +1527,13 @@ export const ChatPanel: React.FC = () => {
                   {activeWorkKind === 'scratch' && (
                     <button
                       type="button"
-                      onClick={async () => {
-                        setWorkAreaMenuOpen(false);
-                        const res = await promoteActiveScratchWorkspace();
-                        if (res.ok && res.destination) {
-                          setWorkAreaNotice(`Promoted ${res.copiedFiles} item(s) to ${res.destination}`);
-                          setTimeout(() => setWorkAreaNotice(null), 5000);
-                        } else if (!res.cancelled && res.error) {
-                          setWorkAreaNotice(res.error);
-                          setTimeout(() => setWorkAreaNotice(null), 5000);
-                        }
-                      }}
+                      onClick={() =>
+                        void inWorkArea(async () => {
+                          const res = await promoteActiveScratchWorkspace();
+                          if (res.ok && res.destination) return { text: `Promoted ${res.copiedFiles} item(s) to ${res.destination}`, failed: false };
+                          return !res.cancelled && res.error ? { text: res.error, failed: true } : null;
+                        })
+                      }
                       className="w-full px-3 py-1.5 text-left text-xs text-amber-200 hover:bg-white/10 flex items-center gap-2 transition"
                     >
                       <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -1543,12 +1544,12 @@ export const ChatPanel: React.FC = () => {
                     <>
                       <button
                         type="button"
-                        onClick={async () => {
-                          setWorkAreaMenuOpen(false);
-                          const res = await mergeActiveGitWorktree();
-                          setWorkAreaNotice(res.message);
-                          setTimeout(() => setWorkAreaNotice(null), 6000);
-                        }}
+                        onClick={() =>
+                          void inWorkArea(async () => {
+                            const res = await mergeActiveGitWorktree();
+                            return { text: res.message, failed: !res.ok };
+                          })
+                        }
                         className="w-full px-3 py-1.5 text-left text-xs text-violet-200 hover:bg-violet-500/15 flex items-center gap-2 transition"
                       >
                         <GitBranch className="w-3.5 h-3.5 text-violet-400 shrink-0" />
@@ -1556,13 +1557,13 @@ export const ChatPanel: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
-                          setWorkAreaMenuOpen(false);
-                          if (!window.confirm('Discard this isolated Git worktree and delete its temporary branch?')) return;
-                          const res = await discardActiveGitWorktree();
-                          setWorkAreaNotice(res.message);
-                          setTimeout(() => setWorkAreaNotice(null), 5000);
-                        }}
+                        onClick={() =>
+                          void inWorkArea(async () => {
+                            if (!window.confirm('Discard this isolated Git worktree and delete its temporary branch?')) return null;
+                            const res = await discardActiveGitWorktree();
+                            return { text: res.message, failed: !res.ok };
+                          })
+                        }
                         className="w-full px-3 py-1.5 text-left text-xs text-rose-300 hover:bg-rose-500/15 flex items-center gap-2 transition"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -1592,10 +1593,7 @@ export const ChatPanel: React.FC = () => {
                           >
                             <button
                               type="button"
-                              onClick={() => {
-                                setWorkAreaMenuOpen(false);
-                                void setSessionWorkspace(area.path, 'folder');
-                              }}
+                              onClick={() => void inWorkArea(async () => void (await setSessionWorkspace(area.path, 'folder')))}
                               title={`Open ${area.path} directly`}
                               className="flex items-center gap-2 min-w-0 flex-1 text-left text-xs px-1 py-0.5"
                             >
@@ -1614,16 +1612,14 @@ export const ChatPanel: React.FC = () => {
                             {area.isGitRepo && (
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  setWorkAreaMenuOpen(false);
-                                  const res = await createGitWorktreeForActiveSession(area.path);
-                                  setWorkAreaNotice(
-                                    res.ok
-                                      ? `Created isolated Git worktree (${res.branch})`
-                                      : res.error || 'Could not create worktree'
-                                  );
-                                  setTimeout(() => setWorkAreaNotice(null), 5000);
-                                }}
+                                onClick={() =>
+                                  void inWorkArea(async () => {
+                                    const res = await createGitWorktreeForActiveSession(area.path);
+                                    return res.ok
+                                      ? { text: `Created isolated Git worktree (${res.branch})`, failed: false }
+                                      : { text: res.error || 'Could not create worktree', failed: true };
+                                  })
+                                }
                                 title={`Create an isolated Git branch worktree from ${area.name} (leaves main checkout untouched)`}
                                 className="px-1.5 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/35 text-[10px] text-violet-200 shrink-0"
                               >
@@ -1640,11 +1636,6 @@ export const ChatPanel: React.FC = () => {
               </div>
             )}
           </div>
-          {workAreaNotice && (
-            <span className="text-[10px] text-cyan-300 truncate max-w-[200px]" title={workAreaNotice}>
-              {workAreaNotice}
-            </span>
-          )}
         </div>
 
         {/* Inline Model, Context Window & Single Clean More Menu */}
@@ -1793,34 +1784,25 @@ export const ChatPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Inline Ollama Offline Notice */}
-      {!ollamaStatus.online && !(config?.cloud.enabled && config?.cloud.hasApiKey) && (
-        <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0">
-          <span className="truncate">
-            {ollamaStartError || 'Ollama is offline — start it to chat locally with your installed models.'}
-          </span>
+      <OllamaOfflineBar />
+
+      {workAreaNotice && (
+        <div
+          role={workAreaNotice.failed ? 'alert' : 'status'}
+          className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] shrink-0 ${
+            workAreaNotice.failed
+              ? 'bg-rose-500/10 border-rose-500/25 text-rose-200'
+              : 'bg-cyan-500/10 border-cyan-500/25 text-cyan-200'
+          }`}
+        >
+          <span className="min-w-0 break-words">{workAreaNotice.text}</span>
           <button
             type="button"
-            disabled={startingOllama}
-            onClick={async () => {
-              setStartingOllama(true);
-              setOllamaStartError(null);
-              try {
-                const res = await getApi().ollamaStart();
-                if (!res.started) {
-                  setOllamaStartError(res.message || 'Could not start Ollama.');
-                } else {
-                  await refreshOllama();
-                }
-              } catch (err) {
-                setOllamaStartError(err instanceof Error ? err.message : 'Could not start Ollama.');
-              } finally {
-                setStartingOllama(false);
-              }
-            }}
-            className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-medium shrink-0 disabled:opacity-50 transition"
+            onClick={() => setWorkAreaNotice(null)}
+            className="p-0.5 rounded hover:bg-white/10 shrink-0"
+            aria-label="Dismiss notice"
           >
-            {startingOllama ? 'Starting…' : 'Start Ollama'}
+            <X className="w-3 h-3" />
           </button>
         </div>
       )}
@@ -2350,7 +2332,7 @@ export const ChatPanel: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => void startScratchWorkspaceForActiveSession()}
+                  onClick={() => void inWorkArea(startScratchWorkspaceForActiveSession)}
                   className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
                     activeWorkKind === 'scratch'
                       ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-100 hover:bg-emerald-500/18'
@@ -2367,7 +2349,7 @@ export const ChatPanel: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void pickWorkspaceForActiveSession()}
+                  onClick={() => void inWorkArea(async () => void (await pickWorkspaceForActiveSession()))}
                   className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
                     activeWorkKind === 'folder'
                       ? 'bg-cyan-500/12 border-cyan-500/35 text-cyan-100 hover:bg-cyan-500/18'
@@ -2398,7 +2380,7 @@ export const ChatPanel: React.FC = () => {
                         <button
                           key={area.path}
                           type="button"
-                          onClick={() => void setSessionWorkspace(area.path, 'folder')}
+                          onClick={() => void inWorkArea(async () => void (await setSessionWorkspace(area.path, 'folder')))}
                           title={area.path}
                           className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] max-w-[180px] transition ${
                             isCur
