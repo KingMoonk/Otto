@@ -247,6 +247,7 @@ export const SettingsModal: React.FC = () => {
   const {
     settingsOpen,
     settingsSection,
+    settingsFocusNonce,
     closeSettings,
     config,
     updateConfig,
@@ -333,7 +334,7 @@ export const SettingsModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [api, settingsOpen, settingsSection]);
+  }, [api, settingsOpen, settingsSection, settingsFocusNonce]);
 
   // Leaving the dialog always disarms the factory-reset confirmation and drops any active drag.
   useEffect(() => {
@@ -1818,7 +1819,18 @@ export const SettingsModal: React.FC = () => {
                   <p className="text-[11px] text-zinc-400 leading-relaxed">
                     Recorded <span className="text-emerald-300 font-mono">{traceCount}</span> secret-scrubbed traces (with the tool calls Otto made). Once you have 100+, run{' '}
                     <code className="font-mono text-cyan-300">scripts/finetune-jack/run-finetune.ps1</code> to train a 4B–9B model on them, or use the{' '}
-                    <button className="text-emerald-300 underline" onClick={() => { closeSettings(); setViewMode('chat'); focusPanel('training'); }}>Training tab</button>{' '}
+                    <button
+                      className="text-emerald-300 underline"
+                      onClick={() => {
+                        if (!isPreviewOn(config, 'training')) {
+                          setSection('preview');
+                          return;
+                        }
+                        closeSettings();
+                        setViewMode('chat');
+                        focusPanel('training');
+                      }}
+                    >Training tab</button>{' '}
                     to do it all in the app (with Auto Train while idle). It teaches Otto's tool habits and your conventions, not new raw ability.
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1">

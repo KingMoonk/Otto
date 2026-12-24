@@ -16,6 +16,7 @@ import type {
 } from '../../shared/types';
 import { PANEL_CATALOG } from '../../shared/types';
 import { stageOfPanel, switchedOffPreview } from '../../shared/featureStage';
+import { pickSplitCandidate } from '../lib/windowSession';
 import { StageBadge } from './StageBadge';
 import { useApp } from '../context/AppContext';
 import { PanelIcon } from './PanelIcon';
@@ -67,7 +68,7 @@ function countPanes(node: LayoutNode): number {
 }
 
 export const DockLayout: React.FC<DockLayoutProps> = ({ renderPanel }) => {
-  const { layout, setLayout, detachPanel, detachedPanels, applyLayoutPreset } = useApp();
+  const { layout, setLayout, detachPanel, detachedPanels, applyLayoutPreset, config } = useApp();
   const [draggingTab, setDraggingTab] = useState<{ panelId: PanelId; fromPaneId: string } | null>(
     null
   );
@@ -105,7 +106,7 @@ export const DockLayout: React.FC<DockLayoutProps> = ({ renderPanel }) => {
 
   const handleSplitPane = (paneId: string, direction: SplitDirection) => {
     const next = updatePane(layout, paneId, (p) => {
-      const candidate = ALL_PANEL_IDS.find((id) => !p.tabs.includes(id)) || 'shell';
+      const candidate = pickSplitCandidate(p.tabs, ALL_PANEL_IDS, config);
       const newPane: PaneNode = {
         type: 'pane',
         id: `pane-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -230,6 +231,7 @@ const LayoutBranch: React.FC<LayoutBranchProps> = (props) => {
     document.body.style.cursor = isRow ? 'col-resize' : 'row-resize';
     document.body.style.userSelect = 'none';
     let lastSizes: number[] | null = null;
+    let rafId = 0;
 
     const onMove = (moveEvent: MouseEvent) => {
       const curCoord = isRow ? moveEvent.clientX : moveEvent.clientY;
@@ -242,10 +244,20 @@ const LayoutBranch: React.FC<LayoutBranchProps> = (props) => {
       updated[dividerIndex] = Number(left.toFixed(2));
       updated[dividerIndex + 1] = Number(right.toFixed(2));
       lastSizes = updated;
-      onResizeSplit(node.id, updated, false);
+      // Coalesce high-frequency mousemove events to one layout commit per display frame.
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          if (lastSizes) onResizeSplit(node.id, lastSizes, false);
+        });
+      }
     };
 
     const cleanup = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);

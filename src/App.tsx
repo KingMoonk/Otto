@@ -205,6 +205,29 @@ function renderPanelById(panelId: PanelId): React.ReactNode {
   }
 }
 
+const AppNoticeToast: React.FC = () => {
+  const { appNotice, dismissAppNotice } = useApp();
+  if (!appNotice) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[215] max-w-[min(92vw,600px)] px-3 py-2 rounded-xl bg-[#111520] border border-amber-500/40 shadow-2xl text-xs text-amber-100 flex items-center gap-2"
+    >
+      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+      <span className="truncate" title={appNotice}>{appNotice}</span>
+      <button
+        type="button"
+        onClick={dismissAppNotice}
+        className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white shrink-0"
+        aria-label="Dismiss notice"
+      >
+        <X className="w-3 h-3" />
+      </button>
+    </div>
+  );
+};
+
 const DetachedWindowShell: React.FC<{ panelId: PanelId }> = ({ panelId }) => {
   const api = getApi();
   const [pinned, setPinned] = useState(false);
@@ -257,6 +280,7 @@ const DetachedWindowShell: React.FC<{ panelId: PanelId }> = ({ panelId }) => {
       </header>
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{renderPanelById(panelId)}</div>
       <ApprovalModal />
+      <AppNoticeToast />
       <ExternalLinkGuard />
     </div>
   );
@@ -308,6 +332,7 @@ const MainWorkspaceRouter: React.FC = () => {
         <DockLayout renderPanel={renderPanelById} />
       )}
       <ApprovalModal />
+      <AppNoticeToast />
       <ExternalLinkGuard />
       <Suspense fallback={null}>
         {commandPaletteOpen && <CommandPalette />}

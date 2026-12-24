@@ -1246,7 +1246,11 @@ export class OllamaClient {
     }
   }
 
+  private nvidiaSmiUnavailable = false;
+  private metricsInFlight: Promise<SystemMetrics> | null = null;
+
   async getSystemMetrics(): Promise<SystemMetrics> {
+    if (this.metricsInFlight) return this.metricsInFlight;
     const totalMemGB = Number((os.totalmem() / 1024 ** 3).toFixed(1));
     const usedMemGB = Number(((os.totalmem() - os.freemem()) / 1024 ** 3).toFixed(1));
     const cpus = os.cpus();
@@ -1264,7 +1268,11 @@ export class OllamaClient {
       platform: `${os.platform()} ${os.release()}`,
     };
 
-    return new Promise((resolve) => {
+    if (this.nvidiaSmiUnavailable) {
+      return { ...base, gpuName: 'NVIDIA GPU (nvidia-smi unavailable)' };
+    }
+
+    const req = new Promise<SystemMetrics>((resolve) => {
       execFile(
         'nvidia-smi',
         [
@@ -1273,6 +1281,9 @@ export class OllamaClient {
         ],
         { timeout: 2500, windowsHide: true },
         (err, stdout) => {
+          if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+            this.nvidiaSmiUnavailable = true;
+          }
           if (err || !stdout.trim()) {
             resolve({ ...base, gpuName: 'NVIDIA GPU (nvidia-smi unavailable)' });
             return;
@@ -1289,6 +1300,10 @@ export class OllamaClient {
           });
         }
       );
+    }).finally(() => {
+      if (this.metricsInFlight === req) this.metricsInFlight = null;
     });
+    this.metricsInFlight = req;
+    return req;
   }
 }

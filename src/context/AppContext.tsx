@@ -55,6 +55,7 @@ import { dropUnknownPanels, getLayoutPreset, withoutPanels, withSessionsPane } f
 import { PREVIEW_FEATURES, isPreviewOn, switchedOffPreview } from '../../shared/featureStage';
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
+import { parseWindowRole, reconcileFailedWorkspaceSwitch } from '../lib/windowSession';
 import { getApi } from '../lib/ipc';
 import {
   confirmDiscardUnsavedChanges,
@@ -113,8 +114,11 @@ interface AppContextValue {
   setCommandPaletteOpen: (open: boolean) => void;
   settingsOpen: boolean;
   settingsSection: string;
+  settingsFocusNonce: number;
   openSettings: (section?: string) => void;
   closeSettings: () => void;
+  appNotice: string | null;
+  dismissAppNotice: () => void;
   docsOpen: boolean;
   openDocs: () => void;
   closeDocs: () => void;
@@ -371,10 +375,14 @@ function addPanelToFirstPane(node: LayoutNode, panelId: PanelId): LayoutNode {
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const api = getApi();
+  const windowRole = useMemo(() => parseWindowRole(window.location.search), []);
   const [viewMode, setViewMode] = useState<AppViewMode>('chat');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
+  const [settingsFocusNonce, setSettingsFocusNonce] = useState(0);
+  const [appNotice, setAppNotice] = useState<string | null>(null);
+  const appNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [docsOpen, setDocsOpen] = useState(false);
   const [activeTimers, setActiveTimers] = useState<AgentTimerRecord[]>([]);
   const [pendingCodeHandoff, setPendingCodeHandoff] = useState<{
@@ -733,8 +741,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShellLines([]);
   }, []);
 
+  const showAppNotice = useCallback((text: string) => {
+    setAppNotice(text);
+    if (appNoticeTimerRef.current) clearTimeout(appNoticeTimerRef.current);
+    appNoticeTimerRef.current = setTimeout(() => {
+      appNoticeTimerRef.current = null;
+      setAppNotice(null);
+    }, 6500);
+  }, []);
+  const dismissAppNotice = useCallback(() => {
+    if (appNoticeTimerRef.current) {
+      clearTimeout(appNoticeTimerRef.current);
+      appNoticeTimerRef.current = null;
+    }
+    setAppNotice(null);
+  }, []);
+  useEffect(() => () => {
+    if (appNoticeTimerRef.current) clearTimeout(appNoticeTimerRef.current);
+  }, []);
+
   const openSettings = useCallback((section = 'general') => {
     setSettingsSection(section);
+    setSettingsFocusNonce((n) => n + 1);
     setSettingsOpen(true);
   }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -1009,12 +1037,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const firstSession = savedSessions[0];
         activeSessionRef.current = firstSession?.id || '';
         setActiveSessionIdState(firstSession?.id || '');
+        // Only the main window aligns the backend workspace to the first session on startup;
+        // opening the Voice HUD or popping out a floating panel must never hijack the active workspace.
         if (
+          windowRole.isMain &&
           firstSession?.workspacePath &&
           cfg.workspacePath &&
           firstSession.workspacePath.toLowerCase() !== cfg.workspacePath.toLowerCase()
         ) {
-          void api.switchWorkspace(firstSession.workspacePath).catch(() => {});
+          void api.switchWorkspace(firstSession.workspacePath).catch((err) => {
+            if (!mounted) return;
+            const liveWs = configRef.current?.workspacePath || cfg.workspacePath;
+            const reconciled = reconcileFailedWorkspaceSwitch(sessionsRef.current, firstSession.id, liveWs);
+            if (reconciled !== sessionsRef.current) {
+              sessionsRef.current = reconciled;
+              setSessions(reconciled);
+              void saveChats(reconciled).catch(() => {});
+            }
+            showAppNotice(`Could not open "${firstSession.workspacePath}" (${describeError(err)}) — using "${liveWs}".`);
+          });
         }
       } catch (err) {
         console.error('[Otto] Failed to load configuration:', err);
@@ -1075,7 +1116,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .then((status) => {
         if (!mounted) return;
         setOllamaStatus(status);
-        if (configRef.current && !configRef.current.onboardingCompleted && status.installedModels.length === 0) {
+        if (
+          windowRole.isMain &&
+          configRef.current &&
+          !configRef.current.onboardingCompleted &&
+          status.installedModels.length === 0
+        ) {
           setOnboardingOpen(true);
         }
       })
@@ -1087,13 +1133,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
       .catch(() => {});
 
-    // Status poll. Skips the state update when nothing changed, because every update re-renders the
-    // entire shell; a failed probe must not surface as an unhandled rejection every 6 seconds.
+    // Status poll: only run in the main window (or a detached Models panel), skip while hidden/occluded
+    // so nvidia-smi does not wake the GPU every 6 s in the background, and refresh once on return.
     let lastOllamaJson = '';
     let lastMetricsJson = '';
     let pollInFlight = false;
-    const poll = setInterval(async () => {
-      if (pollInFlight) return;
+    const runStatusPoll = async () => {
+      if (pollInFlight || document.hidden) return;
       pollInFlight = true;
       try {
         const [st, sys] = await Promise.all([
@@ -1118,7 +1164,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } finally {
         pollInFlight = false;
       }
-    }, 6000);
+    };
+    const poll = windowRole.shouldPollMetrics ? setInterval(() => void runStatusPoll(), 6000) : null;
+    const onVisibilityChange = () => {
+      if (windowRole.shouldPollMetrics && !document.hidden) void runStatusPoll();
+    };
+    if (windowRole.shouldPollMetrics) {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     const scheduleStreamFlush = () => {
       if (streamFlushTimerRef.current) return;
@@ -1266,7 +1319,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (s === sessionsRef.current) return;
         sessionsRef.current = s;
         setSessions(s);
-        if (s.length > 0 && !s.some((sess) => sess.id === activeSessionRef.current)) {
+        if (s.length === 0) {
+          activeSessionRef.current = '';
+          setActiveSessionIdState('');
+        } else if (!s.some((sess) => sess.id === activeSessionRef.current)) {
           activeSessionRef.current = s[0].id;
           setActiveSessionIdState(s[0].id);
         }
@@ -1306,8 +1362,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setViewMode('code');
         } else if (ev.type === 'open_settings') {
           setSettingsSection(ev.settingsSection || 'general');
+          setSettingsFocusNonce((n) => n + 1);
           setSettingsOpen(true);
         } else if (ev.type === 'open_panel' && ev.panelId) {
+          if (switchedOffPreview(configRef.current, ev.panelId)) {
+            setSettingsSection('preview');
+            setSettingsFocusNonce((n) => n + 1);
+            setSettingsOpen(true);
+            return;
+          }
           setViewMode('chat');
           setLayoutState((prev) => {
             const next = findPanelInLayout(prev, ev.panelId!)
@@ -1397,7 +1460,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       mounted = false;
-      clearInterval(poll);
+      if (poll) clearInterval(poll);
+      if (windowRole.shouldPollMetrics) {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       if (streamFlushTimerRef.current) {
         clearTimeout(streamFlushTimerRef.current);
         streamFlushTimerRef.current = null;
@@ -1468,6 +1534,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (panelId: PanelId) => {
       // A link to a feature that is switched off leads to its switch.
       if (switchedOffPreview(configRef.current, panelId)) return openSettings('preview');
+      // Detached floating windows do not render DockLayout; open or focus the target panel window instead.
+      if (windowRole.detachedPanel) {
+        if (windowRole.detachedPanel !== panelId) {
+          void api.detachPanel(panelId).catch(() => {});
+        }
+        return;
+      }
       setLayoutState((prev) => {
         const next = findPanelInLayout(prev, panelId)
           ? activatePanelInLayout(prev, panelId)
@@ -1476,7 +1549,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
     },
-    [api, openSettings]
+    [api, openSettings, windowRole.detachedPanel]
   );
 
   // Switching a preview feature off closes its panel.
@@ -1621,10 +1694,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void api
           .switchWorkspace(target.workspacePath)
           .then(() => discardAllUnsavedChanges())
-          .catch(() => {});
+          .catch((err) => {
+            const liveWs = configRef.current?.workspacePath || '';
+            const reconciled = reconcileFailedWorkspaceSwitch(sessionsRef.current, id, liveWs);
+            if (reconciled !== sessionsRef.current) {
+              sessionsRef.current = reconciled;
+              setSessions(reconciled);
+              void saveChats(reconciled).catch(() => {});
+            }
+            showAppNotice(
+              liveWs
+                ? `Could not open "${target.workspacePath}" (${describeError(err)}) — staying in "${liveWs}".`
+                : `Could not open "${target.workspacePath}" (${describeError(err)}).`
+            );
+          });
       }
     },
-    [api]
+    [api, saveChats, showAppNotice]
   );
 
   const setSessionWorkspace = useCallback(
@@ -2687,8 +2773,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCommandPaletteOpen,
       settingsOpen,
       settingsSection,
+      settingsFocusNonce,
       openSettings,
       closeSettings,
+      appNotice,
+      dismissAppNotice,
       docsOpen,
       openDocs,
       closeDocs,
@@ -2809,8 +2898,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       commandPaletteOpen,
       settingsOpen,
       settingsSection,
+      settingsFocusNonce,
       openSettings,
       closeSettings,
+      appNotice,
+      dismissAppNotice,
       docsOpen,
       openDocs,
       closeDocs,

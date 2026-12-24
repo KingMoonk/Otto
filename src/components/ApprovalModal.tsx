@@ -128,7 +128,7 @@ export const ApprovalModal: React.FC = () => {
                   void resolveApproval(true, false);
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1.5 transition"
-                title={`${describeAllowEntry(entry)}: never ask again (undo in Settings > Safety)`}
+                title={`${describeAllowEntry(entry)}: never ask again (undo in Settings > Permissions)`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Always allow
