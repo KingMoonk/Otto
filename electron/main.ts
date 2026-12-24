@@ -19,6 +19,7 @@ import {
 import { setupUpdater } from './updater';
 import { listWorkspaceFiles } from './listFiles';
 import { watchWorkspace, type WorkspaceWatcher } from './workspaceWatcher';
+import { revealWhenReady } from './windowShow';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -651,6 +652,7 @@ function createMainWindow(): void {
     height: 900,
     minWidth: 680,
     minHeight: 480,
+    show: false,
     resizable: true,
     frame: false,
     thickFrame: true,
@@ -667,15 +669,18 @@ function createMainWindow(): void {
     },
   });
   brandTaskbarWindow(mainWindow, iconPath);
+  revealWhenReady(mainWindow);
 
   const url = getRendererUrl('');
   if (isDev) {
     mainWindow.loadURL(url).catch(() => {
       const indexHtml = path.join(__dirname, '..', '..', 'dist', 'index.html');
-      if (fs.existsSync(indexHtml)) mainWindow?.loadFile(indexHtml);
+      if (fs.existsSync(indexHtml)) mainWindow?.loadFile(indexHtml).catch(() => {});
     });
   } else {
-    mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
+    mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html')).catch((err) => {
+      logger.warn('window', 'Failed to load main window', err);
+    });
   }
 
   mainWindow.on('focus', () => {
@@ -866,6 +871,7 @@ function spawnDetachedPanelWindow(
     height,
     minWidth: 420,
     minHeight: 320,
+    show: false,
     x,
     y,
     frame: false,
@@ -882,16 +888,19 @@ function spawnDetachedPanelWindow(
   });
 
   detachedWindows.set(panelId, win);
+  revealWhenReady(win);
 
   if (isDev) {
     win.loadURL(`${DEV_URL}/?detached=${encodeURIComponent(panelId)}`).catch(() => {
       win.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'), {
         query: { detached: panelId },
-      });
+      }).catch(() => {});
     });
   } else {
     win.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'), {
       query: { detached: panelId },
+    }).catch((err) => {
+      logger.warn('window', `Failed to load detached panel ${panelId}`, err);
     });
   }
 
