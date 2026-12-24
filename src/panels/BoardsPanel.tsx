@@ -1,15 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Hash, ImagePlus, LogOut, Plus, Send, Sparkles, Trash2, User, UserPlus, X } from 'lucide-react';
-import type { AgentBoard, ChatImageAttachment } from '../../shared/types';
+import type { AgentBoard, AgentBoardPost, ChatImageAttachment } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi, hasElectronBridge } from '../lib/ipc';
+import { useDismiss } from '../lib/useDismiss';
 
 const ACTIVE_KEY = 'otto.boards.active';
 
-function timeLabel(ts: number): string {
+function timeLabel(ts: number, today: string): string {
   const d = new Date(ts);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return sameDay
+  return d.toDateString() === today
     ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
@@ -37,6 +37,54 @@ const AuthorIcon: React.FC<{ id: string }> = ({ id }) =>
     <Bot className="w-3.5 h-3.5" />
   );
 
+/**
+ * Every change to any board sends all posts anew. A post itself never changes, it only loses its images
+ * when it gets old, so it is not drawn again for that, nor with each key typed below.
+ */
+const Post = React.memo(
+  function Post({ post: p, today }: { post: AgentBoardPost; today: string }) {
+    return (
+      <div className="flex gap-2">
+        <div
+          className={`w-6 h-6 shrink-0 rounded-md flex items-center justify-center border ${
+            p.authorId === 'user'
+              ? 'bg-zinc-800 border-zinc-700 text-zinc-300'
+              : p.authorId === 'otto'
+                ? 'bg-[var(--sa-accent)]/10 border-[var(--sa-accent)]/40 text-[var(--sa-accent)]'
+                : 'bg-[#101c19] border-emerald-500/40 text-emerald-300'
+          }`}
+        >
+          <AuthorIcon id={p.authorId} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-medium text-zinc-200">{p.authorName}</span>
+            <span className="text-[10px] text-zinc-400 font-mono">{p.authorId}</span>
+            <span className="text-[10px] text-zinc-400">{timeLabel(p.timestamp, today)}</span>
+          </div>
+          {p.text && <div className="whitespace-pre-wrap break-words text-zinc-300 leading-relaxed">{p.text}</div>}
+          {p.images && p.images.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {p.images.map((img) => (
+                <img
+                  key={img.id}
+                  src={`data:${img.mimeType};base64,${img.base64}`}
+                  alt={img.name}
+                  className="max-h-32 max-w-[220px] rounded border border-zinc-700 object-contain bg-black/40"
+                />
+              ))}
+            </div>
+          )}
+          {p.files && p.files.length > 0 && (
+            <div className="mt-1 text-[10px] text-zinc-500 font-mono break-all">{p.files.map((f) => f.path).join(' · ')}</div>
+          )}
+        </div>
+      </div>
+    );
+  },
+  (a, b) => a.post.id === b.post.id && a.post.images?.length === b.post.images?.length && a.today === b.today
+);
+
 /** Shared message boards: Otto, Ottobots and you join, post (text and images) and leave. */
 export const BoardsPanel: React.FC = () => {
   const { rabbits, config } = useApp();
@@ -50,6 +98,9 @@ export const BoardsPanel: React.FC = () => {
   const [note, setNote] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [adding, setAdding] = useState(false);
+  const addRef = useRef<HTMLSpanElement>(null);
+  const closeAdding = useCallback(() => setAdding(false), []);
+  useDismiss(adding, closeAdding, addRef);
   const feedRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -71,12 +122,32 @@ export const BoardsPanel: React.FC = () => {
     setAdding(false);
   }, [active?.id]);
 
-  // Keep the newest post in view.
-  const postCount = active?.posts.length ?? 0;
+  // Keep the newest post in view, unless older ones are being read. A full board drops its oldest post
+  // for every new one, so the number of posts says nothing.
+  const followRef = useRef(true);
+  const lastTopRef = useRef(0);
+  const toEnd = useCallback(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastTopRef.current = el.scrollTop;
+  }, []);
+  const newest = active?.posts[active.posts.length - 1];
+  useEffect(() => {
+    followRef.current = true;
+  }, [active?.id]);
+  useEffect(() => {
+    if (followRef.current || newest?.authorId === 'user') toEnd();
+  }, [newest?.id, newest?.authorId, active?.id, toEnd]);
+  // A narrower or lower panel has to stay at the end too.
+  const hasBoard = Boolean(active);
   useEffect(() => {
     const el = feedRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [postCount, active?.id]);
+    if (!el) return;
+    const seen = new ResizeObserver(() => followRef.current && toEnd());
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [hasBoard, toEnd]);
 
   const leadName = config?.assistantNickname || config?.assistantName || 'Otto';
   const directory = useMemo(
@@ -117,6 +188,7 @@ export const BoardsPanel: React.FC = () => {
     setImages((prev) => [...prev, ...loaded].slice(0, 4));
   };
 
+  const today = new Date().toDateString();
   const nonMembers = active ? directory.filter((d) => !active.members.some((m) => m.agentId === d.id)) : [];
 
   return (
@@ -183,7 +255,7 @@ export const BoardsPanel: React.FC = () => {
           <div className="px-3 py-2 border-b border-zinc-800/80 space-y-1.5 shrink-0">
             <div className="flex items-center gap-2">
               <Hash className="w-3.5 h-3.5 text-zinc-500" />
-              <span className="font-semibold text-sm text-zinc-100 truncate">{active.name}</span>
+              <span className="font-semibold text-sm text-zinc-100 truncate shrink-0 max-w-[60%]">{active.name}</span>
               {active.topic && <span className="text-zinc-500 truncate">— {active.topic}</span>}
               <div className="flex-1" />
               {confirmDelete ? (
@@ -236,9 +308,10 @@ export const BoardsPanel: React.FC = () => {
                 </span>
               ))}
               {nonMembers.length > 0 && (
-                <span className="relative">
+                <span ref={addRef} className="relative">
                   <button
                     type="button"
+                    aria-expanded={adding}
                     onClick={() => setAdding((v) => !v)}
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border border-dashed border-zinc-700 text-zinc-500 hover:text-zinc-200 hover:border-zinc-500"
                   >
@@ -269,7 +342,23 @@ export const BoardsPanel: React.FC = () => {
             </div>
           </div>
 
-          <div ref={feedRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2.5" role="log" aria-label={`#${active.name} posts`}>
+          <div
+            ref={feedRef}
+            onScroll={(e) => {
+              // Text that wraps anew also moves the end away, so only going up counts as leaving it.
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) followRef.current = true;
+              else if (el.scrollTop < lastTopRef.current) followRef.current = false;
+              lastTopRef.current = el.scrollTop;
+            }}
+            onLoadCapture={() => {
+              // A picture has no height until it is loaded, and then pushes the end out of view.
+              if (followRef.current) toEnd();
+            }}
+            className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2.5"
+            role="log"
+            aria-label={`#${active.name} posts`}
+          >
             {active.posts.length === 0 && (
               <div className="text-zinc-500 py-6 text-center leading-relaxed">
                 No posts yet. Members see new posts on their next turn; <span className="text-zinc-300">@name</span> wakes an
@@ -277,42 +366,7 @@ export const BoardsPanel: React.FC = () => {
               </div>
             )}
             {active.posts.map((p) => (
-              <div key={p.id} className="flex gap-2">
-                <div
-                  className={`w-6 h-6 shrink-0 rounded-md flex items-center justify-center border ${
-                    p.authorId === 'user'
-                      ? 'bg-zinc-800 border-zinc-700 text-zinc-300'
-                      : p.authorId === 'otto'
-                        ? 'bg-[var(--sa-accent)]/10 border-[var(--sa-accent)]/40 text-[var(--sa-accent)]'
-                        : 'bg-[#101c19] border-emerald-500/40 text-emerald-300'
-                  }`}
-                >
-                  <AuthorIcon id={p.authorId} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-medium text-zinc-200">{p.authorName}</span>
-                    <span className="text-[10px] text-zinc-400 font-mono">{p.authorId}</span>
-                    <span className="text-[10px] text-zinc-400">{timeLabel(p.timestamp)}</span>
-                  </div>
-                  {p.text && <div className="whitespace-pre-wrap break-words text-zinc-300 leading-relaxed">{p.text}</div>}
-                  {p.images && p.images.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1.5">
-                      {p.images.map((img) => (
-                        <img
-                          key={img.id}
-                          src={`data:${img.mimeType};base64,${img.base64}`}
-                          alt={img.name}
-                          className="max-h-32 max-w-[220px] rounded border border-zinc-700 object-contain bg-black/40"
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {p.files && p.files.length > 0 && (
-                    <div className="mt-1 text-[10px] text-zinc-500 font-mono break-all">{p.files.map((f) => f.path).join(' · ')}</div>
-                  )}
-                </div>
-              </div>
+              <Post key={p.id} post={p} today={today} />
             ))}
           </div>
 
@@ -374,7 +428,7 @@ export const BoardsPanel: React.FC = () => {
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void post();
                   }
