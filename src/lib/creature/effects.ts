@@ -2,7 +2,8 @@
 import { inSmallSteps } from "../motionStyle"
 import type { Chute } from "./cloth"
 import { clamp, dot as along, norm, type V3 } from "./math"
-import type { Fx, Mind, Mote } from "./mind"
+import { drawHole } from "./holes"
+import type { Chip, Fx, Mind, Mote } from "./mind"
 
 interface Bit {
   kind: Fx
@@ -13,11 +14,27 @@ interface Bit {
   age: number
   life: number
   r: number
+  /** How far a chip has turned. */
+  a: number
 }
 
 type C2 = CanvasRenderingContext2D
 
-const LIFE: Record<Fx, number> = { spark: 0.6, burst: 0.8, dust: 0.55, print: 1.5, ring: 0.7, fire: 0.42, smoke: 1.1, bubble: 1.9, ink: 1.5, balloon: 3.2 }
+const LIFE: Record<Fx, number> = { spark: 0.6, burst: 0.8, dust: 0.55, print: 1.5, ring: 0.7, fire: 0.42, smoke: 1.1, bubble: 1.9, ink: 1.5, balloon: 3.2, glass: 1, paper: 1.6, brick: 1.1, ice: 1, dirt: 0.8, leaf: 1.6, shaving: 1.1, goo: 0.9, strip: 1 }
+
+/** Bits of wall: their colours, and how heavy they are. */
+const CHIPS: Record<Chip, { colors: readonly string[]; g: number; drag: number; size: number }> = {
+  glass: { colors: ["#e4f3ff", "#a9d3f5", "#cfe8ff"], g: 420, drag: 0.6, size: 1.5 },
+  paper: { colors: ["#efe8da", "#d5ccba"], g: 90, drag: 2.6, size: 1.6 },
+  brick: { colors: ["#a65a41", "#b96a4d", "#8d4a36"], g: 460, drag: 0.5, size: 1.9 },
+  ice: { colors: ["#e6f8ff", "#bfe9ff", "#93d2f2"], g: 420, drag: 0.6, size: 1.5 },
+  dirt: { colors: ["#7a5638", "#573a22", "#8a6240"], g: 380, drag: 1, size: 1.1 },
+  leaf: { colors: ["#7cc45a", "#5f9f40", "#a9d873"], g: 80, drag: 2.8, size: 1.5 },
+  shaving: { colors: ["#d9b27c", "#b98d58"], g: 170, drag: 2, size: 1.3 },
+  goo: { colors: ["#ffd27a", "#ff8a2a"], g: 260, drag: 0.8, size: 1 },
+  strip: { colors: ["#64748b", "#8b98ab", "#475569"], g: 240, drag: 1.6, size: 1.3 },
+}
+const isChip = (kind: Fx): kind is Chip => kind in CHIPS
 
 /** A soft dot of light, drawn once per colour. */
 const dots = new Map<string, HTMLCanvasElement>()
@@ -40,13 +57,20 @@ function dot(color: string) {
 
 export class Effects {
   private bits: Bit[] = []
+  private t = 0
+  /** Where things that fall come to rest. */
+  floor = -1e4
   constructor(public tint: string) {}
 
   add(kind: Fx, p: V3, amount = 1, dir: V3 = [0, 0, 0]) {
     const put = (vx: number, vy: number, r: number, life = 1) => {
-      if (this.bits.length < 220) this.bits.push({ kind, x: p[0], y: p[1], vx, vy, age: 0, life: LIFE[kind] * life, r })
+      if (this.bits.length < 220) this.bits.push({ kind, x: p[0], y: p[1], vx, vy, age: 0, life: LIFE[kind] * life, r, a: Math.random() * 6 })
     }
     const any = (a: number, b: number) => a + Math.random() * (b - a)
+    if (isChip(kind)) {
+      for (let i = 0; i < 1 + amount * 9; i++) put(dir[0] * any(10, 120) + any(-22, 22), dir[1] * any(10, 90) + any(-14, 34), CHIPS[kind].size * any(0.5, 1.2), any(0.6, 1.2))
+      return
+    }
     switch (kind) {
       case "burst":
         for (let i = 0; i < 16 * amount; i++) {
@@ -90,11 +114,23 @@ export class Effects {
   }
 
   step(dt: number) {
+    this.t += dt
     inSmallSteps(dt, (h) => this.move(h))
   }
   private move(dt: number) {
     for (const b of this.bits) {
       b.age += dt
+      if (isChip(b.kind)) {
+        const { g, drag } = CHIPS[b.kind]
+        const slow = Math.exp(-drag * dt)
+        b.vx *= slow
+        b.vy = b.vy * slow - g * dt
+        b.x += b.vx * dt
+        b.y += b.vy * dt
+        if (b.y < this.floor && b.vy < 0) [b.y, b.vy, b.vx] = [this.floor, -b.vy * 0.28, b.vx * 0.6]
+        b.a += (b.vx * 0.14 + Math.sign(b.vx || 1) * 2) * dt
+        continue
+      }
       const drag = Math.exp(-(b.kind === "burst" ? 2.4 : b.kind === "ink" || b.kind === "dust" ? 4 : b.kind === "fire" ? 2 : 0.4) * dt)
       b.vx *= drag
       b.vy = b.vy * drag + (b.kind === "burst" ? -110 : b.kind === "fire" ? 40 : b.kind === "bubble" ? 6 : b.kind === "balloon" ? 30 : 0) * dt
@@ -108,6 +144,8 @@ export class Effects {
   draw(c: C2, m: Mind, sx: (x: number) => number, sy: (y: number) => number, k: number) {
     const { body } = m
     const edge = Math.round(sy(m.world.ground))
+    // Ways through dividers, right on top of the page and behind everybody.
+    for (const h of m.holes) drawHole(c, h, sx, sy, k, this.t, this.tint)
     // The shadow lies on the face of the box, right under the feet.
     const up = Math.max(0, body.at[1] - m.world.ground - body.size.tall * 0.3)
     const near = clamp(1 - up / 60)
@@ -133,11 +171,11 @@ export class Effects {
       c.lineWidth = Math.max(1, 0.35 * k)
       c.beginPath()
       c.moveTo(sx(body.at[0]), sy(body.at[1] + 2))
-      c.lineTo(sx(m.thread[0]), 0)
+      c.lineTo(sx(m.thread[0]), sy(m.thread[1]))
       c.stroke()
     }
 
-    if (m.lift?.by === "balloon") this.balloon(c, sx(body.at[0]), sy(body.at[1] + 4), sx(body.at[0] - clamp(body.v[0] / 9, -7, 7)), sy(body.at[1] + 12 + 22 * m.lift.full), m.lift.full, k)
+    if (m.lift?.by === "balloon") this.balloon(c, sx(body.at[0]), sy(body.at[1] + 4), sx(body.at[0] - clamp(body.v[0] / 9, -7, 7) + 20 * (m.lift.lean ?? 0)), sy(body.at[1] + 12 + 22 * m.lift.full - 24 * Math.abs(m.lift.lean ?? 0)), m.lift.full, k)
     if (m.chute) this.canopy(m.chute, c, sx, sy, k)
 
     const glow = (color: string, x: number, y: number, r: number, a: number) => {
@@ -148,6 +186,14 @@ export class Effects {
     for (const b of this.bits) {
       const t = b.age / b.life
       const [x, y] = [sx(b.x), sy(b.y)]
+      if (isChip(b.kind)) {
+        const { colors } = CHIPS[b.kind]
+        c.globalCompositeOperation = "source-over"
+        c.globalAlpha = Math.min(1, (1 - t) * 2.5)
+        c.fillStyle = c.strokeStyle = colors[Math.floor(b.r * 997) % colors.length]
+        this.chip(c, b, x, y, k)
+        continue
+      }
       const lit = b.kind !== "dust" && b.kind !== "ink" && b.kind !== "smoke" && b.kind !== "bubble" && b.kind !== "balloon"
       c.globalCompositeOperation = lit ? "lighter" : "source-over"
       switch (b.kind) {
@@ -197,6 +243,44 @@ export class Effects {
       }
     }
     if (m.mote) this.mote(m.mote, glow, c, sx, sy, k)
+    c.restore()
+  }
+
+  private chip(c: C2, b: Bit, x: number, y: number, k: number) {
+    const r = b.r * k
+    c.save()
+    c.translate(x, y)
+    c.rotate(b.a)
+    c.beginPath()
+    switch (b.kind) {
+      case "glass":
+      case "ice":
+        c.moveTo(-r, r * 0.5)
+        c.lineTo(r * 0.9, r * 0.2)
+        c.lineTo(-r * 0.2, -r)
+        c.fill()
+        break
+      case "shaving":
+        c.lineWidth = Math.max(0.8, r * 0.4)
+        c.arc(0, 0, r, 0, 4)
+        c.stroke()
+        break
+      case "leaf":
+        c.ellipse(0, 0, r * 1.5, r * 0.6, 0, 0, Math.PI * 2)
+        c.fill()
+        break
+      case "goo":
+      case "dirt":
+        c.arc(0, 0, r * 0.7, 0, Math.PI * 2)
+        c.fill()
+        break
+      case "paper":
+        c.scale(1, Math.cos(b.a * 1.7))
+        c.fillRect(-r, -r * 0.7, r * 2, r * 1.4)
+        break
+      default:
+        c.fillRect(-r, -r * 0.5, r * 2, r)
+    }
     c.restore()
   }
 

@@ -107,8 +107,10 @@ export class Serpent implements Body {
     this.points = this.rope.p
     this.size = { half: spec.back * spec.seg * 0.45, tall: spec.front * spec.seg * 0.9 }
     for (let i = 0; i < 90; i++) this.step(1 / 120, 0)
+    this.front = Math.abs(this.nose[0] - this.points[spec.front][0])
   }
 
+  readonly front: number
   r(i: number) {
     return this.spec.r(i / this.rope.n)
   }

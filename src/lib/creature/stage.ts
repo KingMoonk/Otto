@@ -8,6 +8,7 @@
  * window catches whoever misses the box.
  */
 import { getCalmLevel } from "../calm"
+import { PANELS, readDividers } from "../dividerScan"
 import { motionFrameDelayMs } from "../motionStyle"
 import { Effects } from "./effects"
 import { BASE, FLOOR, type Land } from "./land"
@@ -16,8 +17,9 @@ import { type Memory, Mind, type News, type Task, type World } from "./mind"
 import { Model } from "./model"
 import type { Order } from "./orders"
 import { Renderer } from "./render"
-import { scan, sidesOf, type Spot, wordAt } from "./scan"
+import { idOf, scan, sidesOf, type Spot, wordAt } from "./scan"
 import { type Species, speciesOf } from "./species"
+import { type Hole, middle, type Slab } from "./walls"
 
 const STEP = 1 / 120
 /** Size on screen compared to the drawing board. */
@@ -44,6 +46,40 @@ interface Edge {
   left: number
   top: number
   width: number
+}
+
+/** What a divider is read from, and where that was, to notice when it is dragged. */
+interface Bar {
+  el: Element
+  x: number
+  y: number
+  w: number
+  h: number
+}
+const barOf = (el: Element): Bar => {
+  const r = el.getBoundingClientRect()
+  return { el, x: r.left, y: r.top, w: r.width, h: r.height }
+}
+const sameBar = (a: Bar, b: Bar) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5
+/** The first colour behind this place that is not see-through, with everything in front of it mixed in. */
+function backdrop(x: number, y: number, fallback = "#0b0e14") {
+  const layers: string[] = []
+  for (let el = document.elementFromPoint(x, y); el; el = el.parentElement) {
+    const color = getComputedStyle(el).backgroundColor
+    const a = /rgba?\([^)]*[,/]\s*([\d.]+%?)\)$/.exec(color)
+    const see = color === "transparent" ? 0 : color.startsWith("rgba") || color.includes("/") ? Number.parseFloat(a?.[1] ?? "1") : 1
+    if (see > 0) layers.push(color)
+    if (see >= 1) break
+  }
+  const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  if (!c) return fallback
+  c.canvas.width = c.canvas.height = 1
+  for (const color of [fallback, ...layers.reverse()]) {
+    c.fillStyle = color
+    c.fillRect(0, 0, 1, 1)
+  }
+  const [r, g, b] = c.getImageData(0, 0, 1, 1).data
+  return `rgb(${r},${g},${b})`
 }
 
 let lives = Math.floor(Math.random() * 1e6)
@@ -75,6 +111,9 @@ export class Stage {
   /** What there is to climb on, and whether that may have changed. */
   private spots: Spot[] = []
   private stale = true
+  /** The dividers, in CSS pixels, and what they were read from. */
+  private walls: { upright: { id: number; x: number; top: number; bottom: number; thick: number }[]; flat: { id: number; y: number; left: number; right: number; thick: number }[] } = { upright: [], flat: [] }
+  private bars: Bar[] = []
   private scanned = 0
   private readonly eyes = new MutationObserver((records) => {
     for (let i = 0; i < records.length; i++) {
@@ -99,6 +138,8 @@ export class Stage {
   private host: HTMLElement | null = null
   private box: Edge | null = null
   private sought = -1e4
+  /** It lives on another box now, which may be behind a wall. */
+  private moved = false
   /** What one look around costs, so that a full page is looked at less often. */
   private cost = 0
   private task: Task | null = null
@@ -185,7 +226,10 @@ export class Stage {
       const all = [...document.querySelectorAll<HTMLElement>(HOME)].filter(usable)
       const typing = all.find((el) => el.contains(document.activeElement))
       const next = typing ?? (this.host && all.includes(this.host) ? this.host : (all.sort((a, b) => b.offsetWidth - a.offsetWidth)[0] ?? null))
-      if (next !== this.host) this.stale = true
+      if (next !== this.host) {
+        this.stale = true
+        this.moved = true
+      }
       this.host = next
     }
     const r = this.host?.getBoundingClientRect()
@@ -205,6 +249,7 @@ export class Stage {
     body.move([0, ground + (at ? 16 : 0), 0])
     const mind = new Mind(this.sp.id, body, lives++)
     mind.fx = (kind, p, amount, dir) => this.fx.add(kind, p, amount, dir)
+    mind.onHole = (h) => this.colour(h)
     if (at) body.leap([0, 30, 0])
     const key = `otto.life.${this.sp.id}`
     try {
@@ -223,6 +268,33 @@ export class Stage {
     return mind
   }
 
+  /** The panels show through a hole, so it has to know what they look like. */
+  private colour(h: Hole) {
+    const [x, y] = middle(h)
+    const [px, py] = [x * this.unit, innerHeight - y * this.unit]
+    const by = (d: number) => (h.slab.upright ? backdrop(px + d, py) : backdrop(px, py - d))
+    h.near = by(-16 * h.way)
+    h.far = by(16 * h.way)
+    // What is left of the divider moves about, so it has to stand out more than the divider did.
+    const wall = (by(0).match(/\d+/g) ?? [71, 85, 105]).map(Number)
+    const dark = wall[0] + wall[1] + wall[2] < 330
+    h.wall = `rgb(${[124, 138, 165].map((light, i) => (dark ? Math.round(wall[i] * 0.45 + light * 0.55) : wall[i])).join()})`
+  }
+
+  /** Reads the dividers, the same way Otto's spider does. */
+  private measure(above: number) {
+    const page = readDividers(above)
+    // Down to the bottom of the window if it ends just above it: nobody squeezes through below.
+    const end = (y: number) => (y > innerHeight - 48 ? innerHeight + 40 : y)
+    const thick = (el: Element, i: "width" | "height") => (el.getAttribute("role") === "separator" ? Math.max(4, el.getBoundingClientRect()[i]) : 4)
+    this.walls = {
+      upright: page.upright.map((d) => ({ id: idOf(d.el, d.el.getAttribute("role") === "separator" ? 997 : 995 + (Math.abs(d.x - d.el.getBoundingClientRect().left) < 20 ? 0 : 1)), x: d.x, top: d.top <= above + 2 ? -40 : d.top, bottom: end(d.bottom), thick: thick(d.el, "width") })),
+      flat: page.flat.map((d) => ({ id: idOf(d.el, 998), y: d.y, left: d.left, right: d.right, thick: thick(d.el, "height") })),
+    }
+    this.bars = [...document.querySelectorAll('[role="separator"]')].map(barOf)
+    if (!this.bars.length) this.bars = [...document.querySelectorAll(PANELS)].map(barOf)
+  }
+
   /** Looks at the page again when something on it moved. */
   private survey(now: number): Land {
     const r = this.edge!
@@ -231,10 +303,13 @@ export class Stage {
     const on = this.spots.find((s) => s.id === (this.mind.on?.id ?? FLOOR))
     // Whatever it stands on is watched all the time, the rest now and then.
     const moved = on ? !on.el.isConnected || on.el.getBoundingClientRect().top !== on.top : false
+    // Dividers can be dragged at any moment, and take whoever stands next to them along.
+    if (this.bars.some((b) => !b.el.isConnected || !sameBar(b, barOf(b.el)))) this.measure(above)
     const pause = Math.max(this.mind.perched || this.mind.body.state === "leap" ? 110 : 380, this.cost * 40)
     if ((moved && now - this.scanned > 30) || (this.stale && now - this.scanned > pause)) {
       const t = performance.now()
       this.spots = scan(document.getElementById("root") ?? document.body, { x0: 4, x1: innerWidth - 4, y0: above, y1: innerHeight - 6 })
+      this.measure(above)
       this.cost += (performance.now() - t - this.cost) * 0.4
       this.stale = false
       this.scanned = now
@@ -246,14 +321,28 @@ export class Stage {
     const right = r.left + r.width
     // Nothing right at the edge of the box, where the feet would not know which is which.
     const close = (s: Spot) => s.x1 > r.left && s.x0 < right && Math.abs(r.top - s.y) < 14
-    const surfaces = this.spots.filter((s) => up(s.y) + this.mind.rest * 1.4 < top && !close(s)).map((s) => ({ id: s.id, kind: s.kind, x0: across(s.x0), x1: across(s.x1), y: up(s.y) }))
+    const slabs: Slab[] = [
+      ...this.walls.upright.map((d) => ({ id: d.id, upright: true, at: across(d.x), lo: up(d.bottom), hi: up(d.top), thick: d.thick / k })),
+      ...this.walls.flat.map((d) => ({ id: d.id, upright: false, at: up(d.y), lo: across(d.left), hi: across(d.right), thick: d.thick / k })),
+    ]
+    const flat = slabs.filter((s) => !s.upright)
+    // Nor where it would hit its head on the divider above, or stand in the one below.
+    const low = (s: Spot) => flat.some((f) => f.lo < across(s.x1) && f.hi > across(s.x0) && f.at - up(s.y) > -8 && f.at - up(s.y) < this.mind.rest * 1.4)
+    const surfaces = this.spots.filter((s) => up(s.y) + this.mind.rest * 1.4 < top && !close(s) && !low(s)).map((s) => ({ id: s.id, kind: s.kind, x0: across(s.x0), x1: across(s.x1), y: up(s.y) }))
     const sides = sidesOf(this.spots).map((s) => ({ x: across(s.x), y0: up(s.bottom), y1: up(s.top), blocks: s.blocks }))
+    const tops = flat.map((s) => ({ id: s.id, kind: "floor" as const, x0: s.lo, x1: s.hi, y: s.at + s.thick / 2, slab: s }))
+    // Something to kick off from, like any other wall.
+    const faces = slabs.filter((s) => s.upright).flatMap((s) => [
+      { x: s.at - s.thick / 2, y0: s.lo, y1: s.hi, blocks: 1 as const, slab: s },
+      { x: s.at + s.thick / 2, y0: s.lo, y1: s.hi, blocks: -1 as const, slab: s },
+    ])
     const base = this.host ? [{ id: BASE, kind: "floor" as const, x0: 0, x1: room[1], y: up(innerHeight - 5) }] : []
     return {
       room,
       top,
-      surfaces: [{ id: FLOOR, kind: "floor", x0: across(r.left), x1: across(right), y: up(r.top) }, ...base, ...surfaces],
-      sides: [{ x: room[0], y0: -1e4, y1: 1e4, blocks: -1 }, { x: room[1], y0: -1e4, y1: 1e4, blocks: 1 }, ...sides],
+      surfaces: [{ id: FLOOR, kind: "floor", x0: across(r.left), x1: across(right), y: up(r.top) }, ...base, ...tops, ...surfaces],
+      sides: [{ x: room[0], y0: -1e4, y1: 1e4, blocks: -1 }, { x: room[1], y0: -1e4, y1: 1e4, blocks: 1 }, ...faces, ...sides],
+      slabs,
     }
   }
 
@@ -370,7 +459,7 @@ export class Stage {
   }
   private get lively() {
     const { act, body, mote, held } = this.mind
-    return held || !!mote || this.fx.busy || !["look", "sit", "sleep", "watch"].includes(act?.name ?? "") || Math.hypot(body.v[0], body.v[1]) > 8
+    return held || !!mote || this.fx.busy || this.mind.holes.length > 0 || !["look", "sit", "sleep", "watch"].includes(act?.name ?? "") || Math.hypot(body.v[0], body.v[1]) > 8
   }
   private napping = false
   private wasNapping = false
@@ -405,7 +494,7 @@ export class Stage {
     const calmLevel = getCalmLevel()
     const sleeping = act?.name === "sleep" && Math.abs(body.v[0]) < 1 && !mote && !this.fx.busy
     const tier = sleeping ? "sleep" : this.lively ? "lively" : "idle"
-    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held, power: this.fx.vivid || !!this.mind.chute })
+    const delayMs = motionFrameDelayMs({ tier, calmLevel, dragging: held, power: this.fx.vivid || !!this.mind.chute || this.mind.holes.length > 0 })
     if (delayMs > 0) {
       this.napping = true
       this.nap = setTimeout(() => {
@@ -424,7 +513,9 @@ export class Stage {
     const ground = (innerHeight - r.top) / k
     // The window changed size: that is not an earthquake.
     const jump = ground - mind.world.ground
-    if (mind.world.ground && Math.abs(jump) > 50 && !mind.perched && mind.body.state === "walk") mind.body.move([0, jump, 0])
+    if (this.moved && mind.world.ground) mind.on = null
+    else if (mind.world.ground && Math.abs(jump) > 50 && !mind.perched && mind.body.state === "walk") mind.body.move([0, jump, 0])
+    this.moved = false
     const c = this.caret && performance.now() - this.caret.at < 700 ? this.world(this.caret.x, this.caret.y) : null
     const now = performance.now()
     if (now - this.asked > 300) {
@@ -443,6 +534,7 @@ export class Stage {
       task: this.task,
     }
     for (let i = 0; i < n; i++) mind.step(STEP, world)
+    this.fx.floor = mind.world.ground
     this.fx.step(n * STEP)
     if (this.word && mind.act?.name !== "inspect") {
       CSS.highlights?.delete("otto-word")
@@ -490,14 +582,14 @@ export class Stage {
 
     // Light and shadow: when only the ground shadow/glow under feet is visible, use a compact positioned
     // canvas instead of clearing & compositing a full-screen 1440x800+ texture every frame (pixel-identical!).
-    const wideFx = this.fx.busy || !!mind.thread || !!mind.lift || !!mind.chute || !!mind.mote
+    const wideFx = this.fx.busy || !!mind.thread || !!mind.lift || !!mind.chute || !!mind.mote || mind.holes.length > 0
     let fxLeft = 0
     let fxTop = 0
     let w: number
     let h: number
     if (wideFx) {
       w = Math.round(innerWidth * dpr)
-      h = Math.round(Math.min(innerHeight, Math.max(r.top + DOWN, page(ground) + DOWN)) * dpr)
+      h = Math.round((mind.holes.length ? innerHeight : Math.min(innerHeight, Math.max(r.top + DOWN, page(ground) + DOWN))) * dpr)
     } else {
       const boxW = Math.max(180, Math.ceil(body.size.half * k * 4.8))
       const boxH = Math.max(40, Math.ceil(14 * k) + 8)

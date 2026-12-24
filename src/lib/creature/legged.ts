@@ -206,8 +206,10 @@ export class Legged implements Body {
     )
     // A few still moments, so that nothing swings into place on the first frame.
     for (let i = 0; i < 90; i++) this.step(1 / 120, 0)
+    this.front = Math.hypot(this.nose[0] - this.chest.p[0], this.nose[2] - this.chest.p[2])
   }
 
+  readonly front: number
   get at(): V3 {
     return mix(this.hips.p, this.chest.p, 0.5)
   }
@@ -700,7 +702,8 @@ export class Legged implements Body {
       const trail = clamp(dot(sub(leg.foot, home), flat.f) * s.slide, -0.2 * leg.reach, 0.2 * leg.reach)
       if (walking) leg.joint = mad(leg.joint, flat.f, trail)
 
-      if (leg.task && walking) this.reach(leg, dt)
+      // Hanging in the air by itself, it can still use its paws.
+      if (leg.task && (walking || this.state === "held")) this.reach(leg, dt)
       else if (!walking || this.sliding || this.upright < 0.35 || (on === 1 && this.now.rear.x > 0.35)) {
         if (this.loose(leg, home, dt)) touched++
       } else if (leg.down) {

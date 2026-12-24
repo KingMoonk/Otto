@@ -1,7 +1,7 @@
 /** Turns what the agent or `/spider` asks for into something any animal can do its own way. */
 import type { SpiderActionStep } from "../../../shared/types"
 
-export type OrderKind = "flip" | "hop" | "groom" | "sleep" | "wake" | "cheer" | "fright" | "curious" | "yawn" | "proud" | "type" | "own" | "travel" | "read"
+export type OrderKind = "flip" | "hop" | "groom" | "sleep" | "wake" | "cheer" | "fright" | "curious" | "yawn" | "proud" | "type" | "own" | "travel" | "read" | "breach"
 
 export interface Order {
   kind: OrderKind
@@ -23,6 +23,8 @@ const PLAIN: Partial<Record<SpiderActionStep["action"], OrderKind>> = {
   climb_wall: "travel",
   ceiling_prowl: "travel",
   move_to: "travel",
+  breach_divider: "breach",
+  probe_outer_wall: "breach",
 }
 const FEELINGS: Record<NonNullable<SpiderActionStep["emotion"]>, OrderKind> = {
   happy: "cheer",

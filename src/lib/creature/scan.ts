@@ -23,7 +23,7 @@ const SKIP = "header,textarea,input,select,svg,canvas,video,iframe,script,style,
 const ids = new WeakMap<object, number>()
 let next = FLOOR + 1
 /** The same line of the same paragraph keeps its number for as long as it exists. */
-function idOf(o: object, line: number) {
+export function idOf(o: object, line: number) {
   let id = ids.get(o)
   if (!id) ids.set(o, (id = next++))
   return id * 1000 + line

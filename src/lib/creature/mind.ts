@@ -7,9 +7,10 @@ import { type Body, calm, type Intent } from "./body"
 import type { Behaviour } from "./behaviours"
 import { Chute } from "./cloth"
 import { BASE, FLOOR, type Land, type Powers, type Surface } from "./land"
-import { add, clamp, Dice, dist, drift, ease, lerp, mad, type V3 } from "./math"
+import { add, clamp, Dice, dist, drift, ease, lerp, mad, smooth, type V3 } from "./math"
 import { ALL_BEHAVIOURS } from "./otto"
 import type { Order } from "./orders"
+import { type Hole, Keeper, openAt, tend } from "./walls"
 
 export type Want = Partial<Omit<Intent, "tail">> & { tail?: Partial<Intent["tail"]> }
 export type Act = Generator<Want, void, void>
@@ -37,6 +38,8 @@ export interface Lift {
   by: "balloon" | "wings" | "thread"
   /** 0…1: how full the balloon is. */
   full: number
+  /** The balloon has a ceiling above it and slides aside, -1…1. */
+  lean?: number
 }
 
 /** What the animal can know about the app. Units are its own; y is up from the bottom of the window. */
@@ -61,7 +64,9 @@ export interface Memory {
   bond: number
 }
 
-export type Fx = "spark" | "burst" | "dust" | "print" | "ring" | "fire" | "smoke" | "bubble" | "ink" | "balloon"
+export type Fx = "spark" | "burst" | "dust" | "print" | "ring" | "fire" | "smoke" | "bubble" | "ink" | "balloon" | Chip
+/** What comes off a wall when somebody works on it. */
+export type Chip = "glass" | "paper" | "brick" | "ice" | "dirt" | "leaf" | "shaving" | "goo" | "strip"
 
 /** Something small and bright to chase: a message on its way, or just a firefly. */
 export interface Mote {
@@ -136,6 +141,15 @@ export class Mind {
   /** In a planned leap: the one thing it means to land on. */
   aim: Surface | null = null
   chute: Chute | null = null
+  /** Ways through dividers that it has made and that have not closed yet. */
+  holes: Hole[] = []
+  private readonly keeper = new Keeper()
+  /** Went through a wall on purpose, and stays there until then. */
+  visit = 0
+  /** Where it was going when a wall came in between, and until when it still wants to. */
+  errand: { on: number; x: number; until: number } | null = null
+  /** At work on a wall: it may stand right at the edge of the box, and is not distracted easily. */
+  brink = false
   /** When it was last on something. */
   readonly been = new Map<number, number>()
   memory: Memory = { moves: {}, bond: 0 }
@@ -162,6 +176,8 @@ export class Mind {
   private readonly mine: readonly Behaviour[]
 
   fx: (kind: Fx, p: V3, amount?: number, dir?: V3) => void = () => {}
+  /** A new hole wants to know what colour the panels around it are. */
+  onHole: (h: Hole) => void = () => {}
 
   constructor(
     readonly id: string,
@@ -280,6 +296,7 @@ export class Mind {
     const { land } = world
     if (!land) return world
     const { body } = this
+    this.holes = tend(this.holes, land, dt)
     const floor = land.surfaces.find((s) => s.id === FLOOR)!
     const base = land.surfaces.find((s) => s.id === BASE) ?? floor
     if (this.on) {
@@ -290,15 +307,16 @@ export class Mind {
     }
     if (this.aim) this.aim = land.surfaces.find((s) => s.id === this.aim!.id) ?? floor
     const [x, y] = body.at
-    const over = (s: Surface, by: number) => x > s.x0 - by && x < s.x1 + by
+    // A divider carries everyone, except where there is a hole in it.
+    const over = (s: Surface, by: number) => x > s.x0 - by && x < s.x1 + by && !(s.slab && openAt(this.holes, s.slab, x))
     const flying = body.state !== "walk"
     if (body.state === "held") this.on = null
     else if (flying || !this.on || (this.on.id !== base.id && !over(this.on, 2))) {
       const still = this.on
       let best = base
       for (const s of land.surfaces) {
-        if (s.y <= best.y || !over(s, 2) || (flying && this.aim && s.id !== this.aim.id && !(s.id === still?.id && body.v[1] > 24))) continue
-        const above = s === still && flying ? y > s.y + this.rest * 0.4 : y - this.rest * 0.8 >= s.y && body.v[1] <= 5
+        if (s.y <= best.y || !over(s, 2) || (flying && this.aim && !s.slab && s.id !== this.aim.id && !(s.id === still?.id && body.v[1] > 24))) continue
+        const above = s.slab ? y > s.y : s === still && flying ? y > s.y + this.rest * 0.4 : y - this.rest * 0.8 >= s.y && body.v[1] <= 5
         if (above) best = s
       }
       this.on = best
@@ -313,7 +331,8 @@ export class Mind {
     if (body.state === "leap" && !body.bracing && this.act?.name !== "parkour") {
       const r = body.size.half * 0.4
       for (const s of land.sides) {
-        if (y > s.y1 || y < s.y0 || body.v[0] * s.blocks <= 0) continue
+        // Dividers look after themselves, and have holes.
+        if (s.slab || y > s.y1 || y < s.y0 || body.v[0] * s.blocks <= 0) continue
         const [was, now] = [(s.x - this.lastX) * s.blocks - r, (s.x - x) * s.blocks - r]
         if (was < 0 || now > 0) continue
         body.waft([-body.v[0] * 1.35, 0, 0])
@@ -326,15 +345,46 @@ export class Mind {
     // In the air there is the box underneath, or only the bottom of the window.
     const s = this.on ?? (y > floor.y - 2 && over(floor, 2) ? floor : base)
     const half = body.size.half
-    const [lo, hi] = flying || !this.on ? [land.room[0] + 4, land.room[1] - 4] : s.id === FLOOR ? [s.x0 + half * 0.8 + 6, s.x1 - half * 0.8 - 6] : [s.x0, s.x1].map((v, i) => v + (i ? -1 : 1) * Math.min((s.x1 - s.x0) / 2 - 1, half * 0.5))
+    const [lo, hi] = flying || !this.on ? [land.room[0] + 4, land.room[1] - 4] : s.id === FLOOR && !this.brink ? [s.x0 + half * 0.8 + 6, s.x1 - half * 0.8 - 6] : [s.x0, s.x1].map((v, i) => v + (i ? -1 : 1) * Math.min((s.x1 - s.x0) / 2 - 1, half * (this.brink ? 0.1 : 0.5)))
     if (flying) this.bounds = [lo, hi]
     else {
       const [a, b] = this.wasOn === s.id ? this.bounds : [-1e4, 1e4]
       this.bounds = [Math.min(lo, Math.max(a, x - half * 0.7)), Math.max(hi, Math.min(b, x + half * 0.7))]
     }
     this.wasOn = flying ? -1 : s.id
-    body.span = this.bounds
+    body.span = this.solid(this.bounds, dt)
     return { ...world, ground: s.y }
+  }
+
+  /** Dividers stop it, however it moves. Only your hand carries it over them. */
+  private solid(room: readonly [number, number], dt: number): readonly [number, number] {
+    const { body, keeper } = this
+    const slabs = this.world.land?.slabs
+    if (!slabs?.length || this.hand) {
+      keeper.release()
+      return room
+    }
+    // It keeps its nose out of the wall, and most of its tail. With its feet on it, it is as close as its legs are short.
+    const c = Math.cos(body.yaw)
+    const back = body.size.half * 0.45
+    const near = this.act?.name === "parkour" && body.state === "leap" ? Math.min(back, this.powers.reach - 1) : 1e3
+    const gap = (toward: number) => Math.min(near, lerp(back, Math.max(back, body.front + 0.5), smooth(toward * 1.6)))
+    return keeper.clip(room, slabs, this.holes, body.at, body.size.half, [gap(-c), gap(c)], dt)
+  }
+
+  /** Bumps its head on a divider above. Flying, it does not sink through the one below either. */
+  private bonk(was: number) {
+    const { body } = this
+    const slabs = this.world.land?.slabs
+    if (!slabs?.length || this.hand || body.state === "walk") return
+    const up = body.size.tall * 0.4
+    const under = slabs.find((s) => !s.upright && body.at[0] > s.lo - 4 && body.at[0] < s.hi + 4 && was >= s.at && body.at[1] < s.at + this.rest * 0.4 && !openAt(this.holes, s, body.at[0]))
+    if (under && body.state === "held") return body.move([0, under.at + this.rest * 0.4 - body.at[1], 0])
+    const hit = this.keeper.ceiling(slabs, this.holes, was, body.at, up)
+    if (!hit) return
+    if (body.state === "leap" && body.v[1] > 60) this.fx("dust", [body.at[0], hit.at, 0], 0.4)
+    if (body.v[1] > 0) body.waft([0, -body.v[1] * 1.2, 0])
+    body.move([0, hit.at - up - body.at[1], 0])
   }
 
   /** Too high to just fall. */
@@ -375,6 +425,9 @@ export class Mind {
     if (this.act) this.last.set(this.act.name, this.t)
     this.act = this.run = null
     for (const i of [0, 1, 2] as const) this.body.paw(i, null)
+    this.brink = false
+    // Called away in the middle of it: what it began closes again.
+    for (const h of this.holes) if (!h.left) h.left = 0.01
     if (this.thread || this.lift) {
       if (this.lift?.by === "balloon") this.fx("burst", add(this.body.at, [0, 24, 0]), 0.5)
       this.thread = this.lift = null
@@ -512,7 +565,8 @@ export class Mind {
 
   private choose() {
     let best: Behaviour | null = null
-    let top = this.act ? (this.act.keep ?? 0.5) : 0.05
+    // Half a hole is of no use to anybody: at a wall it finishes what it began.
+    let top = this.act ? Math.max(this.act.keep ?? 0.5, this.brink ? 1.6 : 0) : 0.05
     for (const b of this.mine) {
       if (b === this.act || !b.score || (this.act && (b.prio ?? 0) < (this.act.prio ?? 0))) continue
       if (this.since(b.name) < (b.cool ?? 0)) continue
@@ -535,7 +589,8 @@ export class Mind {
       c.go()
     }
 
-    const leaping = body.state === "leap"
+    const aloft = () => body.state === "leap"
+    const leaping = aloft()
     if (this.wasLeap && !leaping && !this.act) this.think = 0
     this.wasLeap = leaping
     this.think -= dt
@@ -545,6 +600,8 @@ export class Mind {
     }
     const r = this.run?.next()
     if (r?.done) this.stop()
+    // Off the ground only just now: from here on the edge it stood on no longer holds it back.
+    if (!leaping && aloft() && world.land) body.span = this.solid([world.land.room[0] + 4, world.land.room[1] - 4], 0)
     const want: Want = r && !r.done ? r.value : {}
 
     // Underneath it all: breathing, blinking, looking around, a tail that shows the mood.
@@ -578,7 +635,9 @@ export class Mind {
     }
     intent.lids = this.blink < 0 ? 0 : (want.lids ?? 1) * drowsy
     body.want = intent
+    const was = body.at[1]
     body.step(dt, this.world.ground)
+    this.bonk(was)
     this.fall(dt)
     // Numbers gone bad would leave the ledge empty for good.
     if (!Number.isFinite(body.at[0] + body.at[1])) this.broken = true

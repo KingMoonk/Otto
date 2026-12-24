@@ -134,6 +134,7 @@ Plus:
 - **Local Voice Companion (`Ctrl+Shift+Space`)**: Floating voice HUD with local Faster-Whisper / OS speech recognition and streaming TTS.
 - **Live Multiplayer Co-Editing**: Optional LAN/Tailscale collaborative editing powered by Yjs with guest-safe tool routing and review mode.
 - **Otto Spider**: An optional interactive desk companion with resource-aware calming when models are active.
+- **Animal companions**: Fifteen animals can take the spider's place. The dividers between panels are solid for all of them, and each has its own way through: the snake unzips it, the wolf howls it to pieces, the dragon melts it, the panda eats it. `/spider breach` sends yours next door.
 
 ---
 

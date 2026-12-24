@@ -81,9 +81,11 @@ export class Octopod implements Body {
     })
     for (const a of this.arms) a.foot = this.home(a)
     this.size = { half: spec.home[0] + 3, tall: spec.tall + spec.mantle * 1.8 }
+    this.front = spec.home[0] + 1
     for (let i = 0; i < 90; i++) this.step(1 / 120, 0)
   }
 
+  readonly front: number
   r(i: number) {
     return this.spec.r(i / this.spec.n)
   }

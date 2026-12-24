@@ -2,8 +2,10 @@
 import type { Pose } from "./body"
 import { dart, dream, FLOOR, KICK, lob, type Plan, sink, type Surface } from "./land"
 import { add, clamp, dist, drift, lerp, mad, smooth, span, TAU, type V3 } from "./math"
-import type { Act, Mind, Want } from "./mind"
+import { cross, walled } from "./breach"
+import type { Act, Lift, Mind, Want } from "./mind"
 import { POSES } from "./poses"
+import { between } from "./walls"
 
 export interface Behaviour {
   name: string
@@ -95,15 +97,10 @@ export function launch(m: Mind, v: V3, on: Surface | null, turns?: Parameters<Mi
 /** Whether its legs are up to this. */
 export const can = (p: Mind["powers"], v: V3) => Math.abs(v[0]) <= p.most * 1.1 && v[1] <= Math.sqrt(2 * p.g * p.top) * 1.05
 
-/**
- * Crosses the window where no jump would do: on its own wings, on a strand of silk,
- * or hanging from a balloon. It is carried, not placed, so it swings and can be knocked off.
- */
-export function* travel(m: Mind, to: V3, on: Surface | null = null): Act {
+/** Gets off the ground with whatever it has for that, and says what it was. */
+export function* takeoff(m: Mind, to: V3, dir: number): Generator<Want, Lift["by"], void> {
   const b = m.body
   const by = m.id === "spider" ? "thread" : b.float <= 0.6 ? "wings" : "balloon"
-  const roof = (m.world.land?.top ?? 1e4) - m.rest
-  const dir = to[0] >= b.at[0] ? 1 : -1
   if (by === "balloon") {
     // Puffs it up first.
     m.lift = { by, full: 0 }
@@ -112,24 +109,49 @@ export function* travel(m: Mind, to: V3, on: Surface | null = null): Act {
       return { yaw: face(dir, 0.6), puff: 0.5 + 0.5 * Math.sin(t * 11), jaw: 0.12, gaze: add(b.head, [0, 26, 10]), pose: UPRIGHT.includes(m.id) ? POSES.stand : POSES.sit, tense: 0.6 }
     })
   } else yield* hold(m, 0.4, { yaw: face(dir, 0.3), pose: POSES.crouch, gaze: to, tense: 1 })
-  const from = b.at
-  b.grab(from)
+  b.grab(b.at)
   m.lift = { by, full: 1 }
-  const peak = Math.min(roof, Math.max(from[1], to[1]) + (by === "balloon" ? 34 : 24))
-  const up = Math.max(0, peak - from[1])
+  return by
+}
+
+/**
+ * Crosses the window where no jump would do: on its own wings, on a strand of silk,
+ * or hanging from a balloon. It is carried, not placed, so it swings and can be knocked off.
+ */
+export function* travel(m: Mind, to: V3, on: Surface | null = null): Act {
+  const b = m.body
+  // Not even by air: first a way through the wall.
+  if (walled(m, to) && !(yield* cross(m, to))) return
+  const { land } = m.world
+  const dir = to[0] >= b.at[0] ? 1 : -1
+  const by = yield* takeoff(m, to, dir)
+  const from = b.at
+  // The divider above is the ceiling, and what stands between two panels is flown around.
+  let roof = (land?.top ?? 1e4) - m.rest
+  let hook = 1e4
+  for (const s of land?.slabs ?? []) {
+    if (s.upright || s.at < Math.max(from[1], to[1]) || s.hi < Math.min(from[0], to[0]) || s.lo > Math.max(from[0], to[0])) continue
+    roof = Math.min(roof, s.at - b.size.tall * 0.5)
+    hook = Math.min(hook, s.at)
+  }
+  const high = Math.max(from[1], to[1])
+  const free = (y: number) => !between(land, from, [from[0], y, 0], m.holes) && !between(land, [from[0], y, 0], [to[0], y, 0], m.holes) && !between(land, [to[0], y, 0], to, m.holes)
+  const most = Math.min(roof, high + (by === "balloon" ? 34 : 24))
+  const peak = [most, (most + high) / 2, high + 1].find(free)
+  const up = Math.max(0, (peak ?? high) - from[1])
   const pace = by === "balloon" ? 72 : 125
-  const time = clamp((up + Math.abs(to[0] - from[0]) + Math.max(0, peak - to[1]) * 0.5) / pace, 1.2, 9)
+  const time = clamp((up + Math.abs(to[0] - from[0]) + Math.max(0, (peak ?? high) - to[1]) * 0.5) / pace, 1.2, 9)
   // How far it hangs below where it is being taken: a snake hangs a long way.
   let sag = 0
   yield* hold(m, time, (t, k) => {
     // Up first, then across, then in to land.
-    const x = lerp(from[0], to[0], smooth(clamp((k - 0.12) / 0.8)))
-    const y = k < 0.55 ? lerp(from[1], peak, smooth(k / 0.55)) : lerp(peak, Math.min(roof, to[1] + 4 + m.rest * 0.5 + sag), smooth((k - 0.55) / 0.45))
+    const x = lerp(from[0], to[0], smooth(peak === undefined ? k : clamp((k - 0.12) / 0.8)))
+    const y = peak === undefined ? lerp(from[1], to[1] + 4, smooth(k)) : k < 0.55 ? lerp(from[1], peak, smooth(k / 0.55)) : lerp(peak, Math.min(roof, to[1] + 4 + m.rest * 0.5 + sag), smooth((k - 0.55) / 0.45))
     const sway = Math.sin(t * (by === "wings" ? 5 : 2.2)) * (1 - k) * (by === "thread" ? 7 : by === "balloon" ? 4 : 1.5)
     const spot: V3 = [x + sway, Math.min(roof, y + (by === "wings" ? Math.sin(t * 13) * 1.6 : 0)), 0]
     b.drag(spot)
     sag += (clamp(spot[1] - b.at[1], 0, 40) - sag) * 0.02
-    if (by === "thread") m.thread = [x, roof + 60, 0]
+    if (by === "thread") m.thread = [x, hook, 0]
     return {
       yaw: face(dir, by === "wings" ? 0.25 : 0.55),
       gaze: k > 0.6 ? to : t % 3 < 1.9 ? add(b.at, [dir * 60, -20, 20]) : you(m),
@@ -158,6 +180,7 @@ export function* down(m: Mind): Act {
   const [lo, hi] = [floor.x0 + b.size.half + 4, floor.x1 - b.size.half - 4]
   const dir = b.at[0] < (lo + hi) / 2 ? 1 : -1
   const to: V3 = [clamp(b.at[0] + dir * m.dice.range(14, 46), lo, hi), floor.y + m.rest, 0]
+  if (walled(m, to) && (!(yield* cross(m, to)) || !m.perched)) return
   // Has a look first.
   yield* hold(m, m.dice.range(0.35, 0.8), { yaw: face(dir, 0.4), gaze: [to[0], floor.y, 6], pose: with_(POSES.crouch, { chest: 0.55, neck: -0.7 }), ears: 0.7 })
   const p = m.powers

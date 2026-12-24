@@ -1,5 +1,6 @@
 /** The page as a place: what can be stood on, and what can be run into. */
 import { type Dice, type V3 } from "./math"
+import { inTheWay, type Slab } from "./walls"
 
 export interface Surface {
   /** Stays the same while the thing on the page does. FLOOR is the edge of the input box, BASE the bottom of the window. */
@@ -8,6 +9,8 @@ export interface Surface {
   x1: number
   y: number
   kind: "floor" | "text" | "box"
+  /** The top of a divider: nobody falls through it, whatever they are aiming for. */
+  slab?: Slab
 }
 
 /** The side of something. `blocks` is the direction of travel that it stops. */
@@ -16,6 +19,8 @@ export interface Side {
   y0: number
   y1: number
   blocks: 1 | -1
+  /** The face of a divider. */
+  slab?: Slab
 }
 
 export interface Land {
@@ -24,6 +29,8 @@ export interface Land {
   top: number
   surfaces: readonly Surface[]
   sides: readonly Side[]
+  /** Dividers between panels. Solid from every side. */
+  slabs?: readonly Slab[]
 }
 
 export const FLOOR = 0
@@ -138,6 +145,8 @@ export function dream(land: Land, on: Surface, span: readonly [number, number], 
         hop.n = (back ? 1 : -1) * (most > 1 && dice.chance(0.35) ? 2 : 1)
       }
     }
+    // Not through a divider.
+    if (inTheWay(land, at, hop.shot.v, hop.shot.air, p.g)) return null
     name.push(`${hop.n > 0 ? "back" : hop.n < 0 ? "front" : ""}${Math.abs(hop.n) > 1 ? "2" : ""}${hop.side ? "wall" : hop.on!.y > on.y + 6 ? "up" : hop.on!.y < on.y - 6 ? "down" : "level"}`)
     hops.push(hop)
     if (hop.on) return { start, hops, name: name.join(">") }

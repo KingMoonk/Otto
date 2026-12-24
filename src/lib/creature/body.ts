@@ -151,6 +151,8 @@ export interface Body {
   readonly effort: number
   /** Half its length and its full height, for keeping it on the ledge. */
   readonly size: { half: number; tall: number }
+  /** How far the nose is ahead of what `span` holds back. */
+  readonly front: number
   /** Its walk, its trot and its run, in units per second. */
   readonly paces: readonly [number, number, number]
   /** How hard gravity pulls it down in a leap. */

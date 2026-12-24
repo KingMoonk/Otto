@@ -7,6 +7,7 @@
 import { BEHAVIOURS, type Behaviour, can, dirOf, everyone, face, FURRY, go, hold, hop, launch, leap, PAWS, SIGNATURE, travel, type Trick, until, UPRIGHT, with_, you } from "./behaviours"
 import { BASE, FLOOR, lob, type Surface } from "./land"
 import { add, clamp, drift, lerp, smooth, TAU, type V3 } from "./math"
+import { behind, cross, walled } from "./breach"
 import type { Act, Mind, Task, Want } from "./mind"
 import type { Order } from "./orders"
 import { POSES } from "./poses"
@@ -41,8 +42,17 @@ export function placeNear(m: Mind, at: V3): Place | null {
 /** Walks if it can, jumps if it must, and takes the balloon when neither will do. */
 export function* reach(m: Mind, to: Place, pace: 0 | 1 | 2 = 1, fly = true): Act {
   const b = m.body
-  if (m.on?.id === to.on.id) return yield* go(m, to.x, pace, { ears: 0.7 })
   const spot: V3 = [to.x, to.on.y + m.rest, 0]
+  // A divider in between takes some work, which is not worth it for a quick look.
+  if (walled(m, spot)) {
+    if (!fly) return
+    // The steps on the way there are not errands of their own.
+    const mine = m.errand ? null : (m.errand = { on: to.on.id, x: to.x, until: m.t + 45 })
+    const ok = yield* cross(m, spot)
+    if (mine) m.errand = null
+    if (!ok) return
+  }
+  if (m.on?.id === to.on.id) return yield* go(m, to.x, pace, { ears: 0.7 })
   const p = m.powers
   const shot = lob(b.at, spot, 6, p.g)
   if (can(p, shot.v)) {
@@ -198,6 +208,12 @@ const ORDERS: Record<Order["kind"], (m: Mind, o: Order) => Act> = {
   *travel(m) {
     yield* wanderFar(m)
   },
+  *breach(m) {
+    const to = behind(m)
+    if (to) {
+      if (yield* cross(m, to)) m.visit = m.t + m.dice.range(10, 20)
+    } else yield* ORDERS.own(m, { kind: "own" })
+  },
   *read(m) {
     yield* named(m.perched ? "inspect" : "explore").run(m)
   },
@@ -335,7 +351,7 @@ const OTTO: Behaviour[] = [
     keep: 1.3,
     cool: 3,
     // Missed the box and landed at the bottom of the window.
-    score: (m) => (m.stranded && m.act?.name !== "sleep" ? 0.75 + clamp(m.perchedFor / 8) * 0.5 : 0),
+    score: (m) => (m.stranded && m.t > m.visit && m.act?.name !== "sleep" ? 0.75 + clamp(m.perchedFor / 8) * 0.5 : 0),
     *run(m) {
       yield* hold(m, m.dice.range(0.8, 1.8), (t) => ({ gaze: t < 0.7 ? you(m) : add(m.body.head, [Math.sin(t * 2) * 50, 60, 20]), tilt: 0.3, ears: 0.8 }))
       const { land } = m.world
@@ -359,6 +375,39 @@ const OTTO: Behaviour[] = [
       m.curiosity *= 0.5
       yield* wanderFar(m)
       if (m.perched) m.later(0.2, () => m.start("inspect"))
+    },
+  },
+  {
+    name: "carry on",
+    prio: 1,
+    keep: 0.8,
+    cool: 0.4,
+    // The way through the wall ended in a fall. It still knows where it was going.
+    score: (m) => (m.errand && m.t < m.errand.until ? 1.02 : 0),
+    *run(m) {
+      const e = m.errand
+      const on = e && m.world.land?.surfaces.find((s) => s.id === e.on)
+      m.errand = null
+      if (on) yield* reach(m, { on, x: clamp(e.x, on.x0, on.x1) })
+    },
+  },
+  {
+    name: "next door",
+    keep: 0.97,
+    cool: 80,
+    // What is behind that wall?
+    score: (m) => {
+      const { land, agent } = m.world
+      if (!land?.slabs?.length || agent !== "idle" || m.quiet < 8 || m.fear > 0.1) return 0
+      return (m.curiosity * m.temper.nosy * 0.5 + m.play * m.temper.playful * 0.4) * m.energy
+    },
+    *run(m) {
+      const to = behind(m)
+      if (!to) return
+      m.curiosity *= 0.5
+      if (!(yield* cross(m, to))) return
+      m.visit = m.t + m.dice.range(10, 20)
+      yield* hold(m, 1.2, (t) => ({ gaze: t < 0.5 ? you(m) : add(m.body.head, [dirOf(m) * 60, 30, 20]), ears: 1, tilt: 0.3 }))
     },
   },
   {

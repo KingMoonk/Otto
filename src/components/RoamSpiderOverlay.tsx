@@ -77,6 +77,7 @@ import {
   type HorizontalDividerSpan,
   type SolidDividerSpan,
 } from '../lib/spiderDividers';
+import { readDividers } from '../lib/dividerScan';
 import {
   findFloorSupport,
   findMatchingLivePlatform,
@@ -445,90 +446,41 @@ function sampleStructuralGeometry(): {
 } {
   const panels: RectBox[] = [];
   const structuralPlatforms: RectBox[] = [];
-  const rawDividerXs: { x: number; top: number; bottom: number }[] = [];
-  const rawDividerYs: { y: number; left: number; right: number }[] = [];
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
   const streamingBox = sampleStreamingBoxOnly();
 
-  // 1a. Explicit split-pane dividers (`role="separator"` in DockLayout & CodeIdeView)
-  document.querySelectorAll<HTMLElement>('[role="separator"]').forEach((el) => {
-    if (el.closest('[data-spider-ui="true"]')) return;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0 || r.bottom <= CEILING_Y || r.top >= vh) return;
-    const orient = el.getAttribute('aria-orientation');
-    const isVert = orient === 'vertical' || (orient !== 'horizontal' && r.height >= r.width * 2);
-    if (isVert) {
-      if (r.height < 60) return;
-      const cx = (r.left + r.right) * 0.5;
-      if (cx <= 28 || cx >= vw - 28) return;
-      // Snap full-height vertical splitters that begin just under a pane tab bar cleanly up to CEILING_Y
-      const top = r.top <= CEILING_Y + 48 ? CEILING_Y : Math.max(CEILING_Y, r.top);
-      const bottom = Math.min(vh - 4, r.bottom);
-      rawDividerXs.push({ x: cx, top, bottom });
-    } else {
-      if (r.width < 60) return;
-      const cy = (r.top + r.bottom) * 0.5;
-      if (cy <= CEILING_Y + 24 || cy >= vh - 24) return;
-      const left = Math.max(4, r.left);
-      const right = Math.min(vw - 4, r.right);
-      rawDividerYs.push({ y: cy, left, right });
+  // Dividers and panels come from the page the same way for the spider and the animals.
+  const page = readDividers(CEILING_Y);
+  for (const h of page.flat) {
+    structuralPlatforms.push({
+      left: h.left,
+      top: h.y - 3,
+      right: h.right,
+      bottom: h.y + 5,
+      width: h.right - h.left,
+      height: 8,
+      kind: 'ledge',
+    });
+  }
+  for (const p of page.panels) {
+    const box: RectBox = { ...p, kind: 'panel' };
+    panels.push(box);
+    // Only create a walkable floor ledge for panels whose top sits below the ceiling bar
+    // (top-of-window panels share the ceiling and must not create a phantom upright floor at CEILING_Y).
+    if (box.top > CEILING_Y + 14) {
       structuralPlatforms.push({
-        left,
-        top: cy - 3,
-        right,
-        bottom: cy + 5,
-        width: right - left,
+        left: box.left,
+        top: box.top,
+        right: box.right,
+        bottom: box.top + 8,
+        width: box.width,
         height: 8,
         kind: 'ledge',
       });
     }
-  });
-
-  // 1b. Structural panels & docked IDE panes (supports narrow sidebars down to 90px)
-  document
-    .querySelectorAll<HTMLElement>('[data-panel-wall], [data-dock-panel], .cm-editor, aside')
-    .forEach((el) => {
-      if (el.closest('[data-spider-ui="true"]')) return;
-      const r = el.getBoundingClientRect();
-      if (r.width < 90 || r.height < 80 || r.bottom <= CEILING_Y || r.top >= vh) return;
-      const cs = window.getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.1) return;
-      const box: RectBox = {
-        left: Math.max(4, r.left),
-        top: Math.max(CEILING_Y, r.top),
-        right: Math.min(vw - 4, r.right),
-        bottom: Math.min(vh - 4, r.bottom),
-        width: r.width,
-        height: r.height,
-        kind: 'panel',
-      };
-      panels.push(box);
-      // Only create a walkable floor ledge for panels whose top sits below the ceiling bar
-      // (top-of-window panels share the ceiling and must not create a phantom upright floor at CEILING_Y).
-      if (box.top > CEILING_Y + 14) {
-        structuralPlatforms.push({
-          left: box.left,
-          top: box.top,
-          right: box.right,
-          bottom: box.top + 8,
-          width: box.width,
-          height: 8,
-          kind: 'ledge',
-        });
-      }
-
-      if (box.height >= 120) {
-        const snapTop = box.top <= CEILING_Y + 48 ? CEILING_Y : box.top;
-        if (box.left > 36 && box.left < vw - 36) {
-          rawDividerXs.push({ x: box.left, top: snapTop, bottom: box.bottom });
-        }
-        if (box.right > 36 && box.right < vw - 36) {
-          rawDividerXs.push({ x: box.right, top: snapTop, bottom: box.bottom });
-        }
-      }
-    });
+  }
 
   // Top ledge of visible chat/shell composer forms (walkable platform only when visibly bordered/filled)
   const visCtx = buildDomVisibilityContext(vw, vh);
@@ -561,38 +513,12 @@ function sampleStructuralGeometry(): {
     { x: vw - 4, top: CEILING_Y, bottom: vh - 4, nx: -1, isDivider: false },
   ];
 
-  const mergedDividers: { x: number; top: number; bottom: number; count: number }[] = [];
-  for (const d of rawDividerXs) {
-    const existing = mergedDividers.find(
-      (m) => Math.abs(m.x - d.x) <= 18 && Math.min(m.bottom, d.bottom) - Math.max(m.top, d.top) > 40
-    );
-    if (existing) {
-      existing.x = (existing.x * existing.count + d.x) / (existing.count + 1);
-      existing.top = Math.min(existing.top, d.top);
-      existing.bottom = Math.max(existing.bottom, d.bottom);
-      existing.count++;
-    } else {
-      mergedDividers.push({ x: d.x, top: d.top, bottom: d.bottom, count: 1 });
-    }
-  }
-  for (const div of mergedDividers) {
+  for (const div of page.upright) {
     walls.push({ x: div.x - 2, top: div.top, bottom: div.bottom, nx: -1, isDivider: true });
     walls.push({ x: div.x + 2, top: div.top, bottom: div.bottom, nx: 1, isDivider: true });
   }
 
-  const horizontalDividers: HorizontalDividerSpan[] = [];
-  for (const h of rawDividerYs) {
-    const existing = horizontalDividers.find(
-      (m) => Math.abs(m.y - h.y) <= 14 && Math.min(m.right, h.right) - Math.max(m.left, h.left) > 40
-    );
-    if (existing) {
-      existing.y = (existing.y + h.y) * 0.5;
-      existing.left = Math.min(existing.left, h.left);
-      existing.right = Math.max(existing.right, h.right);
-    } else {
-      horizontalDividers.push({ y: h.y, left: h.left, right: h.right });
-    }
-  }
+  const horizontalDividers: HorizontalDividerSpan[] = page.flat.map(({ y, left, right }) => ({ y, left, right }));
 
   // Bridge tiny horizontal gaps between same-height panel ledges
   const ledgePlats = structuralPlatforms.filter((p) => p.kind === 'ledge');
