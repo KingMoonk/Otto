@@ -356,6 +356,7 @@ export const FilesPanel: React.FC = () => {
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
+            aria-label="Filter files"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Quick filter files..."

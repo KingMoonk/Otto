@@ -2705,6 +2705,7 @@ export const CodeIdeView: React.FC = () => {
 
               {projectInfo && projectInfo.recentProjects.length > 1 && (
                 <select
+                  aria-label="Project folder"
                   value={config?.workspacePath || ''}
                   onChange={(e) => {
                     if (e.target.value) void handleSwitchRecentProject(e.target.value);
@@ -2725,6 +2726,7 @@ export const CodeIdeView: React.FC = () => {
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
+              aria-label="Search folders, files and symbols"
               value={folderSearch}
               onChange={(e) => setFolderSearch(e.target.value)}
               placeholder="Search folders, files, symbols..."
@@ -2831,6 +2833,7 @@ export const CodeIdeView: React.FC = () => {
                   className="p-1.5 border-b border-zinc-800 bg-[#0a0e16] flex items-center gap-1 shrink-0"
                 >
                   <input
+                    aria-label={treeAction.mode === 'newFile' ? 'New file' : treeAction.mode === 'newFolder' ? 'New folder' : 'New name'}
                     autoFocus
                     value={treeActionValue}
                     onChange={(e) => setTreeActionValue(e.target.value)}
@@ -3094,12 +3097,13 @@ export const CodeIdeView: React.FC = () => {
                   />
                   {editingName ? (
                     <input
+                      aria-label="Assistant name"
                       autoFocus
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
                       onBlur={commitRename}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitRename();
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitRename();
                         if (e.key === 'Escape') setEditingName(false);
                       }}
                       placeholder="Otto"
@@ -3164,6 +3168,7 @@ export const CodeIdeView: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <Cpu className="w-3 h-3 text-violet-400 shrink-0" />
                   <select
+                    aria-label="Model"
                     value={
                       ollamaStatus.installedModels.find(
                         (m) =>
@@ -3201,6 +3206,7 @@ export const CodeIdeView: React.FC = () => {
                     ))}
                   </select>
                   <select
+                    aria-label="Context size"
                     value={config?.numCtx || 8192}
                     onChange={(e) =>
                       void updateConfig((c) => ({ ...c, numCtx: Number(e.target.value) }))
@@ -3735,6 +3741,7 @@ export const CodeIdeView: React.FC = () => {
                       />
                     </div>
                     <textarea
+                      aria-label={`Message ${assistantNick}`}
                       ref={bubbleInputRef}
                       rows={2}
                       value={composerText}
@@ -4033,6 +4040,7 @@ export const CodeIdeView: React.FC = () => {
             {/* Run Command Picker + Play / Stop Script Button */}
             <div className="flex items-center bg-[#080c14] border border-slate-700/80 rounded-lg overflow-hidden">
               <input
+                aria-label="Run script"
                 value={runCommand}
                 onChange={(e) => setRunCommand(e.target.value)}
                 placeholder="Run script..."
@@ -4843,13 +4851,14 @@ export const CodeIdeView: React.FC = () => {
               />
               {editingName ? (
                 <input
+                  aria-label="Assistant name"
                   autoFocus
                   value={nameDraft}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => setNameDraft(e.target.value)}
                   onBlur={commitRename}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitRename();
                     if (e.key === 'Escape') setEditingName(false);
                   }}
                   placeholder="Name (Nickname)"

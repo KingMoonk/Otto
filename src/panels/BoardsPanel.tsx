@@ -192,17 +192,19 @@ export const BoardsPanel: React.FC = () => {
           {creating && (
             <div className="mt-2 space-y-1.5">
               <input
+                aria-label="Board name"
                 autoFocus
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void create()}
+                onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void create()}
                 placeholder="name, e.g. frontend"
                 className="w-full px-2 py-1 rounded bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-zinc-500"
               />
               <input
+                aria-label="What the board is for"
                 value={newTopic}
                 onChange={(e) => setNewTopic(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void create()}
+                onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void create()}
                 placeholder="what it's for (optional)"
                 className="w-full px-2 py-1 rounded bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-zinc-500"
               />
@@ -395,6 +397,7 @@ export const BoardsPanel: React.FC = () => {
                 }}
               />
               <textarea
+                aria-label={`Post to #${active.name}`}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onPaste={(e) => {

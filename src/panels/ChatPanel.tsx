@@ -2270,12 +2270,13 @@ export const ChatPanel: React.FC = () => {
             </div>
             {editingName ? (
               <input
+                aria-label="Assistant name"
                 autoFocus
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={commitRename}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitRename();
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitRename();
                   if (e.key === 'Escape') setEditingName(false);
                 }}
                 className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-600 text-sm text-center text-white focus:outline-none"

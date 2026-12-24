@@ -785,6 +785,7 @@ export const ModelsPanel: React.FC = () => {
             </div>
 
             <select
+              aria-label="Sort models by"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as ModelSort)}
               className="px-2.5 py-1.5 rounded-lg bg-[#0b0f18] border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-[var(--sa-accent)]"

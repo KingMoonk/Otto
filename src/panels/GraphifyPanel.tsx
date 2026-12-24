@@ -635,7 +635,7 @@ export const GraphifyPanel: React.FC = () => {
                 value={ragQuery}
                 onChange={(e) => setRagQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleTestRag();
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) void handleTestRag();
                 }}
                 placeholder="Ask a test query..."
                 aria-label="GraphRAG test query"

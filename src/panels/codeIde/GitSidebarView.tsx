@@ -74,6 +74,7 @@ export const GitSidebarView: React.FC<Props> = ({
           {/* Commit Box + AI Commit Message Generator */}
           <div className="space-y-1.5 p-2 rounded-lg bg-[#0b0f18] border border-zinc-800">
             <textarea
+              aria-label="Commit message"
               rows={2}
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}

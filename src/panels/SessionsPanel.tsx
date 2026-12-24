@@ -207,6 +207,7 @@ export const SessionsPanel: React.FC = () => {
                 {busy && <Loader2 className="w-3 h-3 shrink-0 animate-spin text-[var(--sa-accent)]" />}
                 {renaming === s.id ? (
                   <input
+                    aria-label="Chat name"
                     autoFocus
                     value={nameDraft}
                     onClick={(e) => e.stopPropagation()}
@@ -216,7 +217,7 @@ export const SessionsPanel: React.FC = () => {
                       setRenaming(null);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                         void renameSession(s.id, nameDraft);
                         setRenaming(null);
                       } else if (e.key === 'Escape') setRenaming(null);
@@ -350,6 +351,7 @@ export const SessionsPanel: React.FC = () => {
                   className="pr-2 py-1"
                 >
                   <input
+                    aria-label="Sub-task"
                     ref={briefRef}
                     value={briefDraft}
                     onChange={(e) => {

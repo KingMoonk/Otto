@@ -524,6 +524,7 @@ export const TrainingPanel: React.FC = () => {
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-zinc-500" />
             <input
+              aria-label="Search requests and answers"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="Search requests and answers"

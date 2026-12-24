@@ -84,7 +84,7 @@ export const BaseModelPicker: React.FC<Props> = ({ value, onChange, disabled, gp
 
   return (
     <div className="space-y-1">
-      <select value={customOpen ? CUSTOM : value} onChange={(e) => onSelect(e.target.value)} disabled={disabled || checking} className={selectCls}>
+      <select aria-label="Base model" value={customOpen ? CUSTOM : value} onChange={(e) => onSelect(e.target.value)} disabled={disabled || checking} className={selectCls}>
         <optgroup label="Tested presets">
           {BASE_MODEL_PRESETS.map((p) => (
             <option key={p.id} value={p.id}>
@@ -118,6 +118,7 @@ export const BaseModelPicker: React.FC<Props> = ({ value, onChange, disabled, gp
           }}
         >
           <input
+            aria-label="Hugging Face model id"
             autoFocus
             value={customText}
             onChange={(e) => setCustomText(e.target.value)}

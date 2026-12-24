@@ -219,6 +219,7 @@ export const ModelArenaView: React.FC<Props> = ({ onSelectModel }) => {
           {presetId === 'custom' ? (
             <div className="space-y-1.5 pt-1">
               <textarea
+                aria-label="Your own test prompt"
                 rows={3}
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}
