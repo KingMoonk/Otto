@@ -364,6 +364,8 @@ const IDLE_COLLAB_STATE: CollabRoomState = {
 // Lazy-load CollabEngine (ws + yjs + lib0, ~400 ms on cold start) only when Collab is actually used.
 let collabModule: typeof import('./collabEngine') | null = null;
 let collabEngineInstance: CollabEngine | null = null;
+let collabPromptWaitAbort: AbortController | null = null;
+let collabPromptRunningTurn = false;
 function loadCollabModule(): typeof import('./collabEngine') {
   if (!collabModule) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -398,22 +400,38 @@ function getCollabEngine(): CollabEngine {
           }
         }
       }
-      const msg = await agentRunner.runTurn({
-        config: cfg,
-        history: [],
-        userPrompt: `[Collaborator: ${params.authorName}] ${params.prompt}`,
-        copilotMode: params.copilotMode || 'agent',
-        activeFile: activeFileCtx,
-        callbacks: {
-          onToken: params.onToken,
-          onThinking: params.onThinking,
-          onToolUpdate: () => {},
-          onGraphContext: () => {},
-          onStatus: params.onStatus,
-          onAwareness: params.onAwareness,
-        },
-      });
-      return { content: msg.content, thinking: msg.thinking, model: msg.model };
+      // Serialize behind any active local host turn instead of silently aborting it inside runTurn().
+      while (agentRunner.isBusy()) {
+        params.onStatus('Waiting for host Otto turn to finish...');
+        const waitCtrl = new AbortController();
+        collabPromptWaitAbort = waitCtrl;
+        const ready = await agentRunner.waitForIdle(waitCtrl.signal);
+        if (collabPromptWaitAbort === waitCtrl) collabPromptWaitAbort = null;
+        if (!ready) {
+          throw new Error('Collab prompt cancelled before starting.');
+        }
+      }
+      collabPromptRunningTurn = true;
+      try {
+        const msg = await agentRunner.runTurn({
+          config: cfg,
+          history: [],
+          userPrompt: `[Collaborator: ${params.authorName}] ${params.prompt}`,
+          copilotMode: params.copilotMode || 'agent',
+          activeFile: activeFileCtx,
+          callbacks: {
+            onToken: params.onToken,
+            onThinking: params.onThinking,
+            onToolUpdate: () => {},
+            onGraphContext: () => {},
+            onStatus: params.onStatus,
+            onAwareness: params.onAwareness,
+          },
+        });
+        return { content: msg.content, thinking: msg.thinking, model: msg.model };
+      } finally {
+        collabPromptRunningTurn = false;
+      }
     },
     onStateChanged: (st) => {
       broadcast('collab:state', st);
@@ -432,7 +450,15 @@ function getCollabEngine(): CollabEngine {
     onYUpdate: (fileRel, update) => broadcast('collab:yUpdate', { fileRel, update }),
     onYReset: (fileRel, state) => broadcast('collab:yReset', { fileRel, state }),
     onYSaved: (fileRel, hash) => broadcast('collab:ySaved', { fileRel, hash }),
-    abortOttoPrompt: () => agentRunner.abort(),
+    abortOttoPrompt: () => {
+      if (collabPromptWaitAbort) {
+        collabPromptWaitAbort.abort();
+        collabPromptWaitAbort = null;
+      }
+      if (collabPromptRunningTurn) {
+        agentRunner.abort();
+      }
+    },
     onAwareness: (ev) => broadcast('agent:awareness', ev),
     onSpiderCommand: (cmd) =>
       broadcast('agent:uiAction', { type: 'spider_command', spiderCommand: cmd }),

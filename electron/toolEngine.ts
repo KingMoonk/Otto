@@ -141,6 +141,7 @@ export class ToolEngine {
   private pendingApprovals = new Map<string, (decision: ApprovalDecision) => void>();
   private pendingQuestions = new Map<string, (resp: UserQuestionResponse) => void>();
   private timers = new Map<string, { record: AgentTimerRecord; handle: ReturnType<typeof setTimeout> }>();
+  private timerSeq = 0;
   private sessionAllowedTools = new Set<string>();
   private rabbitManager?: RabbitManager;
   private agentComms?: AgentComms;
@@ -2172,7 +2173,10 @@ export class ToolEngine {
       case 'set_timer': {
         const label = String(args.label || 'Otto Timer').trim().slice(0, 60);
         const seconds = Math.max(1, Math.min(86400, Math.round(Number(args.seconds || 60))));
-        const id = `tmr-${Date.now().toString(36)}`;
+        this.timerSeq = (this.timerSeq + 1) % 1_000_000;
+        const id = `tmr-${Date.now().toString(36)}-${this.timerSeq}`;
+        const prev = this.timers.get(id);
+        if (prev) clearTimeout(prev.handle);
         const now = Date.now();
         const record: AgentTimerRecord = {
           id,
