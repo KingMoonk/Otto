@@ -1384,6 +1384,7 @@ export const ChatPanel: React.FC = () => {
     ((Boolean(streaming.thinking) && !streaming.content) ||
       strideMode === 'plan' ||
       /think|plan|reason|critiqu|compress/i.test(streaming.status));
+  const isWriting = isThisSessionStreaming && /^Writing/.test(streaming.status);
   const isActionPhase =
     isThisSessionStreaming &&
     !isThinkingPhase &&
@@ -2536,6 +2537,7 @@ export const ChatPanel: React.FC = () => {
                   {(streaming.chain.length > 0 || streaming.graphNodes.length > 0 || (streaming.tasks && streaming.tasks.length > 0)) && (
                     <AgentWorkChain
                       live
+                      writing={isWriting}
                       tasks={streaming.tasks}
                       steps={streaming.chain}
                       toolCalls={streaming.toolCalls}
@@ -2979,7 +2981,7 @@ export const ChatPanel: React.FC = () => {
 
               {!activeRabbit && isThisSessionStreaming && (
                 <span className="hidden sm:inline text-[11px] text-zinc-400 ml-1 truncate">
-                  {isThinkingPhase ? 'Reasoning...' : 'Working...'}
+                  {isWriting ? 'Writing...' : isThinkingPhase ? 'Reasoning...' : 'Working...'}
                 </span>
               )}
               {!activeRabbit && isOtherSessionStreaming && (

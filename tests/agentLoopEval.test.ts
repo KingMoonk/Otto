@@ -165,13 +165,12 @@ describe('webRuntimeCheck helpers', () => {
 });
 
 describe('AgentRunner deterministic multi-step turn evals', () => {
+  type Reply = { content: string; thinking?: string; toolCalls?: { name: string; arguments: Record<string, unknown> }[] };
+  type Live = { onToken?: (t: string) => void; onThinking?: (t: string) => void };
+
   function makeHarness(
     sub: string,
-    script: (step: number, messages: OllamaChatMessage[]) => {
-      content: string;
-      thinking?: string;
-      toolCalls?: { name: string; arguments: Record<string, unknown> }[];
-    }
+    script: (step: number, messages: OllamaChatMessage[], live: Live) => Reply | Promise<Reply>
   ) {
     const ws = path.join(tmpRoot, `ws-${sub}`);
     fs.mkdirSync(ws, { recursive: true });
@@ -210,10 +209,10 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
       unloadModel: async () => ({ ok: true }),
       modelSupportsVision: async () => false,
       listEmbeddingModels: async () => [],
-      streamChat: async (req: { messages: OllamaChatMessage[]; tools?: { function: { name: string } }[] }) => {
+      streamChat: async (req: Live & { messages: OllamaChatMessage[]; tools?: { function: { name: string } }[] }) => {
         recordedPrompts.push(req.messages.map((m) => ({ ...m })));
         recordedToolNames.push((req.tools || []).map((t) => t.function.name));
-        const out = script(stepNum++, req.messages);
+        const out = await script(stepNum++, req.messages, req);
         return { content: out.content, thinking: out.thinking || '', toolCalls: out.toolCalls || [] };
       },
     } as never;
@@ -278,6 +277,40 @@ describe('AgentRunner deterministic multi-step turn evals', () => {
     expect(recordedPrompts.length).toBe(3);
     expect(recordedPrompts[2][0].content).toBe(recordedPrompts[1][0].content);
     expect(recordedPrompts[2][1].content).toBe(recordedPrompts[1][1].content);
+  }, 20_000);
+
+  it('counts only the thinking as thinking, and says when the answer is being written', async () => {
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const { cfg, runner } = makeHarness('thinking-ends', async (_step, _msgs, live) => {
+      live.onThinking?.('What is asked? ');
+      live.onThinking?.('A greeting.');
+      live.onToken?.('\n');
+      live.onToken?.('Hello');
+      await pause(400);
+      live.onToken?.(' there.');
+      return { content: 'Hello there.', thinking: 'What is asked? A greeting.' };
+    });
+    const said: string[] = [];
+    const result = await runner.runTurn({
+      config: cfg,
+      history: [],
+      userPrompt: 'Say hello',
+      copilotMode: 'agent',
+      callbacks: {
+        onToken: (t) => said.push(t),
+        onThinking: () => {},
+        onToolUpdate: () => {},
+        onGraphContext: () => {},
+        onStatus: (s) => said.push(`[${s}]`),
+      },
+    });
+
+    const step = result.chain?.[0];
+    expect(step).toMatchObject({ kind: 'thinking', text: 'What is asked? A greeting.' });
+    if (step?.kind !== 'thinking') return;
+    expect(step.endedAt! - step.startedAt!).toBeLessThan(300);
+    expect(said.filter((s) => s === '[Writing...]')).toHaveLength(1);
+    expect(said.indexOf('[Writing...]')).toBe(said.indexOf('Hello') - 1);
   }, 20_000);
 
   it('catches a broken web page (export in plain <script>) in the finish gate and nudges a fix', async () => {

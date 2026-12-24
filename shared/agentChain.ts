@@ -14,7 +14,6 @@ export type AgentChainStep =
     }
   | { kind: 'tool'; id: string; startedAt?: number };
 
-/** Adds streamed thinking text: extends the open thinking step or starts a new one. */
 /** One entry in the agent's visible task list. */
 export interface AgentTask {
   label: string;
@@ -46,6 +45,7 @@ export function parseTaskItems(raw: unknown): AgentTask[] {
   return out.slice(0, 20);
 }
 
+/** Adds streamed thinking text: extends the open thinking step or starts a new one. */
 export function chainAddThinking(chain: AgentChainStep[], text: string, now = Date.now()): AgentChainStep[] {
   if (!text) return chain;
   const last = chain[chain.length - 1];
@@ -59,6 +59,11 @@ export function chainAddThinking(chain: AgentChainStep[], text: string, now = Da
 export function chainAddTool(chain: AgentChainStep[], id: string, now = Date.now()): AgentChainStep[] {
   if (!id || chain.some((s) => s.kind === 'tool' && s.id === id)) return chain;
   return [...chainCloseThinking(chain, now), { kind: 'tool', id, startedAt: now }];
+}
+
+/** Text of the answer has come: the thinking before it is over, unless it is only blank lines. */
+export function chainAddAnswer(chain: AgentChainStep[], text: string, now = Date.now()): AgentChainStep[] {
+  return text.trim() ? chainCloseThinking(chain, now) : chain;
 }
 
 /** Marks the open thinking step finished. */

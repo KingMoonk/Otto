@@ -49,7 +49,7 @@ import type {
   UserQuestionResponse,
   VoiceCapabilities,
 } from '../../shared/types';
-import { chainAddThinking, chainAddTool, type AgentChainStep } from '../../shared/agentChain';
+import { chainAddAnswer, chainAddThinking, chainAddTool, type AgentChainStep } from '../../shared/agentChain';
 import { findSlash } from '../../shared/slashCommands';
 import { dropUnknownPanels, getLayoutPreset, withoutPanels, withSessionsPane } from '../../shared/layoutDefaults';
 import { PREVIEW_FEATURES, isPreviewOn, switchedOffPreview } from '../../shared/featureStage';
@@ -1252,7 +1252,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...prev,
               content: b.content ? prev.content + b.content : prev.content,
               thinking: b.thinking ? prev.thinking + b.thinking : prev.thinking,
-              chain: b.thinking ? chainAddThinking(prev.chain, b.thinking) : prev.chain,
+              chain: chainAddAnswer(chainAddThinking(prev.chain, b.thinking), b.content),
             };
           });
         }

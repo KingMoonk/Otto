@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chainAddAnswer,
   chainAddThinking,
   chainAddTool,
   chainCloseThinking,
@@ -31,6 +32,16 @@ describe('agent work chain', () => {
     expect(c.map((s) => (s.kind === 'tool' ? s.id : s.text))).toEqual(['Let me look.', 't1', 'Now edit.', 't2']);
     expect(c[0]).toMatchObject({ startedAt: 1, endedAt: 3 });
     expect(c[2]).toMatchObject({ startedAt: 5, endedAt: 6 });
+  });
+
+  it('ends the thinking when the answer begins, not when it is written', () => {
+    let c = chainAddThinking([], 'Hm.', 1);
+    c = chainAddAnswer(c, '\n\n', 2);
+    expect(c[0]).not.toHaveProperty('endedAt');
+    c = chainAddAnswer(c, 'The file', 3);
+    c = chainAddAnswer(c, ' is fine.', 90);
+    expect(chainCloseThinking(c, 99)).toEqual([{ kind: 'thinking', text: 'Hm.', startedAt: 1, endedAt: 3 }]);
+    expect(chainAddThinking(c, 'Wait.', 100)).toHaveLength(2);
   });
 
   it('builds a chain for older messages and adds calls missing from a recorded chain', () => {

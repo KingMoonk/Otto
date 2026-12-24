@@ -654,6 +654,8 @@ export interface AgentWorkChainProps {
   toolCalls: ToolCallRecord[];
   /** Streaming turn (auto-opens, follows the newest step, ticks the timer). */
   live?: boolean;
+  /** Live, and the text of the answer is coming in. */
+  writing?: boolean;
   startedAt?: number;
   finishedAt?: number;
   /** Knowledge-graph context Otto pulled in for this turn. */
@@ -674,6 +676,7 @@ export const AgentWorkChain: React.FC<AgentWorkChainProps> = ({
   steps,
   toolCalls,
   live = false,
+  writing = false,
   startedAt,
   finishedAt,
   contextNodes,
@@ -723,7 +726,7 @@ export const AgentWorkChain: React.FC<AgentWorkChainProps> = ({
           {live ? <Sparkles className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
         </span>
         <span className={`font-semibold ${live ? 'text-glimmer-active' : 'text-slate-200'}`}>
-          {live ? (running ? 'Working' : 'Thinking') : 'Worked'}
+          {live ? (running ? 'Working' : writing ? 'Writing' : 'Thinking') : 'Worked'}
           {elapsed !== undefined && elapsed > 0 ? ` ${live ? '· ' : 'for '}${fmtDuration(elapsed)}` : ''}
         </span>
         <span className="flex items-center gap-1 min-w-0 overflow-hidden">

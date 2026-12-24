@@ -101,7 +101,7 @@ import { createFinishGateCounters, evaluateFinishGate } from './agentFinishGate'
 import { preExecuteParallelReadBatch } from './agentToolBatch';
 import { compressToolOutput, getDefaultSpillDir, spillToolOutputToFile } from './toolOutputCompressor';
 import { CODE_CAPTURE_GUIDE, captureCodeBlocks, isCreateIntent } from './codeCapture';
-import { chainAddThinking, chainAddTool, chainCloseThinking, type AgentChainStep, parseTaskItems, type AgentTask } from '../shared/agentChain';
+import { chainAddAnswer, chainAddThinking, chainAddTool, chainCloseThinking, type AgentChainStep, parseTaskItems, type AgentTask } from '../shared/agentChain';
 import {
   buildCodeDumpRejectionMessage,
   detectStreamingCodeDump,
@@ -353,6 +353,10 @@ export class AgentRunner {
       onThinking: (chunk) => {
         chain = chainAddThinking(chain, chunk);
         cb.onThinking(chunk);
+      },
+      onToken: (token) => {
+        chain = chainAddAnswer(chain, token);
+        cb.onToken(token);
       },
       onToolUpdate: (record) => {
         chain = chainAddTool(chain, record.id);
@@ -1341,6 +1345,8 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         if (runaway) stepAbort.abort();
       };
 
+      /** The status says so since the first text of this reply. */
+      let writing = false;
       const handleStreamToken = (tok: string) => {
         if (streamIntercept.hit || runaway) return;
         stepBuffer += tok;
@@ -1353,6 +1359,10 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
             stepAbort.abort();
             return;
           }
+        }
+        if (!writing && tok.trim()) {
+          writing = true;
+          callbacks.onStatus('Writing...');
         }
         callbacks.onToken(tok);
         watchReply('text', tok);
@@ -1384,6 +1394,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
         messages?: OllamaChatMessage[];
       }) => {
         watch = new ReplyWatch({ working, numCtx: opts.numCtx });
+        writing = false;
         const thinkNow = !isVoice && !stepWithoutThinking && Boolean(config.enableThinking);
         return this.ollama.streamChat({
           baseUrl: config.ollamaBaseUrl,
@@ -1410,6 +1421,7 @@ You are ${assistantLabel}, the user's persistent local AI companion and coding a
           onRetractContent: () => {
             // What streamed so far was the model thinking out loud (lone </think>): move it out of the answer.
             stepBuffer = '';
+            writing = false;
             watch.retract();
             callbacks.onResetStream?.('Thinking...');
           },
