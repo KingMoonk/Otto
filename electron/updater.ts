@@ -305,8 +305,14 @@ export function setupUpdater(
     if (legacy) state.legacyInstall = legacy;
   }
 
+  // Lazy-load electron-updater on the first update check (~15 s after startup) instead of synchronously
+  // before createMainWindow(), saving >1 s of cold-start main-process time when packaged.
   let autoUpdater: typeof import('electron-updater').autoUpdater | null = null;
-  if (app.isPackaged) {
+  let autoUpdaterAttempted = false;
+  const getAutoUpdater = (): typeof import('electron-updater').autoUpdater | null => {
+    if (!app.isPackaged) return null;
+    if (autoUpdaterAttempted) return autoUpdater;
+    autoUpdaterAttempted = true;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       autoUpdater = (require('electron-updater') as typeof import('electron-updater')).autoUpdater;
@@ -330,7 +336,8 @@ export function setupUpdater(
     } catch (err) {
       logger?.warn('updater', 'electron-updater unavailable', String(err));
     }
-  }
+    return autoUpdater;
+  };
 
   const applyUpdate = async (): Promise<{ ok: boolean; openedBrowser?: boolean; error?: string }> => {
     if (applying) return { ok: false, error: 'Update is already in progress.' };
@@ -454,8 +461,9 @@ export function setupUpdater(
     });
 
     // Also kick off electron-updater in background for published GitHub Releases.
-    if (autoUpdater) {
-      void autoUpdater.checkForUpdates().catch(() => {});
+    const updater = getAutoUpdater();
+    if (updater) {
+      void updater.checkForUpdates().catch(() => {});
     }
 
     const res = await checkGithubBranch({

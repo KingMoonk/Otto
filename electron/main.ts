@@ -33,6 +33,7 @@ import type {
   ChatMessage,
   ChatSession,
   CodeCopilotMode,
+  CollabRoomState,
   CoreMemoryBlock,
   FileEntry,
   GraphNode,
@@ -92,7 +93,7 @@ import { TraceRecorder } from './traceRecorder';
 import { BASE_MODEL_PRESETS, FineTuner, resolveTrainableBase } from './fineTuner';
 import { RsiJournal } from './rsiJournal';
 import { HarnessRsiEngine } from './harnessRsi';
-import { CollabEngine, detectTailscaleStatus } from './collabEngine';
+import type { CollabEngine } from './collabEngine';
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
@@ -171,7 +172,7 @@ async function shareDiskEdit(workspacePath: string, filePath: string): Promise<v
       fullContent,
       timestamp: Date.now(),
     });
-    collabEngine.broadcastHostDiskEdit(rel, fullContent, 'Host');
+    collabEngineInstance?.broadcastHostDiskEdit(rel, fullContent, 'Host');
   } catch {
     // gone again, or unreadable
   }
@@ -187,7 +188,7 @@ function treeChanged(workspacePath: string): void {
   treeTimer = setTimeout(() => {
     treeTimer = null;
     broadcast('fs:treeChanged', { workspacePath });
-    collabEngine.refreshWorkspaceTree();
+    collabEngineInstance?.refreshWorkspaceTree();
   }, 400);
 }
 
@@ -278,7 +279,7 @@ const toolEngine = new ToolEngine(
   },
   (liveEditEv) => {
     broadcast('fs:liveEdit', liveEditEv);
-    collabEngine?.broadcastHostDiskEdit(
+    collabEngineInstance?.broadcastHostDiskEdit(
       liveEditEv.relativePath,
       liveEditEv.fullContent,
       store.getConfig().assistantNickname || 'Otto'
@@ -334,69 +335,110 @@ const fineTuner = new FineTuner({
 });
 const rsiJournal = new RsiJournal(store.dataDir);
 const harnessRsi = new HarnessRsiEngine(store.dataDir);
-const collabEngine: CollabEngine = new CollabEngine({
-  getConfig: () => store.getConfig(),
-  safety,
-  runOttoPrompt: async (params) => {
-    const cfg = store.getConfig();
-    let activeFileCtx: ActiveFileContext | undefined;
-    if (params.activeFileRel) {
-      const root = path.resolve(cfg.workspacePath);
-      const abs = path.resolve(root, params.activeFileRel);
-      // Defence in depth: never read a file outside the workspace on behalf of a remote collaborator.
-      const inside = abs.toLowerCase() === root.toLowerCase() || abs.toLowerCase().startsWith(`${root.toLowerCase()}${path.sep}`);
-      if (inside && fs.existsSync(abs) && fs.statSync(abs).isFile() && fs.statSync(abs).size <= 350_000) {
-        try {
-          activeFileCtx = {
-            path: abs,
-            relativePath: params.activeFileRel,
-            language: path.extname(abs).replace(/^\./, '') || 'text',
-            content: fs.readFileSync(abs, 'utf8'),
-          };
-        } catch {
-          // ignore unreadable
+
+const IDLE_COLLAB_STATE: CollabRoomState = {
+  mode: 'off',
+  roomId: '',
+  roomName: '',
+  hostAddress: '',
+  port: 4747,
+  token: '',
+  inviteCode: '',
+  selfPeerId: '',
+  selfName: '',
+  selfRole: 'host',
+  defaultGuestRole: 'editor',
+  editsPaused: false,
+  promptMode: 'individual',
+  workspaceName: '',
+  peers: [],
+  messages: [],
+  promptQueue: [],
+  activePrompt: null,
+  streamContent: '',
+  streamThinking: '',
+  streamStatus: '',
+  files: [],
+};
+
+// Lazy-load CollabEngine (ws + yjs + lib0, ~400 ms on cold start) only when Collab is actually used.
+let collabModule: typeof import('./collabEngine') | null = null;
+let collabEngineInstance: CollabEngine | null = null;
+function loadCollabModule(): typeof import('./collabEngine') {
+  if (!collabModule) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    collabModule = require('./collabEngine') as typeof import('./collabEngine');
+  }
+  return collabModule;
+}
+function getCollabEngine(): CollabEngine {
+  if (collabEngineInstance) return collabEngineInstance;
+  const { CollabEngine: Ctor } = loadCollabModule();
+  collabEngineInstance = new Ctor({
+    getConfig: () => store.getConfig(),
+    safety,
+    runOttoPrompt: async (params) => {
+      const cfg = store.getConfig();
+      let activeFileCtx: ActiveFileContext | undefined;
+      if (params.activeFileRel) {
+        const root = path.resolve(cfg.workspacePath);
+        const abs = path.resolve(root, params.activeFileRel);
+        // Defence in depth: never read a file outside the workspace on behalf of a remote collaborator.
+        const inside = abs.toLowerCase() === root.toLowerCase() || abs.toLowerCase().startsWith(`${root.toLowerCase()}${path.sep}`);
+        if (inside && fs.existsSync(abs) && fs.statSync(abs).isFile() && fs.statSync(abs).size <= 350_000) {
+          try {
+            activeFileCtx = {
+              path: abs,
+              relativePath: params.activeFileRel,
+              language: path.extname(abs).replace(/^\./, '') || 'text',
+              content: fs.readFileSync(abs, 'utf8'),
+            };
+          } catch {
+            // ignore unreadable
+          }
         }
       }
-    }
-    const msg = await agentRunner.runTurn({
-      config: cfg,
-      history: [],
-      userPrompt: `[Collaborator: ${params.authorName}] ${params.prompt}`,
-      copilotMode: params.copilotMode || 'agent',
-      activeFile: activeFileCtx,
-      callbacks: {
-        onToken: params.onToken,
-        onThinking: params.onThinking,
-        onToolUpdate: () => {},
-        onGraphContext: () => {},
-        onStatus: params.onStatus,
-        onAwareness: params.onAwareness,
-      },
-    });
-    return { content: msg.content, thinking: msg.thinking, model: msg.model };
-  },
-  onStateChanged: (st) => {
-    broadcast('collab:state', st);
-    // Suggestions for a host's files can't be applied once we're out of the room
-    if (st.mode !== 'joined') suggestionEngine.dropRemote();
-  },
-  onFileSync: (ev) => broadcast('collab:fileSync', ev),
-  runGuestTool: async (tool, args) => {
-    // The collab engine already checked role, pause state and paths for this guest.
-    const def = store.getAllTools().find((t) => t.name === tool && t.builtin);
-    if (!def) return `${tool} is not available on the host.`;
-    // A guest's own review setting governs their Otto; edits reaching here are meant to land
-    const res = await toolEngine.executeTool({ ...store.getConfig(), agentEditReview: 'auto' }, def, args, true);
-    return res.result;
-  },
-  onYUpdate: (fileRel, update) => broadcast('collab:yUpdate', { fileRel, update }),
-  onYReset: (fileRel, state) => broadcast('collab:yReset', { fileRel, state }),
-  onYSaved: (fileRel, hash) => broadcast('collab:ySaved', { fileRel, hash }),
-  abortOttoPrompt: () => agentRunner.abort(),
-  onAwareness: (ev) => broadcast('agent:awareness', ev),
-  onSpiderCommand: (cmd) =>
-    broadcast('agent:uiAction', { type: 'spider_command', spiderCommand: cmd }),
-});
+      const msg = await agentRunner.runTurn({
+        config: cfg,
+        history: [],
+        userPrompt: `[Collaborator: ${params.authorName}] ${params.prompt}`,
+        copilotMode: params.copilotMode || 'agent',
+        activeFile: activeFileCtx,
+        callbacks: {
+          onToken: params.onToken,
+          onThinking: params.onThinking,
+          onToolUpdate: () => {},
+          onGraphContext: () => {},
+          onStatus: params.onStatus,
+          onAwareness: params.onAwareness,
+        },
+      });
+      return { content: msg.content, thinking: msg.thinking, model: msg.model };
+    },
+    onStateChanged: (st) => {
+      broadcast('collab:state', st);
+      // Suggestions for a host's files can't be applied once we're out of the room
+      if (st.mode !== 'joined') suggestionEngine.dropRemote();
+    },
+    onFileSync: (ev) => broadcast('collab:fileSync', ev),
+    runGuestTool: async (tool, args) => {
+      // The collab engine already checked role, pause state and paths for this guest.
+      const def = store.getAllTools().find((t) => t.name === tool && t.builtin);
+      if (!def) return `${tool} is not available on the host.`;
+      // A guest's own review setting governs their Otto; edits reaching here are meant to land
+      const res = await toolEngine.executeTool({ ...store.getConfig(), agentEditReview: 'auto' }, def, args, true);
+      return res.result;
+    },
+    onYUpdate: (fileRel, update) => broadcast('collab:yUpdate', { fileRel, update }),
+    onYReset: (fileRel, state) => broadcast('collab:yReset', { fileRel, state }),
+    onYSaved: (fileRel, hash) => broadcast('collab:ySaved', { fileRel, hash }),
+    abortOttoPrompt: () => agentRunner.abort(),
+    onAwareness: (ev) => broadcast('agent:awareness', ev),
+    onSpiderCommand: (cmd) =>
+      broadcast('agent:uiAction', { type: 'spider_command', spiderCommand: cmd }),
+  });
+  return collabEngineInstance;
+}
 let lastAgentActivityAt = Date.now();
 let idleConsolidationTimer: ReturnType<typeof setInterval> | null = null;
 const modelMemory = new ModelMemoryManager({
@@ -446,7 +488,7 @@ const suggestionEngine = new SuggestionEngine(
 );
 toolEngine.setSuggestionEngine(suggestionEngine);
 // Guest side of collab: this Otto's file tools can run on the host's workspace (per turn, opt-in).
-toolEngine.setCollabRemoteRunner((tool, args) => collabEngine.runRemoteTool(tool, args));
+toolEngine.setCollabRemoteRunner((tool, args) => getCollabEngine().runRemoteTool(tool, args));
 toolEngine.setDiagnosticsEngine(diagnosticsEngine);
 toolEngine.setRsiEngines(rsiJournal, harnessRsi, reflexionEngine);
 agentRunner.setRsiEngines(rsiJournal, harnessRsi);
@@ -1018,7 +1060,7 @@ function registerIpcHandlers(): void {
         // 2. Run independent reset work in parallel (collab teardown, async disk wipe,
         //    Chromium storage clear, and concurrent Ollama unload + delete + verify).
         const [, resetDisk, , modelReset] = await Promise.all([
-          collabEngine.dispose().catch(() => {}),
+          (collabEngineInstance ? collabEngineInstance.dispose() : Promise.resolve()).catch(() => {}),
           store.factoryResetAllDataAsync(),
           session.defaultSession
             .clearStorageData({ storages: ['localstorage', 'indexdb', 'cachestorage'] })
@@ -1245,7 +1287,7 @@ function registerIpcHandlers(): void {
       }
     ) => {
       const baseCfg = store.getConfig();
-      const room = collabEngine.getState();
+      const room = collabEngineInstance ? collabEngineInstance.getState() : IDLE_COLLAB_STATE;
       const remote = Boolean(payload.collabRemote) && room.mode === 'joined';
       const workspaceName = room.workspaceName || room.roomName || 'the host workspace';
       const cfg = remote ? { ...baseCfg, collabRemote: { workspaceName } } : baseCfg;
@@ -1322,7 +1364,7 @@ function registerIpcHandlers(): void {
       Array.isArray(hunks) ? hunks.map(Number) : 'all',
       async (target, theirs) => {
         if (target.remote) {
-          const raw = await collabEngine.runRemoteTool('__apply_merge', {
+          const raw = await getCollabEngine().runRemoteTool('__apply_merge', {
             path: target.relativePath,
             base: target.base,
             theirs,
@@ -1936,7 +1978,7 @@ function registerIpcHandlers(): void {
       const abs = path.resolve(filePath);
       if (abs.toLowerCase() === ws.toLowerCase() || abs.toLowerCase().startsWith(`${ws.toLowerCase()}${path.sep}`)) {
         const rel = path.relative(ws, abs).replace(/\\/g, '/');
-        collabEngine.broadcastHostDiskEdit(rel, content, 'Host');
+        collabEngineInstance?.broadcastHostDiskEdit(rel, content, 'Host');
       }
       return { ok: true };
     } catch (err) {
@@ -2491,8 +2533,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle('packs:apply', (_ev, pack: AgentPack) => applyAgentPack(pack));
 
   // ---- Tailscale Multiplayer Live Collab (Desktop-to-Desktop) ----
-  ipcMain.handle('collab:tailscaleStatus', () => detectTailscaleStatus());
-  ipcMain.handle('collab:getState', () => collabEngine.getState());
+  ipcMain.handle('collab:tailscaleStatus', () => loadCollabModule().detectTailscaleStatus());
+  ipcMain.handle('collab:getState', () => (collabEngineInstance ? collabEngineInstance.getState() : IDLE_COLLAB_STATE));
   ipcMain.handle(
     'collab:startHosting',
     (
@@ -2503,37 +2545,37 @@ function registerIpcHandlers(): void {
         defaultGuestRole?: 'editor' | 'viewer' | 'codriver';
         roomName?: string;
       }
-    ) => collabEngine.startHosting(opts)
+    ) => getCollabEngine().startHosting(opts)
   );
   ipcMain.handle(
     'collab:joinRoom',
     (_ev, params: { inviteOrHost: string; token?: string; displayName?: string }) =>
-      collabEngine.joinRoom(params)
+      getCollabEngine().joinRoom(params)
   );
-  ipcMain.handle('collab:leaveOrStop', () => collabEngine.leaveOrStop());
+  ipcMain.handle('collab:leaveOrStop', () => (collabEngineInstance ? collabEngineInstance.leaveOrStop() : IDLE_COLLAB_STATE));
   ipcMain.handle('collab:setPeerRole', (_ev, peerId: string, role: 'viewer' | 'editor' | 'codriver') =>
-    collabEngine.setPeerRole(peerId, role)
+    getCollabEngine().setPeerRole(peerId, role)
   );
-  ipcMain.handle('collab:kickPeer', (_ev, peerId: string) => collabEngine.kickPeer(peerId));
+  ipcMain.handle('collab:kickPeer', (_ev, peerId: string) => getCollabEngine().kickPeer(peerId));
   ipcMain.handle('collab:setEditsPaused', (_ev, paused: boolean) =>
-    collabEngine.setEditsPaused(paused)
+    getCollabEngine().setEditsPaused(paused)
   );
   ipcMain.handle('collab:setPromptMode', (_ev, mode: 'shared' | 'individual') =>
-    collabEngine.setPromptMode(mode === 'shared' ? 'shared' : 'individual')
+    getCollabEngine().setPromptMode(mode === 'shared' ? 'shared' : 'individual')
   );
-  ipcMain.handle('collab:yOpen', (_ev, fileRel: string) => collabEngine.yOpen(String(fileRel || '')));
+  ipcMain.handle('collab:yOpen', (_ev, fileRel: string) => getCollabEngine().yOpen(String(fileRel || '')));
   ipcMain.on('collab:yUpdate', (_ev, fileRel: string, update: Uint8Array) => {
-    if (typeof fileRel === 'string' && update instanceof Uint8Array) collabEngine.yUpdate(fileRel, update);
+    if (typeof fileRel === 'string' && update instanceof Uint8Array) getCollabEngine().yUpdate(fileRel, update);
   });
   ipcMain.on('collab:yClose', (_ev, fileRel: string) => {
-    if (typeof fileRel === 'string') collabEngine.yClose(fileRel);
+    if (typeof fileRel === 'string') collabEngineInstance?.yClose(fileRel);
   });
-  ipcMain.handle('collab:ySave', (_ev, fileRel: string) => collabEngine.ySave(String(fileRel || '')));
+  ipcMain.handle('collab:ySave', (_ev, fileRel: string) => getCollabEngine().ySave(String(fileRel || '')));
   ipcMain.handle('collab:openRemoteFile', (_ev, fileRel: string) =>
-    collabEngine.openRemoteFile(fileRel)
+    getCollabEngine().openRemoteFile(fileRel)
   );
   ipcMain.handle('collab:sendFileEdit', (_ev, fileRel: string, content: string, save = false) =>
-    collabEngine.sendFileEdit(fileRel, content, save)
+    getCollabEngine().sendFileEdit(fileRel, content, save)
   );
   ipcMain.handle(
     'collab:sendCursor',
@@ -2548,18 +2590,18 @@ function registerIpcHandlers(): void {
         selEndLine?: number;
         selEndCol?: number;
       }
-    ) => collabEngine.sendCursorUpdate(payload)
+    ) => getCollabEngine().sendCursorUpdate(payload)
   );
   ipcMain.handle('collab:sendTeamChat', (_ev, content: string) =>
-    collabEngine.sendTeamChat(content)
+    getCollabEngine().sendTeamChat(content)
   );
   ipcMain.handle(
     'collab:sendOttoPrompt',
     (_ev, params: { prompt: string; copilotMode?: CodeCopilotMode; activeFileRel?: string }) =>
-      collabEngine.sendOttoPrompt(params)
+      getCollabEngine().sendOttoPrompt(params)
   );
   ipcMain.handle('collab:broadcastSpider', (_ev, command) =>
-    collabEngine.broadcastSpiderCommand(command)
+    collabEngineInstance ? collabEngineInstance.broadcastSpiderCommand(command) : undefined
   );
 }
 
@@ -2669,9 +2711,10 @@ if (!gotSingleInstanceLock) {
   });
 }
 
+let fineTunerStartTimer: NodeJS.Timeout | null = null;
+
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return;
-  fineTuner.start();
   // Commercial CSP security headers on production renderer loads
   if (!isDev) {
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -2688,9 +2731,19 @@ app.whenReady().then(() => {
 
   registerIpcHandlers();
   setupUpdater(broadcast, logger, () => store.getConfig());
-  createTrayIcon();
+  // Open the window first; tray SVG decoding, global hotkey registration, and Auto Train dataset
+  // scanning do not need to delay the first paint.
   createMainWindow();
-  registerVoiceHotkey(store.getConfig().voice.hotkey);
+  setImmediate(() => {
+    if (isQuitting) return;
+    createTrayIcon();
+    registerVoiceHotkey(store.getConfig().voice.hotkey);
+  });
+  fineTunerStartTimer = setTimeout(() => {
+    fineTunerStartTimer = null;
+    if (!isQuitting) fineTuner.start();
+  }, 1500);
+  fineTunerStartTimer.unref();
 
   // Quietly ensure Ollama is running in the background so Models & Chat are ready immediately
   void ollama.getStatus(store.getConfig().ollamaBaseUrl).then((st) => {
@@ -2778,13 +2831,17 @@ process.on('uncaughtException', (err) => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   modelMemory.stop();
+  if (fineTunerStartTimer) {
+    clearTimeout(fineTunerStartTimer);
+    fineTunerStartTimer = null;
+  }
   fineTuner.stop();
   if (idleConsolidationTimer) {
     clearInterval(idleConsolidationTimer);
     idleConsolidationTimer = null;
   }
   if (workspaceWatcher) void workspaceWatcher.close().catch(() => undefined);
-  void collabEngine.dispose();
+  if (collabEngineInstance) void collabEngineInstance.dispose();
   rabbitManager.stopAll();
   toolEngine.processes.stopAll();
   toolEngine.clearAllTimers();

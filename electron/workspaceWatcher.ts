@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import chokidar from 'chokidar';
 
 /** What happened in a project since the last batch. Paths are absolute. */
 export interface WorkspaceChanges {
@@ -114,6 +113,10 @@ export function watchWorkspace(root: string, onChanges: (changes: WorkspaceChang
     });
     stopWatching = () => watcher.close();
   } else {
+    // Only Linux needs chokidar; lazy-loading keeps it off the Windows/macOS startup path.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const chokidarMod = require('chokidar') as typeof import('chokidar');
+    const chokidar = (chokidarMod as unknown as { default?: typeof import('chokidar') }).default ?? chokidarMod;
     const watcher = chokidar.watch(root, { ignored: (p) => IGNORED.test(path.relative(root, p)), ignoreInitial: true, depth: MAX_DEPTH });
     watcher.on('all', (event, full) => note(path.relative(root, full), event !== 'change'));
     watcher.on('error', onError);

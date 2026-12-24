@@ -51,7 +51,7 @@ import type {
 } from '../../shared/types';
 import { chainAddThinking, chainAddTool, type AgentChainStep } from '../../shared/agentChain';
 import { findSlash } from '../../shared/slashCommands';
-import { dropUnknownPanels, getLayoutPreset, withoutPanels, withSessionsPane } from '../../shared/defaults';
+import { dropUnknownPanels, getLayoutPreset, withoutPanels, withSessionsPane } from '../../shared/layoutDefaults';
 import { PREVIEW_FEATURES, isPreviewOn, switchedOffPreview } from '../../shared/featureStage';
 import { resetDock } from '../lib/dockLayout';
 import { PANEL_CATALOG } from '../../shared/types';
@@ -353,6 +353,11 @@ function describeError(err: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*/i, '').replace(/^Error:\s*/i, '');
 }
 
+function layoutHasActivePanel(node: LayoutNode, panelId: PanelId): boolean {
+  if (node.type === 'pane') return node.activeTab === panelId;
+  return node.children.some((c) => layoutHasActivePanel(c, panelId));
+}
+
 function addPanelToFirstPane(node: LayoutNode, panelId: PanelId): LayoutNode {
   if (node.type === 'pane') {
     const tabs = node.tabs.includes(panelId) ? node.tabs : [...node.tabs, panelId];
@@ -616,10 +621,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuditLogs(logs);
   }, [api]);
 
+  const voiceCapsLoadedRef = useRef(false);
   const refreshVoiceCaps = useCallback(async () => {
+    voiceCapsLoadedRef.current = true;
     const caps = await api.voiceCapabilities();
     setVoiceCaps(caps);
   }, [api]);
+
+  // Load voice capabilities lazily on the first time the Voice panel becomes visible (or detached Voice
+  // window opens) so normal startup avoids spawning 3 OS subprocesses (python + where + powershell).
+  useEffect(() => {
+    if (voiceCapsLoadedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const detachedVoice = params.get('detached') === 'voice';
+    if (!detachedVoice && !layoutHasActivePanel(layout, 'voice')) return;
+    void refreshVoiceCaps().catch(() => {});
+  }, [layout, refreshVoiceCaps]);
 
   const refreshMemory = useCallback(async () => {
     const m = await api.memoryGet();
@@ -960,41 +977,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return fallback;
       });
 
-    // Stage 1: Instant local JSON / in-memory state (< 15ms)
+    // Stage 1a: Critical shell reads (<15ms) unblock <DockLayout /> and <ChatPanel /> immediately
+    // without waiting for secondary panels (graph, audit log, checkpoints, memory, rabbits).
     (async () => {
       try {
-        const [
-          cfg,
-          savedLayout,
-          savedSessions,
-          allTools,
-          savedGraph,
-          logs,
-          mem,
-          rStats,
-          sStatus,
-          initLogs,
-          initCkpts,
-          initDiags,
-          initRabbits,
-          initReports,
-          initTimers,
-        ] = await Promise.all([
+        const [cfg, savedLayout, savedSessions] = await Promise.all([
           api.getConfig(),
           soft('layout', api.getLayout(), getLayoutPreset('companion')),
           soft('sessions', api.getSessions(), [] as ChatSession[]),
-          soft('tools', api.getTools(), [] as AgentToolDef[]),
-          soft('graph', api.getGraph(), { workspacePath: '', indexedAt: 0, nodes: [], edges: [] } as KnowledgeGraph),
-          soft('audit log', api.getAuditLogs(), [] as SafetyAuditEntry[]),
-          soft('memory', api.memoryGet(), null as MemoryState | null),
-          soft('code index stats', api.codeIndexStats(), null as RepoMapStats | null),
-          soft('script status', api.scriptStatus(), { running: false, command: '' } as ScriptRunStatus),
-          soft('logs', api.getLogs(), [] as DiagnosticLogEntry[]),
-          soft('checkpoints', api.checkpointsList(), [] as CheckpointRecord[]),
-          soft('diagnostics', api.diagnosticsGet(), [] as CodeDiagnostic[]),
-          soft('rabbits', api.rabbitsList(), [] as RabbitRecord[]),
-          soft('rabbit reports', api.rabbitsReports(), [] as RabbitLeadReport[]),
-          soft('timers', api.timersList(), [] as AgentTimerRecord[]),
         ]);
         if (!mounted) return;
         configRef.current = cfg;
@@ -1026,6 +1016,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ) {
           void api.switchWorkspace(firstSession.workspacePath).catch(() => {});
         }
+      } catch (err) {
+        console.error('[Otto] Failed to load configuration:', err);
+        if (mounted) setBootError(describeError(err));
+      }
+    })();
+
+    // Stage 1b: Secondary local stores hydrate in parallel without delaying first workspace paint.
+    void Promise.all([
+      soft('tools', api.getTools(), [] as AgentToolDef[]),
+      soft('graph', api.getGraph(), { workspacePath: '', indexedAt: 0, nodes: [], edges: [] } as KnowledgeGraph),
+      soft('audit log', api.getAuditLogs(), [] as SafetyAuditEntry[]),
+      soft('memory', api.memoryGet(), null as MemoryState | null),
+      soft('code index stats', api.codeIndexStats(), null as RepoMapStats | null),
+      soft('script status', api.scriptStatus(), { running: false, command: '' } as ScriptRunStatus),
+      soft('logs', api.getLogs(), [] as DiagnosticLogEntry[]),
+      soft('checkpoints', api.checkpointsList(), [] as CheckpointRecord[]),
+      soft('diagnostics', api.diagnosticsGet(), [] as CodeDiagnostic[]),
+      soft('rabbits', api.rabbitsList(), [] as RabbitRecord[]),
+      soft('rabbit reports', api.rabbitsReports(), [] as RabbitLeadReport[]),
+      soft('timers', api.timersList(), [] as AgentTimerRecord[]),
+    ]).then(
+      ([
+        allTools,
+        savedGraph,
+        logs,
+        mem,
+        rStats,
+        sStatus,
+        initLogs,
+        initCkpts,
+        initDiags,
+        initRabbits,
+        initReports,
+        initTimers,
+      ]) => {
+        if (!mounted) return;
         setTools(allTools);
         setGraph(savedGraph);
         setAuditLogs(logs);
@@ -1038,13 +1064,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setRabbits(initRabbits);
         setRabbitReports(initReports);
         setActiveTimers(initTimers);
-      } catch (err) {
-        console.error('[Otto] Failed to load configuration:', err);
-        if (mounted) setBootError(describeError(err));
       }
-    })();
+    );
 
-    // Stage 2: Non-blocking external probes (Ollama HTTP, GPU/RAM nvidia-smi, Python/SAPI voice check)
+    // Stage 2: Non-blocking external probes (Ollama HTTP, GPU/RAM nvidia-smi).
+    // Voice capabilities spawn 3 subprocesses (python + where + powershell, ~6 s on Windows) and are
+    // only displayed in VoicePanel, so they load lazily when Voice becomes visible instead of on boot.
     void api
       .ollamaStatus()
       .then((status) => {
@@ -1059,12 +1084,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .systemMetrics()
       .then((sys) => {
         if (mounted) setMetrics(sys);
-      })
-      .catch(() => {});
-    void api
-      .voiceCapabilities()
-      .then((vCaps) => {
-        if (mounted) setVoiceCaps(vCaps);
       })
       .catch(() => {});
 

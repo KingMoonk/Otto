@@ -263,7 +263,31 @@ const DetachedWindowShell: React.FC<{ panelId: PanelId }> = ({ panelId }) => {
 };
 
 const MainWorkspaceRouter: React.FC = () => {
-  const { viewMode, config, bootError } = useApp();
+  const {
+    viewMode,
+    config,
+    bootError,
+    commandPaletteOpen,
+    onboardingOpen,
+    settingsOpen,
+    docsOpen,
+    collabModalOpen,
+  } = useApp();
+  const [companionReady, setCompanionReady] = useState(false);
+
+  // Let the initial shell and chat composer paint first before mounting the companion bundle/WebGL.
+  useEffect(() => {
+    if (!config || config.spiderEnabled === false) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setCompanionReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [Boolean(config && config.spiderEnabled !== false)]);
+
   return (
     <div className="w-full h-full flex flex-col bg-[var(--sa-bg)] text-[var(--sa-text)] overflow-hidden">
       <Titlebar />
@@ -286,12 +310,12 @@ const MainWorkspaceRouter: React.FC = () => {
       <ApprovalModal />
       <ExternalLinkGuard />
       <Suspense fallback={null}>
-        <CommandPalette />
-        <OnboardingWizard />
-        {config && config.spiderEnabled !== false && <Companion mascot={config.mascot} />}
-        <SettingsModal />
-        <DocsModal />
-        <CollabModal />
+        {commandPaletteOpen && <CommandPalette />}
+        {onboardingOpen && <OnboardingWizard />}
+        {companionReady && config && config.spiderEnabled !== false && <Companion mascot={config.mascot} />}
+        {settingsOpen && <SettingsModal />}
+        {docsOpen && <DocsModal />}
+        {collabModalOpen && <CollabModal />}
       </Suspense>
     </div>
   );
