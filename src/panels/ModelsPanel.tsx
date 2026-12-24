@@ -334,7 +334,7 @@ export const ModelsPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-hidden">
+    <div className="@container flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-y-auto">
       {/* Top Status & RTX 4060 8GB VRAM Budget Header */}
       <div className="p-3 border-b border-slate-800/80 bg-[#101624] space-y-2.5 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -533,9 +533,9 @@ export const ModelsPanel: React.FC = () => {
         )}
 
         {/* 8GB VRAM Budget Telemetry Bar */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-          <div className="rounded-lg bg-[#0a0e17] border border-slate-800 px-3 py-2 flex items-center justify-between">
-            <div>
+        <div className="grid grid-cols-1 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] gap-2 text-xs">
+          <div className="rounded-lg bg-[#0a0e17] border border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <div className="text-[10px] text-slate-400 uppercase">GPU Hardware</div>
               <div className="font-medium text-slate-200 truncate max-w-[180px]">
                 {metrics ? metrics.gpuName || 'CPU / Integrated GPU' : 'Detecting GPU...'}
@@ -908,7 +908,7 @@ export const ModelsPanel: React.FC = () => {
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
+      <div className="flex-1 min-h-[240px] overflow-y-auto p-3 space-y-4">
         {activeTab === 'arena' ? (
           <ModelArenaView
             onSelectModel={(tag) => {
@@ -973,7 +973,7 @@ export const ModelsPanel: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 @lg:grid-cols-2 gap-2">
               {ollamaStatus.installedModels.map((m) => {
                 const isEmbed = /embed/i.test(m.name);
                 const isActive = isEmbed
@@ -1217,7 +1217,7 @@ export const ModelsPanel: React.FC = () => {
               )}
             </div>
           )}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-2.5">
             {filteredModels.map((m) => {
               const matchedInstalled = findInstalledMatch(m.tag);
               const installed = Boolean(matchedInstalled);

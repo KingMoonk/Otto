@@ -197,7 +197,7 @@ export const ModelArenaView: React.FC<Props> = ({ onSelectModel }) => {
           <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
             Benchmark Suite
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+          <div className="grid grid-cols-2 @lg:grid-cols-5 gap-1.5">
             {ARENA_PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -383,7 +383,7 @@ export const ModelArenaView: React.FC<Props> = ({ onSelectModel }) => {
       {runState && (
         <div
           className={`grid gap-2.5 ${
-            runState.results.length === 1 ? 'grid-cols-1' : 'grid-cols-1 xl:grid-cols-2'
+            runState.results.length === 1 ? 'grid-cols-1' : 'grid-cols-1 @4xl:grid-cols-2'
           }`}
         >
           {runState.results.map((r) => (

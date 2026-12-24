@@ -198,7 +198,7 @@ export const GraphifyPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0d121d] overflow-hidden">
+    <div className="@container flex-1 min-h-0 flex flex-col bg-[#0d121d] overflow-hidden">
       {/* Header & 8GB Intelligence Modulators Quick Strip */}
       <div className="p-2.5 border-b border-slate-800/80 bg-[#101624] space-y-2 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -210,7 +210,7 @@ export const GraphifyPanel: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => void handleReindex()}
               disabled={indexing}
@@ -305,7 +305,7 @@ export const GraphifyPanel: React.FC = () => {
               className="w-full pl-8 pr-3 py-1 rounded-lg bg-[#090d16] border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-fuchsia-500"
             />
           </div>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {(['all', 'file', 'symbol', 'memory', 'concept'] as const).map((t) => (
               <button
                 key={t}
@@ -330,7 +330,7 @@ export const GraphifyPanel: React.FC = () => {
       </div>
 
       {/* Graph Canvas + Side Inspector */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col @3xl:flex-row overflow-y-auto @3xl:overflow-hidden">
         {/* Interactive SVG Graph */}
         <div
           className="flex-1 min-h-[240px] relative bg-[#080b12] overflow-hidden cursor-grab active:cursor-grabbing select-none"
@@ -427,7 +427,7 @@ export const GraphifyPanel: React.FC = () => {
                 <Network className="w-6 h-6 mx-auto text-fuchsia-400/70" />
                 <div className="text-xs text-slate-300 font-medium">The graph is empty</div>
                 <div className="text-[11px] text-slate-500">
-                  Click &quot;Graphify Workspace&quot; to index your files, or add a memory on the right.
+                  Click &quot;Graphify Workspace&quot; to index your files, or add a memory yourself.
                 </div>
                 <button
                   onClick={(e) => {
@@ -479,13 +479,13 @@ export const GraphifyPanel: React.FC = () => {
         <div
           onMouseDown={startInspectorResize}
           aria-hidden="true"
-          className="hidden lg:block w-1.5 cursor-col-resize bg-slate-800/80 hover:bg-[var(--sa-accent)]/70 transition shrink-0"
+          className="hidden @3xl:block w-1.5 cursor-col-resize bg-slate-800/80 hover:bg-[var(--sa-accent)]/70 transition shrink-0"
           title="Drag horizontally to resize Graphify Inspector"
         />
         <div
-          // Width only applies side-by-side (lg); stacked on narrow windows it spans full width.
+          // Width only applies side by side; stacked in a narrow panel it spans full width.
           style={{ '--graph-inspector-w': `${inspectorWidth}px` } as React.CSSProperties}
-          className="w-full lg:w-[var(--graph-inspector-w)] max-h-[50%] lg:max-h-none shrink-0 border-t lg:border-t-0 border-slate-800 bg-[#101624] overflow-y-auto p-3 space-y-3"
+          className="w-full @3xl:w-[var(--graph-inspector-w)] max-h-[50%] @3xl:max-h-none shrink-0 border-t @3xl:border-t-0 border-slate-800 bg-[#101624] overflow-y-auto p-3 space-y-3"
         >
           {selectedNode ? (
             <div className="rounded-xl bg-[#0b101b] border border-slate-800 p-3 space-y-2">

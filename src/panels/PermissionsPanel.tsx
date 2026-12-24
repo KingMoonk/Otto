@@ -291,7 +291,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
 `;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-hidden">
+    <div className="@container flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-hidden">
       {/* Sub-navigation Tabs */}
       <div
         role="tablist"
@@ -339,7 +339,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                   How much Otto asks before acting
                 </h3>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2.5">
                 {(
                   [
                     {
@@ -386,7 +386,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
             </section>
 
             {/* Core Guardrail Toggles */}
-            <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <section className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 grid grid-cols-1 @lg:grid-cols-2 gap-3 text-xs">
               {[
                 { key: 'sandboxToWorkspace', label: 'Sandbox file access to workspace root' },
                 { key: 'requireApprovalForWrite', label: 'Require approval before editing/writing files' },
@@ -412,7 +412,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
             </section>
 
             {/* Shell Allowlist / Blocklist */}
-            <section className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <section className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
               <div className="rounded-xl bg-[#121826] border border-slate-800 p-3 space-y-2">
                 <div className="text-xs font-semibold text-emerald-300">Allowlisted Shell Prefixes</div>
                 <form
@@ -588,7 +588,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Per-Tool Permissions
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-1">
                 {tools.map((t) => {
                   const cur = config.safety.toolPolicies[t.name] ?? t.defaultPolicy;
                   return (
@@ -755,7 +755,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-slate-400">Ollama API Base URL</span>
                   <DraftField
@@ -833,7 +833,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
               <h3 className="text-xs font-semibold uppercase tracking-wider text-fuchsia-300">
                 Small-Model Intelligence Modulators (8GB VRAM Optimization)
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
                 <label className="space-y-1">
                   <span className="text-slate-400">Fast Router / Voice Model (3B-4B)</span>
                   <DraftField
@@ -872,7 +872,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                   ))}
                 </datalist>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-1 @lg:grid-cols-2 gap-2 pt-1">
                 {[
                   { key: 'graphRagEnabled', label: 'Inject Graphify GraphRAG subgraphs into every turn' },
                   { key: 'planActVerify', label: 'Plan-Act-Verify structured reasoning discipline' },
@@ -1063,7 +1063,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
               <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
                 <Plus className="w-3.5 h-3.5" /> Add Custom MCP Plugin
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2">
                 <input
                   value={mcpName}
                   onChange={(e) => {
@@ -1165,7 +1165,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2.5">
                 <label className="space-y-1">
                   <span className="text-zinc-400">Provider</span>
                   <select
@@ -1374,7 +1374,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2">
                 {BUILTIN_AGENT_PACKS.map((pack) => (
                   <div
                     key={pack.id}
@@ -1442,7 +1442,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-2.5">
                 <label className="space-y-1">
                   <span className="text-slate-400">LangServe Invoke URL</span>
                   <DraftField
@@ -1577,7 +1577,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                 ))}
               </div>
 
-              <form onSubmit={handleAddConnector} className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-2 border-t border-slate-800">
+              <form onSubmit={handleAddConnector} className="grid grid-cols-1 @2xl:grid-cols-4 gap-2 pt-2 border-t border-slate-800">
                 <input
                   value={connName}
                   onChange={(e) => {
@@ -1624,7 +1624,7 @@ print(chain.invoke({"input": "Hello from Otto + LangChain!"}).content)
                   Add Connector
                 </button>
                 {connError && (
-                  <div role="alert" className="md:col-span-4 text-[11px] text-rose-300">
+                  <div role="alert" className="@2xl:col-span-4 text-[11px] text-rose-300">
                     {connError}
                   </div>
                 )}

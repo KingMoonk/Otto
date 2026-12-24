@@ -212,7 +212,7 @@ export const VoicePanel: React.FC = () => {
   if (!config) return null;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-y-auto p-4 space-y-4">
+    <div className="@container flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-y-auto p-4 space-y-4">
       {/* Live Voice Companion Card */}
       <div className="rounded-2xl bg-gradient-to-br from-[#121a2d] via-[#101624] to-[#0d1720] border border-cyan-500/30 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -363,7 +363,7 @@ export const VoicePanel: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+        <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-2 text-xs">
           <div className="rounded-lg bg-[#0b0f18] border border-slate-800 p-2.5">
             <div className="text-[10px] text-slate-500">faster-whisper</div>
             <div
@@ -513,7 +513,7 @@ export const VoicePanel: React.FC = () => {
       </div>
 
       {/* Voice Settings */}
-      <div className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+      <div className="rounded-xl bg-[#121826] border border-slate-800 p-3.5 grid grid-cols-1 @2xl:grid-cols-2 gap-3 text-xs">
         <label className="space-y-1">
           <span className="text-slate-400 flex items-center gap-1">
             <Keyboard className="w-3 h-3" /> Global Voice Hotkey
@@ -664,7 +664,7 @@ export const VoicePanel: React.FC = () => {
           />
         </label>
 
-        <div className="md:col-span-2 flex flex-wrap gap-4 pt-1">
+        <div className="@2xl:col-span-2 flex flex-wrap gap-4 pt-1">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
