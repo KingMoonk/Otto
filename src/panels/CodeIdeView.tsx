@@ -1,7 +1,8 @@
 import { markCalmProgress, markCalmWorking } from '../lib/calm';
 import ErrorFixBar from '../components/ErrorFixBar';
 import { IsolationHintBar } from '../components/IsolationHintBar';
-import { errorLine } from '../../shared/errorHelp';
+import { errorLine, errorText } from '../../shared/errorHelp';
+import { OllamaOfflineBar } from '../components/OllamaOfflineBar';
 import LiveTurnClock from '../components/LiveTurnClock';
 import { CONTINUE_PROMPT, shouldAutoContinue } from '../../shared/autoContinue';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -1946,8 +1947,7 @@ export const CodeIdeView: React.FC = () => {
     try {
       await setSessionWorkspace(folder, 'folder');
     } catch (err) {
-      const msg = err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err);
-      setSaveError(`Could not open ${folder}: ${msg || 'folder no longer exists'}`);
+      setSaveError(errorText(err) || `Could not open ${folder}`);
     }
   };
 
@@ -2318,10 +2318,7 @@ export const CodeIdeView: React.FC = () => {
           .then(() => void refreshMemory());
       }
     } catch (err) {
-      const rawErr = err instanceof Error ? err.message : String(err);
-      const cleanErr = rawErr
-        .replace(/^Error invoking remote method '[^']+':\s*/i, '')
-        .replace(/^Error:\s*/i, '');
+      const cleanErr = errorText(err);
       const errMsg: ChatMessage = {
         id: `cb-err-${Date.now()}`,
         role: 'assistant',
@@ -3237,6 +3234,8 @@ export const CodeIdeView: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              <OllamaOfflineBar />
 
               {/* Shared GPU Prompt Queue Status Banner (Multiplayer) */}
               {isCollabActive && (collabState.activePrompt || collabState.promptQueue.length > 0) && (

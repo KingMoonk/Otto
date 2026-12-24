@@ -296,11 +296,11 @@
 }
 /* Copy buttons injected into code blocks: quiet until the block is hovered or the button focused. */
 .md-body pre .copy-code-btn {
-  opacity: 0.55;
+  color: #94a3b8;
 }
 .md-body pre:hover .copy-code-btn,
 .md-body pre .copy-code-btn:focus-visible {
-  opacity: 1;
+  color: #f1f5f9;
 }
 .md-body h1,
 .md-body h2,

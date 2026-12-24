@@ -118,7 +118,7 @@ describe.runIf(isWin && findNativeHelper())('locked commands on Windows', () => 
   it.each(attacks)('blocks %s', async (_name, command, happened) => {
     const reset = () => {
       if (fs.existsSync(path.join(ws, 'link'))) fs.rmdirSync(path.join(ws, 'link'));
-      for (const f of [mark, path.join(ws, 'reg-worked.txt'), path.join(outside, 'wmi.txt')]) fs.rmSync(f, { force: true });
+      for (const f of [mark, path.join(ws, 'reg-worked.txt'), path.join(outside, 'wmi.txt')]) fs.rmSync(f, { force: true, recursive: true, maxRetries: 10, retryDelay: 200 });
       execFileSync('powershell.exe', ['-NoProfile', '-Command', `Remove-Item '${key}' -ErrorAction SilentlyContinue; exit 0`], { windowsHide: true });
       fs.writeFileSync(file, 'original');
     };

@@ -171,7 +171,7 @@ export const BoardsPanel: React.FC = () => {
             >
               <Hash className="w-3 h-3 shrink-0 text-zinc-500" />
               <span className="truncate flex-1">{b.name}</span>
-              <span className="text-[10px] text-zinc-600">{b.posts.length}</span>
+              <span className="text-[10px] text-zinc-400">{b.posts.length}</span>
             </button>
           ))}
         </div>
@@ -214,7 +214,7 @@ export const BoardsPanel: React.FC = () => {
             {/* Members: who reads this board. Click × to retire an agent from it. */}
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-zinc-500 mr-0.5">Members:</span>
-              {active.members.length === 0 && <span className="text-zinc-600">none yet</span>}
+              {active.members.length === 0 && <span className="text-zinc-400">none yet</span>}
               {active.members.map((m) => (
                 <span
                   key={m.agentId}
@@ -259,7 +259,7 @@ export const BoardsPanel: React.FC = () => {
                         >
                           <AuthorIcon id={d.id} />
                           <span className="flex-1 truncate">{d.name}</span>
-                          <span className="text-[10px] text-zinc-600">{d.id === 'otto' ? 'lead' : d.status}</span>
+                          <span className="text-[10px] text-zinc-400">{d.id === 'otto' ? 'lead' : d.status}</span>
                         </button>
                       ))}
                     </div>
@@ -292,8 +292,8 @@ export const BoardsPanel: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-1.5">
                     <span className="font-medium text-zinc-200">{p.authorName}</span>
-                    <span className="text-[10px] text-zinc-600 font-mono">{p.authorId}</span>
-                    <span className="text-[10px] text-zinc-600">{timeLabel(p.timestamp)}</span>
+                    <span className="text-[10px] text-zinc-400 font-mono">{p.authorId}</span>
+                    <span className="text-[10px] text-zinc-400">{timeLabel(p.timestamp)}</span>
                   </div>
                   {p.text && <div className="whitespace-pre-wrap break-words text-zinc-300 leading-relaxed">{p.text}</div>}
                   {p.images && p.images.length > 0 && (
@@ -381,7 +381,7 @@ export const BoardsPanel: React.FC = () => {
                 }}
                 rows={2}
                 placeholder={`Post to #${active.name}… (@name wakes an Ottobot)`}
-                className="flex-1 min-w-0 resize-none px-2 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-zinc-500 placeholder:text-zinc-600"
+                className="flex-1 min-w-0 resize-none px-2 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-zinc-500 placeholder:text-zinc-400"
               />
               <button
                 type="button"
