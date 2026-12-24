@@ -352,25 +352,29 @@ export const ShellPanel: React.FC = () => {
   return (
     <div className="@container flex-1 min-h-0 flex flex-col bg-[#080b10] font-mono">
       {/* Quick Slash & Ollama Bar */}
-      <div className="px-2.5 py-1.5 bg-[#0e131d] border-b border-slate-800/90 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
+      <div className="px-2.5 py-1.5 bg-[#0e131d] border-b border-slate-800/90 flex items-center gap-2 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
           <TermIcon className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="text-[11px] text-slate-300 font-sans font-medium">ANSI Terminal</span>
+          <span className="text-[11px] text-slate-300 font-sans font-medium hidden @sm:inline">ANSI Terminal</span>
           <span className="text-[10px] text-slate-500 hidden @lg:inline truncate max-w-[160px]">
             {config?.workspacePath}
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        {/* These scroll when they do not fit; the buttons after them always stay in reach. */}
+        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto thin-scrollbar">
           {QUICK_CMDS.map((q) => (
             <button
               key={q.label}
               onClick={() => void runCmd(q.cmd)}
-              className="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-700 text-[10px] text-slate-200 border border-slate-700/70 transition whitespace-nowrap"
+              className="px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-700 text-[10px] text-slate-200 border border-slate-700/70 transition whitespace-nowrap shrink-0 first:ml-auto"
             >
               {q.label}
             </button>
           ))}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => void api.shellInterrupt('main-shell')}
             className="p-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 transition"

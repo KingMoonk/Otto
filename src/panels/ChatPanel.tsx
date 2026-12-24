@@ -514,12 +514,16 @@ const MessageBubble = React.memo(function MessageBubble({
 
         {/* Clean Metadata + Hover Action Bar */}
         <div className="flex items-center gap-2 text-[10px] text-slate-500 px-1">
-          {msg.model && <span className="font-mono text-slate-400">{msg.model}</span>}
-          <span>
+          {msg.model && (
+            <span className="font-mono text-slate-400 min-w-0 truncate" title={msg.model}>
+              {msg.model}
+            </span>
+          )}
+          <span className="shrink-0 whitespace-nowrap">
             {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
           {!isUser && (
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition ml-1">
+            <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition ml-1">
               <button
                 type="button"
                 onClick={handleCopy}
@@ -1837,7 +1841,7 @@ export const ChatPanel: React.FC = () => {
 
       {/* Always-Visible Ottobots Roster Strip (Lead Otto + Every Spawned Ottobot) */}
       {rabbits.length > 0 && (
-        <div className="px-3 py-1.5 bg-[#0e1118] border-b border-zinc-800/80 flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <div className="px-3 py-1.5 bg-[#0e1118] border-b border-zinc-800/80 flex items-center gap-1.5 overflow-x-auto thin-scrollbar shrink-0">
           <button
             onClick={() => selectThread('lead', false)}
             className={`px-2 py-0.5 rounded-md text-[11px] font-medium flex items-center gap-1.5 shrink-0 border transition ${

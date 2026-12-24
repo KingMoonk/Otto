@@ -228,6 +228,11 @@
   width: 7px;
   height: 7px;
 }
+/* Rows of tabs and small buttons that scroll sideways are too low for a bar of the usual size. */
+[role='tablist']::-webkit-scrollbar,
+.thin-scrollbar::-webkit-scrollbar {
+  height: 3px;
+}
 ::-webkit-scrollbar-track {
   background: transparent;
 }

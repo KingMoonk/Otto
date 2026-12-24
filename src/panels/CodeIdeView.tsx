@@ -4245,7 +4245,7 @@ export const CodeIdeView: React.FC = () => {
         {/* Tailscale Multiplayer Presence & Follow-Collaborator Strip */}
         {isCollabActive && (
           <div className="h-8 shrink-0 px-2.5 bg-[#0b131e] border-b border-emerald-500/25 flex items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto">
+            <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto thin-scrollbar">
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 {collabState.mode === 'hosting' ? 'HOST' : 'LIVE'}
