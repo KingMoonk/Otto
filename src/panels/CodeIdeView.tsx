@@ -125,6 +125,8 @@ import {
 } from '../lib/collabDocs';
 import { hashText } from '../../shared/collabText';
 import { useDismiss } from '../lib/useDismiss';
+import { findFiles } from '../lib/panelHelpers';
+import { FileMatchNote } from '../components/FileMatchNote';
 import { useSharedPrompt } from '../lib/useSharedPrompt';
 import { SuggestionReview } from '../components/SuggestionReview';
 import {
@@ -2455,17 +2457,10 @@ export const CodeIdeView: React.FC = () => {
     };
   };
 
-  const matchesTreeSearch = (entry: FileEntry): boolean => {
-    const q = folderSearch.trim().toLowerCase();
-    if (!q) return true;
-    if (entry.name.toLowerCase().includes(q) || entry.relativePath.toLowerCase().includes(q)) {
-      return true;
-    }
-    return Boolean(entry.children?.some(matchesTreeSearch));
-  };
+  const foundFiles = useMemo(() => findFiles(displayedFiles, folderSearch), [displayedFiles, folderSearch]);
 
   const renderTree = (items: FileEntry[], depth = 0): React.ReactNode =>
-    items.filter(matchesTreeSearch).map((item) => {
+    items.map((item) => {
       const isOpen = expandedDirs[item.path] || Boolean(folderSearch.trim());
       const isSelected = activeFilePath === item.path;
       const isAwareFile =
@@ -2571,10 +2566,10 @@ export const CodeIdeView: React.FC = () => {
   const awarenessTreePath = awareness?.active ? awareness.filePath || '' : '';
   const liveEditTreePath = liveEditHighlight?.filePath || '';
   const fileTreeNodes = useMemo(
-    () => (displayedFiles.length > 0 ? renderTree(displayedFiles) : null),
+    () => (foundFiles.tree.length > 0 ? renderTree(foundFiles.tree) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      displayedFiles,
+      foundFiles,
       expandedDirs,
       folderSearch,
       activeFilePath,
@@ -2862,9 +2857,12 @@ export const CodeIdeView: React.FC = () => {
                         : 'Select a project folder above to browse files and index into RepoMap & Graphify.'}
                   </div>
                 ) : (
-                  <div role="tree" aria-label="Workspace files">
-                    {fileTreeNodes}
-                  </div>
+                  <>
+                    <div role="tree" aria-label="Workspace files">
+                      {fileTreeNodes}
+                    </div>
+                    <FileMatchNote query={folderSearch} found={foundFiles} onClear={() => setFolderSearch('')} />
+                  </>
                 )}
               </div>
             </div>

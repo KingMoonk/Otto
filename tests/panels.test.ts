@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { FileEntry } from '../shared/types';
 import {
   cleanForSpeech,
   encodePcmToWavBase64,
@@ -16,7 +17,7 @@ import {
 import { resolveSettingsSection } from '../src/components/SettingsModal';
 import { collabPortError } from '../src/components/CollabModal';
 import {
-  fileEntryMatchesFilter,
+  findFiles,
   isTerminalClearCommand,
   resolveModelsHubTab,
 } from '../src/lib/panelHelpers';
@@ -203,21 +204,27 @@ describe('settings validation helpers', () => {
 });
 
 describe('panel helpers (Files, Shell, Models)', () => {
-  it('filters nested file trees case-insensitively by name or relative path', () => {
-    const tree = {
-      name: 'src',
-      path: '/repo/src',
-      relativePath: 'src',
-      isDirectory: true,
-      children: [
-        { name: 'App.tsx', path: '/repo/src/App.tsx', relativePath: 'src/App.tsx', isDirectory: false },
-        { name: 'utils.ts', path: '/repo/src/utils.ts', relativePath: 'src/utils.ts', isDirectory: false },
-      ],
-    };
-    expect(fileEntryMatchesFilter(tree, '')).toBe(true);
-    expect(fileEntryMatchesFilter(tree, 'app.tsx')).toBe(true);
-    expect(fileEntryMatchesFilter(tree, 'src/utils')).toBe(true);
-    expect(fileEntryMatchesFilter(tree, 'nonexistent')).toBe(false);
+  const entry = (relativePath: string, children?: FileEntry[]): FileEntry => ({
+    name: relativePath.split('/').pop()!, path: `/repo/${relativePath}`, relativePath, isDirectory: !!children, size: 1, modifiedAt: 0, children,
+  });
+  const names = (list: FileEntry[]): string[] => list.flatMap((e) => [e.relativePath, ...names(e.children ?? [])]);
+
+  it('finds files by name or path in any letter case, with the folders they are in', () => {
+    const tree = [entry('src', [entry('src/App.tsx'), entry('src/utils.ts'), entry('src/ui', [entry('src/ui/Button.tsx')])]), entry('README.md')];
+    expect(findFiles(tree, ' ').tree).toBe(tree);
+    expect(names(findFiles(tree, 'APP.tsx').tree)).toEqual(['src', 'src/App.tsx']);
+    expect(names(findFiles(tree, 'src/ui').tree)).toEqual(['src', 'src/ui', 'src/ui/Button.tsx']);
+    expect(findFiles(tree, 'button')).toMatchObject({ shown: 1, total: 1 });
+    expect(findFiles(tree, 'nonexistent')).toEqual({ tree: [], shown: 0, total: 0 });
+  });
+
+  it('lists only so many matches, those by name before those by path', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => entry(`car/f${i}.ts`));
+    const found = findFiles([entry('car', many), entry('z', [entry('z/car.ts')])], 'car', 50);
+    expect(found).toMatchObject({ shown: 50, total: 1002 });
+    expect(names(found.tree)).toContain('z/car.ts');
+    // The 50 and the folder z.
+    expect(names(found.tree)).toHaveLength(51);
   });
 
   it('recognizes terminal clear commands cleanly', () => {

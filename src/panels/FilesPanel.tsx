@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -16,7 +16,8 @@ import type { FileEntry } from '../../shared/types';
 import { useApp } from '../context/AppContext';
 import { getApi } from '../lib/ipc';
 import { clearUnsavedSource, setUnsavedSource } from '../lib/unsavedRegistry';
-import { fileEntryMatchesFilter } from '../lib/panelHelpers';
+import { findFiles } from '../lib/panelHelpers';
+import { FileMatchNote } from '../components/FileMatchNote';
 
 export const FilesPanel: React.FC = () => {
   const { config, attachFileToChat, rebuildGraph, focusPanel, pickWorkspaceForActiveSession } = useApp();
@@ -242,10 +243,10 @@ export const FilesPanel: React.FC = () => {
     }
   };
 
-  const matchesFilter = (entry: FileEntry): boolean => fileEntryMatchesFilter(entry, filter);
+  const found = useMemo(() => findFiles(entries, filter), [entries, filter]);
 
   const renderTree = (items: FileEntry[], depth = 0): React.ReactNode =>
-    items.filter(matchesFilter).map((item) => {
+    items.map((item) => {
       const isOpen = expanded[item.path] || Boolean(filter.trim());
       const isSelected = selectedFile?.path === item.path;
       return (
@@ -384,21 +385,13 @@ export const FilesPanel: React.FC = () => {
             <div className="text-xs text-slate-500 text-center py-8">
               {treeLoading ? 'Loading files…' : 'Empty folder or no readable files.'}
             </div>
-          ) : filter.trim() && !entries.some(matchesFilter) ? (
-            <div className="text-xs text-slate-500 text-center py-8 px-3 space-y-2">
-              <div className="truncate">No files match &ldquo;{filter.trim()}&rdquo;</div>
-              <button
-                type="button"
-                onClick={() => setFilter('')}
-                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
-              >
-                Clear filter
-              </button>
-            </div>
           ) : (
-            <div role="tree" aria-label="Workspace files">
-              {renderTree(entries)}
-            </div>
+            <>
+              <div role="tree" aria-label="Workspace files">
+                {renderTree(found.tree)}
+              </div>
+              <FileMatchNote query={filter} found={found} onClear={() => setFilter('')} />
+            </>
           )}
         </div>
 
