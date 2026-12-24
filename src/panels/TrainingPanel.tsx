@@ -192,7 +192,7 @@ export const TrainingPanel: React.FC = () => {
   }, [st, busy]);
 
   return (
-    <div className="h-full overflow-y-auto bg-[#0b0e14] text-zinc-200 p-4 space-y-4 text-xs">
+    <div className="@container h-full overflow-y-auto bg-[#0b0e14] text-zinc-200 p-4 space-y-4 text-xs">
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -233,7 +233,7 @@ export const TrainingPanel: React.FC = () => {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 @3xl:grid-cols-2">
         {/* Train now */}
         <section className="p-3.5 rounded-xl bg-[#090d16] border border-zinc-800 space-y-3">
           <div className="font-semibold text-zinc-100">Train now</div>

@@ -8,6 +8,27 @@ import { animals, DT, H, send, V, wake, watch, WINDOW, world } from "./rooms"
 const hole = (more: Partial<Hole> = {}): Hole => ({ slab: V, by: "fox", at: 80, half: 20, way: 1, work: 1, open: 1, heal: 0, age: 0, ready: 0, left: 0, seed: 1, near: "", far: "", wall: "", ...more })
 
 describe("dividers are walls for the animals", { timeout: 60_000 }, () => {
+  it.each(animals)("%s gets to work as soon as it stands at the wall, whichever ledge that is", (id) => {
+    // Two floors nearly level with each other, and a bit of text: whoever hops lands on any of them.
+    const [floor, ...rest] = WINDOW.surfaces
+    const land = { ...WINDOW, surfaces: [{ ...floor, x0: 0, x1: 700, y: 4 }, ...rest, { id: 9, x0: 369, x1: 380, y: 13, kind: "text" as const }] }
+    for (const x of [250, 302, 372, 396]) {
+      const m = wake(id, x, 4)
+      m.stop()
+      m.command([{ kind: "breach" }])
+      const left = m.body.at[0] < V.at
+      let hole = 0
+      for (let t = 0; t < 20 && m.act?.name !== "own" && m.body.at[0] < V.at === left; t += DT) {
+        m.step(DT, world({ land, ground: 4 }))
+        if (!hole && m.holes.length) hole = t
+      }
+      expect(m.body.at[0] < V.at).toBe(!left)
+      expect(m.holes).toHaveLength(1)
+      // An octopus takes its time.
+      expect(hole).toBeLessThan(id === "octopus" ? 6 : 3)
+    }
+  })
+
   it.each(animals)("%s makes a hole of its own to get to the panel next door", (id) => {
     const m = wake(id, 150, 60)
     send(m, 2, 470)

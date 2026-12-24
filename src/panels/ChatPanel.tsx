@@ -65,6 +65,7 @@ import { runSlash, type SlashHost } from '../lib/slashRunner';
 import { parseSpiderSlashCommand } from '../lib/spiderSlash';
 import { getApi } from '../lib/ipc';
 import { renderSafeMarkdown } from '../lib/markdown';
+import { useDismiss } from '../lib/useDismiss';
 import { AskUserQuestionCard } from '../components/AskUserQuestionCard';
 import { MascotMark } from '../components/MascotMark';
 import { ComposerCritter, type CritterState } from '../components/ComposerCritter';
@@ -92,35 +93,6 @@ const RABBIT_TOOLS = new Set(['spawn_ottobot', 'message_ottobot']);
 
 /** Distance (px) from the bottom within which the feed counts as "following" new output. */
 const STICK_TO_BOTTOM_PX = 80;
-
-/**
- * Closes a popover on Escape or on a pointer-down outside `ref` (in addition to the existing
- * mouse-leave behaviour), so keyboard and touchpad users can dismiss it.
- */
-function useDismiss(
-  open: boolean,
-  close: () => void,
-  ref: React.RefObject<HTMLElement | null>
-): void {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        close();
-      }
-    };
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) close();
-    };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('mousedown', onDown);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onDown);
-    };
-  }, [open, close, ref]);
-}
 
 function normalizeTag(name: string): string {
   const t = (name || '').trim().toLowerCase();
@@ -1425,8 +1397,8 @@ export const ChatPanel: React.FC = () => {
   return (
     <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-[var(--sa-bg)] relative overflow-hidden">
       {/* Ultra-Clean Minimal Chat Header */}
-      <div className="px-3 py-1.5 border-b border-[var(--sa-border)] bg-[var(--sa-panel)] flex items-center justify-between gap-2 shrink-0 min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0 shrink">
+      <div className="px-3 py-1.5 border-b border-[var(--sa-border)] bg-[var(--sa-panel)] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <select
             value={activeSession?.id || ''}
             onChange={(e) => setActiveSessionId(e.target.value)}
@@ -1459,7 +1431,7 @@ export const ChatPanel: React.FC = () => {
               aria-haspopup="menu"
               aria-expanded={workAreaMenuOpen}
               title={`Work area: ${activeWorkPath || 'Not set'} — click to switch repo/folder or start from scratch`}
-              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] max-w-[175px] transition ${
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] w-full max-w-[175px] transition ${
                 workAreaMenuOpen
                   ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
                   : activeWorkKind === 'git-worktree'

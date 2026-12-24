@@ -123,6 +123,7 @@ import {
   subscribeCollabDocs,
 } from '../lib/collabDocs';
 import { hashText } from '../../shared/collabText';
+import { useDismiss } from '../lib/useDismiss';
 import { useSharedPrompt } from '../lib/useSharedPrompt';
 import { SuggestionReview } from '../components/SuggestionReview';
 import {
@@ -492,6 +493,9 @@ export const CodeIdeView: React.FC = () => {
   }, []);
   const [showRunMenu, setShowRunMenu] = useState(false);
   const [codeMoreMenuOpen, setCodeMoreMenuOpen] = useState(false);
+  const codeMoreMenuRef = useRef<HTMLDivElement>(null);
+  const closeCodeMoreMenu = useCallback(() => setCodeMoreMenuOpen(false), []);
+  useDismiss(codeMoreMenuOpen, closeCodeMoreMenu, codeMoreMenuRef);
 
   // Shift+Space Floating Copilot Chat Bubble (dedicated persistent transcript + Meta-Memory routing!)
   const [bubbleOpen, setBubbleOpen] = useState(false);
@@ -3062,7 +3066,7 @@ export const CodeIdeView: React.FC = () => {
   );
   const ottoBody = (
             <div
-              className={`${ottoDocked ? 'h-full w-full min-h-0 bg-[var(--sa-panel)]' : 'absolute bottom-8 right-4 z-40 w-[440px] max-w-[calc(100%-2rem)] max-h-[calc(100%-3.5rem)] rounded-2xl bg-[var(--sa-panel)]/96 backdrop-blur-2xl shadow-2xl shadow-black/75'} flex flex-col overflow-hidden ${
+              className={`${ottoDocked ? 'h-full w-full min-h-0 bg-[var(--sa-panel)]' : 'absolute bottom-8 right-4 z-40 w-[440px] max-w-[calc(100%-2rem)] max-h-[calc(100%-3.5rem)] rounded-2xl bg-[var(--sa-panel)]/96 backdrop-blur-2xl shadow-2xl shadow-black/75'} flex flex-col overflow-x-hidden overflow-y-auto ${
                 showMagmaThinking
                   ? 'thinking-magma-aura'
                   : isCodeTurnBusy
@@ -3071,7 +3075,7 @@ export const CodeIdeView: React.FC = () => {
               }`}
             >
               {/* Bubble Header with Live 8-Legged OmniMech */}
-              <div onPointerDown={beginDockDrag('otto')} title="Drag to an edge to dock Otto, or to the middle to float it" className="px-3 py-1.5 border-b border-[var(--sa-border)] bg-[var(--sa-surface)] flex items-center justify-between gap-2 shrink-0 cursor-grab">
+              <div onPointerDown={beginDockDrag('otto')} title="Drag to an edge to dock Otto, or to the middle to float it" className="sticky top-0 z-10 px-3 py-1.5 border-b border-[var(--sa-border)] bg-[var(--sa-surface)] flex items-center justify-between gap-2 shrink-0 cursor-grab">
                 <div className="flex items-center gap-2 min-w-0">
                   <MascotMark
                     state={
@@ -3855,6 +3859,7 @@ export const CodeIdeView: React.FC = () => {
                         type="submit"
                         disabled={!composerText.trim() || !composerCanSend}
                         title={composerCanSend ? undefined : 'Only the host or a Co-Driver can send the shared prompt'}
+                        aria-label="Send message"
                         className="p-1.5 rounded-lg bg-[var(--sa-accent)] hover:brightness-110 disabled:opacity-30 text-zinc-950 shrink-0"
                       >
                         <Send className="w-3.5 h-3.5" />
@@ -3930,9 +3935,9 @@ export const CodeIdeView: React.FC = () => {
         {/* Top Bar: Open File Tabs + Follow Awareness + Meta-Memory + Play/Stop Script */}
         <div className="h-10 shrink-0 bg-[#0d121c] border-b border-slate-800/90 px-2 flex items-center justify-between gap-2">
           {/* Open File Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto min-w-0" role="tablist" aria-label="Open files">
+          <div className={`flex items-center gap-1 min-w-0 ${openTabs.length ? 'overflow-x-auto' : 'overflow-hidden'}`} role="tablist" aria-label="Open files">
             {openTabs.length === 0 ? (
-              <span className="text-xs text-slate-500 px-2">
+              <span className="text-xs text-slate-500 px-2 truncate">
                 Open a file or press <kbd className="px-1 py-0.5 rounded bg-slate-800 text-zinc-300 font-mono text-[10px]">Shift+Space</kbd> to summon {assistantNick}
               </span>
             ) : (
@@ -4098,9 +4103,12 @@ export const CodeIdeView: React.FC = () => {
               <TerminalIcon className="w-3.5 h-3.5" />
             </button>
 
+            <div ref={codeMoreMenuRef} className="contents">
             <span className="relative inline-flex">
             <button
               onClick={() => setCodeMoreMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={codeMoreMenuOpen}
               className={`p-1.5 rounded-md border text-xs transition ${
                 codeMoreMenuOpen
                   ? 'bg-zinc-800 text-white border-zinc-600'
@@ -4225,6 +4233,7 @@ export const CodeIdeView: React.FC = () => {
                 )}
               </div>
             )}
+            </div>
           </div>
         </div>
 
@@ -4754,7 +4763,7 @@ export const CodeIdeView: React.FC = () => {
               </div>
             </>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center relative z-20 sa-cyber-grid">
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center-safe p-8 text-center relative z-20 sa-cyber-grid">
               <div className="mb-3 p-2.5 rounded-3xl bg-[var(--sa-surface)]/85 border border-[var(--sa-border)] shadow-[0_0_36px_-8px_var(--sa-glow)] flex items-center justify-center">
                 <MascotMark
                   state={

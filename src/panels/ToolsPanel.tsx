@@ -381,7 +381,7 @@ export const ToolsPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-hidden">
+    <div className="@container flex-1 min-h-0 flex flex-col bg-[#0e131e] overflow-hidden">
       {/* Tool Studio Top Bar */}
       <div className="p-2.5 border-b border-slate-800/80 bg-[#101624] space-y-2 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -521,9 +521,9 @@ export const ToolsPanel: React.FC = () => {
               {suiteError}
             </div>
           )}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-1 lg:grid-cols-2 gap-2.5 content-start">
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-1 @3xl:grid-cols-2 gap-2.5 content-start">
             {filteredTools.length === 0 && (
-              <div className="lg:col-span-2 rounded-xl border border-dashed border-slate-700 p-5 text-center text-xs text-slate-400">
+              <div className="@3xl:col-span-2 rounded-xl border border-dashed border-slate-700 p-5 text-center text-xs text-slate-400">
                 {tools.length === 0 ? 'Loading tools...' : 'No tools match this filter.'}
                 {tools.length > 0 && (
                   <button
@@ -623,14 +623,14 @@ export const ToolsPanel: React.FC = () => {
         </div>
       ) : (
         /* View 2: Side-by-Side Model Chat + Live Tool Canvas (Resizable Divider!) */
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col @3xl:flex-row overflow-hidden">
           {showSideChat && (
             <>
               <div
-                // Width only applies in the side-by-side (lg) layout; when stacked on narrow
-                // windows the chat spans the full width instead of a fixed pixel column.
+                // Width only applies in the side-by-side layout; when stacked in a narrow
+                // panel the chat spans the full width instead of a fixed pixel column.
                 style={{ '--tools-chat-w': `${sideChatWidth}px` } as React.CSSProperties}
-                className="w-full lg:w-[var(--tools-chat-w)] max-h-[45%] lg:max-h-none shrink-0 min-h-[200px] lg:min-h-0 border-b lg:border-b-0 border-slate-800/90 flex flex-col bg-[#0c111b]"
+                className="w-full @3xl:w-[var(--tools-chat-w)] max-h-[45%] @3xl:max-h-none shrink-0 min-h-[200px] @3xl:min-h-0 border-b @3xl:border-b-0 border-slate-800/90 flex flex-col bg-[#0c111b]"
               >
               <div className="px-3 py-2 border-b border-slate-800 text-xs font-medium text-indigo-300 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
@@ -688,7 +688,7 @@ export const ToolsPanel: React.FC = () => {
             </div>
               <div
                 onMouseDown={startSideChatResize}
-                className="hidden lg:block w-1.5 cursor-col-resize bg-slate-800/80 hover:bg-[var(--sa-accent)]/70 transition shrink-0"
+                className="hidden @3xl:block w-1.5 cursor-col-resize bg-slate-800/80 hover:bg-[var(--sa-accent)]/70 transition shrink-0"
                 title="Drag to resize Tool Builder Chat"
               />
             </>
@@ -741,7 +741,7 @@ export const ToolsPanel: React.FC = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+            <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-400">Tool Name (snake_case)</span>
                 <input
@@ -798,7 +798,7 @@ export const ToolsPanel: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-400">Parameters JSON Schema</span>
