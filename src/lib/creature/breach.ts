@@ -404,19 +404,25 @@ function* ahead(m: Mind, s: Slab, to: V3): Act {
   m.brink = true
   yield* reach(m, spot)
   yield* landed(m)
-  if (m.on?.id !== spot.on.id || b.state !== "walk") return
+  // Next to the ledge it had in mind is fine too, if that is about as high.
+  const there = () => b.state === "walk" && !!m.on && Math.abs(m.on.y - spot.on.y) < 10
+  if (!there()) return
   const d = -across(m, s) as 1 | -1
   // As close as it gets: the wall itself, or the end of the ledge, says when to stop.
+  // Getting no nearer is what counts: hopping against it, a rabbit never stands still.
   let stuck = 0
+  let near = 1e9
   // An octopus takes its time.
   const walk = 3 + (1.6 * Math.abs(spot.x - b.at[0])) / b.paces[0]
   yield* until(m, () => {
-    stuck = Math.abs(b.v[0]) < 3 ? stuck + m.dt : 0
+    const left = (spot.x - b.at[0]) * d
+    if (left < near - 1) [near, stuck] = [left, 0]
+    else stuck += m.dt
     return stuck > 0.45 || (spot.x + d * 2 - b.at[0]) * d < 0
   }, walk, { vx: d * b.paces[0], yaw: face(d, 0.16), gaze: [s.at, b.head[1], 3], ears: 0.8 })
   yield* landed(m)
   const now = slabOf(m, s)
-  if (!now || m.on?.id !== spot.on.id || Math.abs(b.at[0] - now.at) > b.size.half * 2.4 + 14) return
+  if (!now || !there() || Math.abs(b.at[0] - now.at) > b.size.half * 2.4 + 14) return
   const half = Math.max(12, b.size.tall * 0.6 + 2)
   const j = begin(m, now, m.world.ground + half * 0.92, half, d, "ahead", d)
   yield* make(m, j)
@@ -567,6 +573,7 @@ function next(m: Mind, to: V3): Slab | null {
  */
 export function* cross(m: Mind, to: V3): Generator<Want, boolean, void> {
   const b = m.body
+  let missed = 0
   for (let i = 0; i < 5; i++) {
     if (!between(m.world.land, b.at, to, m.holes)) return true
     const s = next(m, to)
@@ -578,7 +585,8 @@ export function* cross(m: Mind, to: V3): Generator<Want, boolean, void> {
     const now = slabOf(m, s)
     const ok = !!now && across(m, now) !== side
     m.learn("wall", ok)
-    if (!ok) break
+    // Slipped off on the way there? Once more, then it has had enough.
+    if (!ok && ++missed > 1) break
   }
   if (!between(m.world.land, b.at, to, m.holes)) return true
   // No way. Has a look at it instead.
